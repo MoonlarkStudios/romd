@@ -92,7 +92,9 @@ Handpicked games still follow tracking and rating rules. Use **Include
 untracked titles** to consider the wider catalog or **Include missing games**
 to show eligible games that have no downloadable files.
 
-Select **Save changes** if you edited the draft.
+Select **Save and preview** if you edited the draft. You can also open
+**Overview → Draft health** and select **Preview draft**. Check the shelves
+and visible games before the first publication.
 
 ## 5. Publish and assign people
 
@@ -105,7 +107,7 @@ several releases, such as regional versions or revisions.
 
 In **People**, use **Assign a person**. Create accounts through **Manage people
 and roles** when needed. Each person has one assigned library, wherever they
-play. Use **Preview** to inspect the audience's published experience.
+play. Use **Preview → Live** to inspect the audience's published experience.
 
 To offer a library as the default when creating accounts, turn on **Default
 library** in its **Library details**. You can choose **All Titles** or a library

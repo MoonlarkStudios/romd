@@ -1,11 +1,10 @@
 import {
   type LibraryAttachmentRequest,
   listLibraryAttachments,
-  listLibraryPreviewTitles,
   replaceLibraryAttachments,
 } from '@romd/admin-api-client';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { libraryManagementKeys } from './useLibraryManagement';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { invalidateLibraries, libraryManagementKeys } from './useLibraryManagement';
 
 async function readAttachments(libraryId: string) {
   const response = await listLibraryAttachments({
@@ -46,10 +45,7 @@ export function useSetLibraryAttachments(libraryId: string) {
   return useMutation({
     mutationFn: (collections: LibraryAttachmentRequest[]) =>
       saveAttachments(libraryId, collections),
-    onSuccess: () =>
-      client.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      }),
+    onSuccess: () => invalidateLibraries(client),
   });
 }
 
@@ -87,34 +83,6 @@ export function useAttachCollectionToLibraries(collectionId: string) {
             ],
       );
     },
-    onSuccess: () =>
-      client.invalidateQueries({
-        queryKey: libraryManagementKeys.all,
-      }),
-  });
-}
-
-export function useLibraryPreview(libraryId: string, collectionId?: string) {
-  return useInfiniteQuery({
-    queryKey: [
-      ...libraryManagementKeys.previews(),
-      libraryId,
-      collectionId,
-    ],
-    initialPageParam: undefined as string | undefined,
-    queryFn: async ({ pageParam }) => {
-      const response = await listLibraryPreviewTitles({
-        path: {
-          libraryId,
-        },
-        query: {
-          collectionId,
-          cursor: pageParam,
-        },
-      });
-      if (response.error || !response.data) throw new Error('Could not load audience preview.');
-      return response.data;
-    },
-    getNextPageParam: (last) => (last.hasNextPage ? (last.nextCursor ?? undefined) : undefined),
+    onSuccess: () => invalidateLibraries(client),
   });
 }

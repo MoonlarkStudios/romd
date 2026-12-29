@@ -14,15 +14,20 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, Outlet, Route, RouterProvider, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DraftGuardProvider } from '../../components/Administration/DraftGuard';
+import { AudiencePreview } from '../../components/AudiencePreview/AudiencePreview';
 import { useUpdateCollection } from '../../hooks/api/useCollectionManagement';
 import { libraryPublicationKey } from '../../hooks/api/useLibraryPublication';
+import {
+  type EssentialsStage,
+  essentialsPage,
+  essentialsStats,
+} from '../../test/fixtures/essentials';
 import { completePage } from '../../test/fixtures/referencePages';
 import { render } from '../../test/utils/render';
 import { evaluationPage, finalPage } from '../../test/workspacePages';
 import { Libraries } from './index';
 import { LibraryCollections } from './LibraryCollections';
 import { LibraryGames } from './LibraryGames';
-import { LibraryPreview } from './LibraryPreview';
 import { LibraryRules } from './LibraryRules';
 import { availableSources, LibraryRelationships } from './LibrarySource';
 import { LibraryWorkspace } from './LibraryWorkspace';
@@ -40,6 +45,9 @@ import { defaultLibraryConfiguration } from './libraryOptions';
 vi.mock('@romd/admin-api-client', async () => ({
   ...(await vi.importActual('@romd/admin-api-client')),
   getLibrary: vi.fn(),
+  getLibraryPreviewStats: vi.fn(),
+  getLibraryTitleVisibility: vi.fn(),
+  listLibraryTitleReleaseDiagnostics: vi.fn(),
   getJob: vi.fn(),
   listLibraries: vi.fn(),
   materializeLibrary: vi.fn(),
@@ -67,7 +75,9 @@ import {
   exportLibrary,
   getCatalogFilters,
   getJob,
+  getLibraryPreviewStats,
   getLibraryPublicationStatus,
+  getLibraryTitleVisibility,
   getTitle,
   listAdminSystems,
   listCatalogTitles,
@@ -76,6 +86,7 @@ import {
   listLibraries,
   listLibraryAttachments,
   listLibraryPreviewTitles,
+  listLibraryTitleReleaseDiagnostics,
   materializeLibrary,
   previewLibraryConfiguration,
   replaceLibraryAttachments,
@@ -278,6 +289,18 @@ beforeEach(() => {
   } as never);
   vi.mocked(getLibrary).mockResolvedValue({
     data: library,
+  } as never);
+  vi.mocked(getLibraryPreviewStats).mockResolvedValue({
+    data: {
+      ...essentialsStats('published'),
+      collections: [
+        {
+          ...attachment,
+          liveCount: 12,
+          draftCount: 15,
+        },
+      ],
+    },
   } as never);
   vi.mocked(listLibraryPreviewTitles).mockResolvedValue({
     data: {
@@ -803,7 +826,7 @@ describe('audience libraries', () => {
       </MantineProvider>,
     );
     expect(await screen.findByText('1 library')).toBeInTheDocument();
-    expect(screen.getByText('3 games · 12 releases')).toBeInTheDocument();
+    expect(screen.getByText('3 owned games · 12 releases')).toBeInTheDocument();
     expect(screen.getByText('1 collection')).toBeInTheDocument();
     expect(screen.queryByText(/A library defines/)).not.toBeInTheDocument();
     await userEvent.click(
@@ -1264,7 +1287,8 @@ describe('audience libraries', () => {
 describe('shared collection placement', () => {
   it('shows audience-specific counts and detaches without deleting shared curation', async () => {
     render(<LibraryCollections libraryId="kids" />);
-    expect(await screen.findByText('12 of 20 games visible')).toBeInTheDocument();
+    expect(await screen.findByText('Live 12 of 20')).toBeInTheDocument();
+    expect(screen.getByText('Draft 15 of 20')).toBeInTheDocument();
     expect(screen.getByText('Shared · 2 libraries')).toBeInTheDocument();
     await userEvent.click(
       screen.getByRole('button', {
@@ -1281,6 +1305,39 @@ describe('shared collection placement', () => {
         },
       }),
     );
+  });
+  it('stops a stale placement write and reloads the ordered list before editing', async () => {
+    vi.mocked(listLibraryAttachments).mockResolvedValueOnce({
+      data: [
+        {
+          ...attachment,
+          isFeatured: false,
+        },
+      ],
+    } as never);
+    render(<LibraryCollections libraryId="kids" />);
+    await screen.findByText('Collection placement changed');
+    expect(
+      screen.getByRole('button', {
+        name: 'Attach collection',
+      }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole('switch', {
+        name: 'Featured shelf',
+      }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Reload placements',
+      }),
+    );
+    expect(
+      await screen.findByRole('switch', {
+        name: 'Featured shelf',
+      }),
+    ).toBeChecked();
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
   });
   it('changes featured placement only for this library', async () => {
     render(<LibraryCollections libraryId="kids" />);
@@ -1396,10 +1453,24 @@ it('previews the actual library projection, with bounded pagination', async () =
         hasNextPage: false,
       },
     } as never);
-  render(<LibraryPreview libraryId="kids" />);
-  expect(await screen.findByText('Mario')).toBeInTheDocument();
+  render(
+    <AudiencePreview
+      libraryId="kids"
+      defaultMode="Live"
+      onReview={vi.fn()}
+      onInspect={vi.fn()}
+    />,
+    {
+      routerOptions: {
+        initialEntries: [
+          '/libraries/kids?tab=preview&section=games',
+        ],
+      },
+    },
+  );
+  await screen.findByText('Mario');
   const cover = screen.getByAltText('');
-  expect(cover).toHaveAttribute('src', posterUrl);
+  expect(cover.getAttribute('src')).toContain(posterUrl);
   fireEvent.error(cover);
   expect(cover).not.toBeInTheDocument();
   await userEvent.click(
@@ -1408,15 +1479,18 @@ it('previews the actual library projection, with bounded pagination', async () =
     }),
   );
   expect(await screen.findByText('Zelda')).toBeInTheDocument();
-  expect(listLibraryPreviewTitles).toHaveBeenLastCalledWith({
-    path: {
-      libraryId: 'kids',
-    },
-    query: {
-      collectionId: undefined,
-      cursor: '0:one',
-    },
-  });
+  expect(listLibraryPreviewTitles).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      path: {
+        libraryId: 'kids',
+      },
+      query: expect.objectContaining({
+        view: 'Live',
+        observationId: 'essentials-published',
+        cursor: '0:one',
+      }),
+    }),
+  );
 });
 
 it('keeps unsaved audience rules until the user explicitly discards them', async () => {
@@ -1480,7 +1554,7 @@ it('keeps unsaved audience rules until the user explicitly discards them', async
     }),
   );
   await waitFor(() => expect(router.state.location.search).toBe('?tab=preview'));
-  expect(await screen.findByText('Library preview')).toBeInTheDocument();
+  expect(await screen.findByText('Audience shelves and games')).toBeInTheDocument();
 });
 
 it('drops the library details draft after a discarded Back within the same library', async () => {
@@ -1876,7 +1950,7 @@ it('keeps published previews available after uploads and refreshes only on reque
 
   expect(await screen.findByText('Unpublished changes')).toBeInTheDocument();
   expect(screen.getByText(/Your audience keeps the published library/)).toBeInTheDocument();
-  expect(await screen.findByText('Library preview')).toBeInTheDocument();
+  expect(await screen.findByText('Audience shelves and games')).toBeInTheDocument();
   expect(materializeLibrary).not.toHaveBeenCalled();
   await userEvent.click(
     screen.getByRole('button', {
@@ -2089,7 +2163,7 @@ it('keeps the published preview while access-narrowing changes wait for an expli
   );
 
   expect(await screen.findByText(/Your audience keeps the published library/)).toBeInTheDocument();
-  expect(await screen.findByText('Library preview')).toBeInTheDocument();
+  expect(await screen.findByText('Audience shelves and games')).toBeInTheDocument();
   expect(materializeLibrary).not.toHaveBeenCalled();
 });
 
@@ -2135,7 +2209,16 @@ it('never describes a withdrawn publication as the published library', async () 
   expect(screen.queryByText(/Your audience keeps the published library/)).not.toBeInTheDocument();
 });
 
-it('requires a first refresh before a new library is published', async () => {
+it('previews a new library before publishing without granting access', async () => {
+  vi.mocked(getLibraryPreviewStats).mockResolvedValue({
+    data: essentialsStats(),
+  } as never);
+  vi.mocked(listLibraryPreviewTitles).mockImplementation(
+    async (options) =>
+      ({
+        data: essentialsPage(options?.query ?? {}),
+      }) as never,
+  );
   vi.mocked(getLibrary).mockResolvedValue({
     data: {
       ...library,
@@ -2174,7 +2257,13 @@ it('requires a first refresh before a new library is published', async () => {
   expect(
     await screen.findByText(/Review the games in this draft, then publish it/),
   ).toBeInTheDocument();
-  expect(screen.queryByText('Library preview')).not.toBeInTheDocument();
+  expect(await screen.findByText('Not published')).toBeInTheDocument();
+  expect(
+    screen.getByRole('radio', {
+      name: 'Live',
+    }),
+  ).toBeDisabled();
+  await waitFor(() => expect(listLibraryPreviewTitles).toHaveBeenCalledTimes(5));
   expect(materializeLibrary).not.toHaveBeenCalled();
 });
 
@@ -2350,13 +2439,13 @@ describe('library inheritance', () => {
         library={derived}
       />,
     );
-    await screen.findByText(/published games in Staff Picks/);
+    await screen.findByText(/published owned games in Staff Picks/);
     await userEvent.click(
       screen.getByRole('radio', {
         name: 'Live rules',
       }),
     );
-    expect(screen.queryByText(/published games in Staff Picks/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/published owned games in Staff Picks/)).not.toBeInTheDocument();
     await userEvent.click(
       screen.getByRole('button', {
         name: 'Save changes',
@@ -2468,7 +2557,7 @@ describe('library inheritance', () => {
         library={derived}
       />,
     );
-    expect(await screen.findByText(/published games in Staff Picks/)).toBeInTheDocument();
+    expect(await screen.findByText(/published owned games in Staff Picks/)).toBeInTheDocument();
     expect(
       screen.getByRole('switch', {
         name: /Inherit collections/,
@@ -2542,5 +2631,285 @@ describe('library inheritance', () => {
         },
       }),
     );
+  });
+});
+
+describe('Essentials saved audience workflow', () => {
+  function openEssentials(stage: EssentialsStage, search = '?q=Ess&status=unpublished') {
+    const stats = essentialsStats(stage);
+    const detail = {
+      ...library,
+      name: 'Essentials',
+      publishedGameCount: stats.liveCount,
+      itemCount: stats.liveCount === null ? 0 : 68,
+      lastMaterializedAt: stats.publishedAt,
+      needsMaterialization: stage !== 'published',
+    };
+    vi.mocked(getLibrary).mockResolvedValue({
+      data: detail,
+    } as never);
+    vi.mocked(getLibraryPreviewStats).mockResolvedValue({
+      data: stats,
+    } as never);
+    vi.mocked(listLibraryAttachments).mockResolvedValue({
+      data: stats.collections.map((s) => ({
+        ...s,
+        visibleCount: s.liveCount ?? 0,
+        libraryCount: 1,
+      })),
+    } as never);
+    vi.mocked(listLibraryPreviewTitles).mockImplementation(
+      async (options) =>
+        ({
+          data: essentialsPage(options?.query ?? {}, stage),
+        }) as never,
+    );
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/libraries/:libraryId',
+          element: (
+            <DraftGuardProvider>
+              <LibraryWorkspace />
+            </DraftGuardProvider>
+          ),
+        },
+      ],
+      {
+        initialEntries: [
+          `/libraries/kids${search}`,
+        ],
+      },
+    );
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+        },
+      },
+    });
+    renderBare(
+      <MantineProvider env="test">
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </MantineProvider>,
+    );
+    return router;
+  }
+
+  it('opens exact counts and recovers the overview origin on Back without publishing', async () => {
+    const router = openEssentials('swap');
+    const uncovered = await screen.findByRole('link', {
+      name: 'Without a shelf 1',
+    });
+    expect(screen.getByText('67 owned games')).toBeInTheDocument();
+    expect(screen.getByText('68 releases')).toBeInTheDocument();
+    for (const name of [
+      'Selected games 67',
+      'Owned and playable 67',
+      'Attached collections 8',
+      'Visible featured 5',
+      'On multiple shelves 13',
+      'Added 1',
+      'Removed 1',
+    ]) {
+      expect(
+        screen.getByRole('link', {
+          name,
+        }),
+      ).toBeInTheDocument();
+    }
+    await userEvent.click(uncovered);
+    expect(await screen.findByText('T68')).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', {
+        name: 'Build collections',
+      }),
+    ).toHaveAttribute('href', '/collections');
+    expect(router.state.location.search).toContain('q=Ess&status=unpublished');
+    expect(listLibraryPreviewTitles).toHaveBeenCalledTimes(1);
+    await act(() => router.navigate(-1));
+    expect(
+      await screen.findByRole('link', {
+        name: 'Without a shelf 1',
+      }),
+    ).toHaveFocus();
+    await userEvent.click(
+      screen.getByRole('link', {
+        name: 'Untracked 0',
+      }),
+    );
+    expect(await screen.findByText('No games match this view.')).toBeInTheDocument();
+    expect(listLibraryPreviewTitles).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({
+          view: 'Untracked',
+          observationId: 'essentials-swap',
+        }),
+      }),
+    );
+    expect(updateLibrary).not.toHaveBeenCalled();
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
+
+  it('reopens a collapsed diagnostic for the same game and returns to its trigger', async () => {
+    vi.mocked(getLibraryTitleVisibility).mockResolvedValue({
+      data: {
+        titleId: 'T11',
+        titleName: 'T11',
+        isPublished: true,
+        isEligible: false,
+        hasPublication: true,
+        needsPublish: true,
+        reason: 'NotInIncludeList',
+      },
+    } as never);
+    vi.mocked(listLibraryTitleReleaseDiagnostics).mockResolvedValue({
+      data: finalPage([]),
+    } as never);
+    const router = openEssentials('swap', '?tab=preview&mode=Changes');
+    const why = await screen.findByRole('button', {
+      name: 'Why hidden? T11',
+    });
+    await userEvent.click(why);
+    const control = await screen.findByRole('button', {
+      name: 'Game visibility',
+    });
+    expect(control).toHaveFocus();
+    await userEvent.click(control);
+    expect(control).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(why);
+    const reopened = await screen.findByRole('button', {
+      name: 'Game visibility',
+    });
+    expect(reopened).toHaveAttribute('aria-expanded', 'true');
+    expect(reopened).toHaveFocus();
+    await act(() => router.navigate(-1));
+    expect(why).toHaveFocus();
+  });
+
+  it('keeps a disappearing shelf manageable and opens its empty draft', async () => {
+    openEssentials('emptyShelf');
+    await userEvent.click(
+      await screen.findByRole('link', {
+        name: 'Becoming empty 1',
+      }),
+    );
+    expect(await screen.findByText('Draft 0 of 10')).toBeInTheDocument();
+    expect(screen.getByText('Live 10 of 10')).toBeInTheDocument();
+    expect(screen.getByText('Omitted from draft')).toBeInTheDocument();
+    expect(screen.queryByText('First Picks')).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('link', {
+        name: 'Preview H in Draft',
+      }),
+    );
+    expect(await screen.findByText('No visible games in this collection')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {
+        name: 'Hidden on this shelf (10)',
+      }),
+    ).toBeInTheDocument();
+    expect(listLibraryPreviewTitles).not.toHaveBeenCalled();
+  });
+
+  it('retains edits on failure and saves before entering the draft through the guard', async () => {
+    const router = openEssentials('published', '?tab=games&q=Ess');
+    vi.mocked(updateLibrary)
+      .mockResolvedValueOnce({
+        error: {
+          detail: 'Could not save rules',
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: library,
+      } as never);
+    const toggle = await screen.findByRole('switch', {
+      name: /Include missing games/,
+    });
+    await userEvent.click(toggle);
+    expect(screen.getByText('Compared with saved rules')).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Save and preview',
+      }),
+    );
+    await screen.findByText('Could not save rules');
+    expect(toggle).toBeChecked();
+    expect(router.state.location.search).toBe('?tab=games&q=Ess');
+    expect(getLibraryPreviewStats).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Save and preview',
+      }),
+    );
+    await screen.findByText('Audience shelves and games');
+    expect(router.state.location.search).toBe('?tab=preview&q=Ess&mode=Draft');
+    expect(screen.queryByText('Discard unsaved changes?')).not.toBeInTheDocument();
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
+
+  it('requires a fresh review after a change even if the owned game count is identical', async () => {
+    const router = openEssentials('swap');
+    await screen.findByRole('link', {
+      name: 'Without a shelf 1',
+    });
+    const impact = {
+      revision: 'latest',
+      observationId: 'other',
+      checkedAt: library.createdAt,
+      publishedAt: library.createdAt,
+      publishedGames: 67,
+      projectedGames: 67,
+      assignedAccounts: 1,
+      addedGames: 1,
+      removedGames: 1,
+      addedExamples: [],
+      removedExamples: [],
+      shelvesEmptied: 1,
+      shelvesEmptiedExamples: [
+        'H',
+      ],
+    };
+    vi.mocked(reviewLibraryPublication)
+      .mockResolvedValueOnce({
+        data: impact,
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          ...impact,
+          observationId: 'updated',
+        },
+      } as never);
+    for (let i = 0; i < 2; i++) {
+      await userEvent.click(
+        screen.getByRole('button', {
+          name: 'Publish changes',
+        }),
+      );
+      const dialog = within(
+        await screen.findByRole('dialog', {
+          name: 'Review publication',
+        }),
+      );
+      await dialog.findByText('The audience changed since preview');
+      expect(dialog.getByText('67 → 67 owned games')).toBeInTheDocument();
+      expect(dialog.getByText(/1 shelf would become empty/)).toBeInTheDocument();
+      const publish = dialog.getByRole('button', {
+        name: 'Publish changes',
+      });
+      expect(publish).toBeDisabled();
+      await userEvent.click(dialog.getByRole('checkbox'));
+      expect(publish).toBeEnabled();
+      await userEvent.click(
+        dialog.getByRole('button', {
+          name: 'Cancel',
+        }),
+      );
+      await waitFor(() => expect(router.state.location.search).not.toContain('review=publication'));
+    }
+    expect(reviewLibraryPublication).toHaveBeenCalledTimes(2);
+    expect(materializeLibrary).not.toHaveBeenCalled();
   });
 });

@@ -31,9 +31,11 @@ import { toConfiguration, toFormState } from './libraryForm';
 export function LibraryGames({
   library,
   onDirtyChange,
+  onPreview,
 }: {
   library: Library;
   onDirtyChange: (dirty: boolean) => void;
+  onPreview?: () => void;
 }) {
   // Start from the configuration LibraryRules reports on mount, so opening Games evaluates once
   // instead of re-evaluating its normalized copy after the draft debounce.
@@ -67,6 +69,7 @@ export function LibraryGames({
             section="games"
             onDirtyChange={onDirtyChange}
             onConfigurationChange={setConfiguration}
+            onPreview={onPreview}
           />
         </div>
         <div className={panel === 'rules' ? classes.mobileHidden : undefined}>
@@ -155,6 +158,12 @@ function DraftResults({
       >
         Game results
       </Title>
+      <Text
+        size="sm"
+        c="dimmed"
+      >
+        Compared with saved rules
+      </Text>
       <div
         className={classes.changeSummary}
         aria-live="polite"

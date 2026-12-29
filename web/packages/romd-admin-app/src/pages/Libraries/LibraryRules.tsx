@@ -35,8 +35,10 @@ export function LibraryRules({
   section,
   onDirtyChange,
   onConfigurationChange,
+  onPreview,
 }: {
   library: Library;
+  onPreview?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   onConfigurationChange?: (configuration: LibraryConfiguration) => void;
   section: 'games' | 'settings';
@@ -76,7 +78,9 @@ export function LibraryRules({
     <form
       onSubmit={async (e) => {
         e.preventDefault();
-        if (needsLibrary) return;
+        if (needsLibrary || update.isPending || !dirty) return;
+        const preview =
+          (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'preview';
         try {
           await update.mutateAsync({
             libraryId: library.id,
@@ -92,13 +96,22 @@ export function LibraryRules({
             },
           });
           setSaved(JSON.stringify(form));
+          if (preview) onPreview?.();
         } catch {
           /* Mutation error is displayed beside the save action. */
         }
       }}
     >
       <Stack
+        renderRoot={(props) => (
+          <fieldset
+            {...props}
+            disabled={update.isPending}
+          />
+        )}
         gap="xl"
+        miw={0}
+        m={0}
         className={classes.panel}
       >
         {library.configuration === null && (
@@ -437,6 +450,17 @@ export function LibraryRules({
             >
               Save changes
             </Button>
+            {onPreview && (
+              <Button
+                {...workspaceActionProps}
+                variant="light"
+                type="submit"
+                value="preview"
+                disabled={needsLibrary || !dirty || !form.name.trim() || update.isPending}
+              >
+                Save and preview
+              </Button>
+            )}
           </Group>
         </Group>
       </Stack>

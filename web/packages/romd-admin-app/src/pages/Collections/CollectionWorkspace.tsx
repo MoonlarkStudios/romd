@@ -1,7 +1,7 @@
 import { Alert, Badge, Button, Group, Modal, Stack, Tabs, Text, Title } from '@mantine/core';
 import { IconArrowLeft } from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useCollection, useDeleteCollection } from '../../hooks/api/useCollectionManagement';
@@ -15,6 +15,7 @@ import { CollectionBuild } from './CollectionBuild';
 import { CollectionFormModal } from './CollectionFormModal';
 import { CollectionPreview } from './CollectionPreview';
 import classes from './Collections.module.css';
+import { collectionDirectory, collectionTab, libraryPlacementReturn } from './collectionNavigation';
 
 export function CollectionWorkspace() {
   const { collectionId = '' } = useParams();
@@ -23,6 +24,9 @@ export function CollectionWorkspace() {
   const placements = useCollectionPlacements(collectionId, permissions.canManageUsers);
   const remove = useDeleteCollection();
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
+  const { directoryPath } = collectionDirectory(params);
+  const origin = permissions.canManageUsers && libraryPlacementReturn(state?.libraryReturnTo);
   const tab =
     permissions.canManageUsers &&
     [
@@ -63,7 +67,7 @@ export function CollectionWorkspace() {
         </Alert>
         <Button
           component={Link}
-          to="/collections"
+          to={directoryPath}
           variant="subtle"
           mt="md"
         >
@@ -85,14 +89,21 @@ export function CollectionWorkspace() {
     <div className={classes.page}>
       <Button
         component={Link}
-        to="/collections"
+        to={origin || directoryPath}
+        state={
+          origin
+            ? undefined
+            : {
+                collectionId,
+              }
+        }
         variant="subtle"
         color="gray"
         p={0}
         leftSection={<IconArrowLeft size={15} />}
         disabled={busy}
       >
-        All collections
+        {origin ? 'Back to library' : 'All collections'}
       </Button>
       <div className={classes.header}>
         <Group
@@ -212,7 +223,8 @@ export function CollectionWorkspace() {
           ) : (
             <Text
               component={Link}
-              to={`/collections/${collectionId}?tab=audiences`}
+              to={`?${collectionTab(params, 'audiences')}`}
+              state={state}
               size="sm"
               className={classes.relationshipLink}
             >
@@ -233,10 +245,10 @@ export function CollectionWorkspace() {
         value={tab}
         onChange={(value) => {
           if (value && !busy) {
-            const next = new URLSearchParams(params);
             setNotice(undefined);
-            next.set('tab', value);
-            setParams(next);
+            setParams(collectionTab(params, value), {
+              state,
+            });
           }
         }}
         color="teal"
@@ -352,7 +364,7 @@ export function CollectionWorkspace() {
               onClick={async () => {
                 try {
                   await remove.mutateAsync(collectionId);
-                  navigate('/collections');
+                  navigate(directoryPath);
                 } catch {
                   /* Display mutation error. */
                 }

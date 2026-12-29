@@ -1,7 +1,7 @@
 import { Alert, Button, Group, Skeleton, Stack, Text } from '@mantine/core';
 import type { Library, RatingBoard } from '@romd/admin-api-client';
 import { IconCircleCheck, IconCircleMinus, IconEye, IconEyeOff } from '@tabler/icons-react';
-import { Link, useLocation } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { titleSectionPath } from '../../components/Title/titleSections';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import type { useLibraryTitleVisibility } from '../../hooks/api/useLibraryManagement';
@@ -16,7 +16,8 @@ export function GameVisibility({
   visibility: ReturnType<typeof useLibraryTitleVisibility>;
   collectionLibrary?: Pick<Library, 'id' | 'name'>;
 }) {
-  const { pathname, search } = useLocation();
+  const { pathname, search, state } = useLocation();
+  const [params] = useSearchParams();
   if (visibility.isPending)
     return (
       <Skeleton
@@ -52,7 +53,15 @@ export function GameVisibility({
       'ExcludedDat',
     ].some((reason) => game.reason === reason) ||
     (game.isEligible && !game.isOwned);
-  const section = ratingIssue ? 'ratings' : releaseIssue ? 'releases' : undefined;
+  const section = ratingIssue
+    ? 'ratings'
+    : releaseIssue || params.get('filter') === 'Incomplete'
+      ? 'releases'
+      : game.reason === 'Untracked'
+        ? 'metadata'
+        : undefined;
+  const selection = new URLSearchParams(params);
+  selection.set('tab', 'games');
   const readyToPublish = game.needsPublish && game.isEligible && game.isOwned && !game.isPublished;
   const VisibilityIcon = game.isPublished ? IconEye : IconEyeOff;
   const eligibleAndOwned = game.isEligible && game.isOwned;
@@ -174,7 +183,22 @@ export function GameVisibility({
             variant="light"
             size="sm"
           >
-            {section === 'ratings' ? 'Open ratings' : 'Open releases'}
+            {section === 'ratings'
+              ? 'Open ratings'
+              : section === 'metadata'
+                ? 'Review tracking'
+                : 'Open releases'}
+          </Button>
+        )}
+        {!collectionLibrary && (
+          <Button
+            component={Link}
+            to={`?${selection}`}
+            state={state}
+            variant="subtle"
+            {...workspaceActionProps}
+          >
+            Review game selection
           </Button>
         )}
         {collectionLibrary && (

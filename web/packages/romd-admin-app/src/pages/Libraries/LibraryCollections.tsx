@@ -5,6 +5,7 @@ import {
   Button,
   Group,
   Modal,
+  NativeSelect,
   Select,
   Skeleton,
   Stack,
@@ -12,6 +13,7 @@ import {
   Text,
   Title,
 } from '@mantine/core';
+import type { LibraryPreviewCollection } from '@romd/admin-api-client';
 import {
   IconArrowDown,
   IconArrowUp,
@@ -22,15 +24,57 @@ import {
   IconUnlink,
 } from '@tabler/icons-react';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useCollections } from '../../hooks/api/useCollectionManagement';
 import {
   useLibraryAttachments,
   useSetLibraryAttachments,
 } from '../../hooks/api/useLibraryExperience';
+import { useLibraryPreviewStats } from '../../hooks/api/useLibraryPreview';
 import { CollectionFormModal } from '../Collections/CollectionFormModal';
 import classes from './Libraries.module.css';
+import { previewPath } from './libraryNavigation';
+
+const placementFilters = [
+  {
+    value: 'all',
+    label: 'All attached collections',
+  },
+  {
+    value: 'featured',
+    label: 'Visible featured',
+  },
+  {
+    value: 'empty',
+    label: 'Empty in draft',
+  },
+  {
+    value: 'new',
+    label: 'Newly visible',
+  },
+  {
+    value: 'emptied',
+    label: 'Becoming empty',
+  },
+];
+
+function matchesPlacement(filter: string, shelf?: LibraryPreviewCollection) {
+  if (filter === 'all') return true;
+  if (!shelf || shelf.draftCount === null) return false;
+  switch (filter) {
+    case 'featured':
+      return shelf.isFeatured && shelf.draftCount > 0;
+    case 'empty':
+      return shelf.draftCount === 0;
+    case 'new':
+      return !shelf.liveCount && shelf.draftCount > 0;
+    case 'emptied':
+      return !!shelf.liveCount && shelf.draftCount === 0;
+    default:
+      return false;
+  }
+}
 
 export function LibraryCollections({ libraryId }: { libraryId: string }) {
   const query = useLibraryAttachments(libraryId);
@@ -40,6 +84,35 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const rows = query.data ?? [];
+  const { pathname, search, state } = useLocation();
+  const [params, setParams] = useSearchParams();
+  const impact = useLibraryPreviewStats(libraryId);
+  // Writes replace the entire ordered list. Never combine newer counts with
+  // conflicting placement rows from an earlier visit or another editor.
+  const changed =
+    query.isSuccess &&
+    impact.isSuccess &&
+    (rows.length !== impact.data.collections.length ||
+      rows.some((row, index) => {
+        const current = impact.data.collections[index];
+        return current.collectionId !== row.collectionId || current.isFeatured !== row.isFeatured;
+      }));
+  const unavailable =
+    changed || query.isFetching || query.isError || impact.isFetching || save.isPending;
+  const counts = new Map(
+    (impact.isSuccess ? impact.data.collections : []).map((s) => [
+      s.collectionId,
+      s,
+    ]),
+  );
+  const filter = placementFilters.find((f) => f.value === params.get('placements'))?.value ?? 'all';
+  const shown = rows
+    .map((row, index) => ({
+      row,
+      index,
+      shelf: counts.get(row.collectionId),
+    }))
+    .filter(({ shelf }) => matchesPlacement(filter, shelf));
   const items = rows.map((r) => ({
     collectionId: r.collectionId,
     isFeatured: r.isFeatured,
@@ -100,7 +173,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
             variant="subtle"
             {...workspaceActionProps}
             leftSection={<IconPlus size={16} />}
-            disabled={query.isPending || query.isError || save.isPending}
+            disabled={unavailable}
             onClick={() => setCreating(true)}
           >
             Create & attach
@@ -108,12 +181,47 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
           <Button
             {...workspaceActionProps}
             leftSection={<IconLink size={16} />}
-            disabled={query.isPending || query.isError || save.isPending}
+            disabled={unavailable}
             onClick={() => setAttaching(true)}
           >
             Attach collection
           </Button>
         </Group>
+      </Group>
+      <Group justify="space-between">
+        <NativeSelect
+          label="Show collections"
+          value={filter}
+          data={placementFilters}
+          onChange={(event) => {
+            const next = new URLSearchParams(params);
+            next.set('placements', event.currentTarget.value);
+            setParams(next, {
+              state,
+            });
+          }}
+        />
+        {impact.isError ? (
+          <Alert color="red">
+            Could not check draft counts.{' '}
+            <Button
+              variant="subtle"
+              onClick={impact.refresh}
+            >
+              Retry
+            </Button>
+          </Alert>
+        ) : (
+          <Text
+            size="sm"
+            role="status"
+            c="dimmed"
+          >
+            {impact.isFetching
+              ? 'Checking saved rules…'
+              : `${shown.length} of ${rows.length} collections`}
+          </Text>
+        )}
       </Group>
       {query.isError && (
         <Alert color="red">
@@ -129,7 +237,23 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
       {save.isError && (
         <Alert color="red">{save.error.message} Your last saved placement is unchanged.</Alert>
       )}
-      {query.isPending ? (
+      {changed && !impact.isFetching && !query.isFetching ? (
+        <Alert
+          color="yellow"
+          title="Collection placement changed"
+        >
+          Reload the latest order and featured settings before editing this library.{' '}
+          <Button
+            variant="subtle"
+            onClick={() => {
+              void query.refetch();
+              impact.refresh();
+            }}
+          >
+            Reload placements
+          </Button>
+        </Alert>
+      ) : query.isPending || changed ? (
         <Skeleton
           h={180}
           radius="lg"
@@ -151,8 +275,10 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
             apply.
           </Text>
         </div>
+      ) : !shown.length && impact.isSuccess && query.isSuccess ? (
+        <Text role="status">No collections match this filter.</Text>
       ) : (
-        rows.map((row, index) => (
+        shown.map(({ row, index, shelf }) => (
           <div
             key={row.collectionId}
             className={classes.shelf}
@@ -201,13 +327,54 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                     {row.description || 'A curated collection of games.'}
                   </Text>
                   <Group gap="xs">
-                    <Text
-                      size="sm"
-                      fw={500}
-                    >
-                      {row.visibleCount} of {row.totalCount} games visible
-                    </Text>
-                    {row.visibleCount === 0 && <Badge color="yellow">Hidden from audience</Badge>}
+                    {shelf ? (
+                      <>
+                        <Button
+                          {...workspaceActionProps}
+                          variant="light"
+                          size="compact-sm"
+                          id={`draft-${row.collectionId}`}
+                          component={Link}
+                          to={previewPath(params, {
+                            mode: 'Draft',
+                            section: 'shelf',
+                            shelf: row.collectionId,
+                          })}
+                          state={state}
+                          aria-label={`Preview ${row.name} in Draft`}
+                        >
+                          Draft {shelf.draftCount} of {shelf.totalCount}
+                        </Button>
+                        {shelf.liveCount === null ? (
+                          <Text
+                            size="sm"
+                            c="dimmed"
+                          >
+                            Live not published
+                          </Text>
+                        ) : (
+                          <Button
+                            {...workspaceActionProps}
+                            variant="subtle"
+                            size="compact-sm"
+                            id={`live-${row.collectionId}`}
+                            component={Link}
+                            to={previewPath(params, {
+                              mode: 'Live',
+                              section: 'shelf',
+                              shelf: row.collectionId,
+                            })}
+                            state={state}
+                            aria-label={`Preview ${row.name} in Live`}
+                          >
+                            Live {shelf.liveCount} of {shelf.totalCount}
+                          </Button>
+                        )}
+                        {shelf.draftCount === 0 && <Badge color="yellow">Omitted from draft</Badge>}
+                      </>
+                    ) : (
+                      <Text size="sm">{row.totalCount} games in collection</Text>
+                    )}
                   </Group>
                 </Stack>
               </Group>
@@ -215,7 +382,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                 <ActionIcon
                   variant="subtle"
                   aria-label={`Move ${row.name} up`}
-                  disabled={index === 0 || save.isPending}
+                  disabled={filter !== 'all' || index === 0 || unavailable}
                   onClick={() => move(index, -1)}
                 >
                   <IconArrowUp size={17} />
@@ -223,7 +390,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                 <ActionIcon
                   variant="subtle"
                   aria-label={`Move ${row.name} down`}
-                  disabled={index === rows.length - 1 || save.isPending}
+                  disabled={filter !== 'all' || index === rows.length - 1 || unavailable}
                   onClick={() => move(index, 1)}
                 >
                   <IconArrowDown size={17} />
@@ -232,7 +399,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
                   variant="subtle"
                   color="gray"
                   aria-label={row.isInherited ? `Hide ${row.name}` : `Detach ${row.name}`}
-                  disabled={save.isPending}
+                  disabled={unavailable}
                   onClick={() =>
                     save.mutate(items.filter((i) => i.collectionId !== row.collectionId))
                   }
@@ -248,7 +415,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
               <Switch
                 label="Featured shelf"
                 checked={row.isFeatured}
-                disabled={save.isPending}
+                disabled={unavailable}
                 onChange={(e) => {
                   const featured = e.currentTarget.checked;
                   save.mutate(
@@ -266,6 +433,9 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
               <Button
                 component={Link}
                 to={`/collections/${row.collectionId}`}
+                state={{
+                  libraryReturnTo: pathname + search,
+                }}
                 variant="subtle"
                 color="gray"
                 size="xs"
@@ -281,10 +451,19 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
         c="dimmed"
         size="sm"
       >
-        Order applies to this library. Ottercade shows the first five nonempty featured collections.
-        Detaching keeps the shared collection intact. Hide an inherited shelf here and use Attach
-        collection to restore it.
+        Order applies to this library. Choose all attached collections to reorder. Ottercade shows
+        the first five nonempty featured collections. Detaching keeps the shared collection intact.
+        Hide an inherited shelf here and use Attach collection to restore it.
       </Text>
+      {rows.some((row) => row.isInherited) && (
+        <Text
+          size="sm"
+          c="dimmed"
+        >
+          Adding a local shelf can keep the current order and featured settings here when the source
+          changes.
+        </Text>
+      )}
       <Modal
         opened={attaching}
         onClose={() => setAttaching(false)}
@@ -313,7 +492,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
           )}
           <Button
             {...workspaceActionProps}
-            disabled={!selected}
+            disabled={!selected || unavailable}
             loading={save.isPending}
             onClick={() => {
               if (selected) void attach(selected);
@@ -329,7 +508,7 @@ export function LibraryCollections({ libraryId }: { libraryId: string }) {
         collection={null}
         onSaved={(id) => {
           setCreating(false);
-          void attach(id);
+          if (!changed) void attach(id);
         }}
       />
     </Stack>

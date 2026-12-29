@@ -7,7 +7,11 @@ import {
 } from './enrichmentWorkspaceCache';
 import { artworkKeys } from './useArtwork';
 import { catalogSearchKeys } from './useCatalogSearch';
-import { libraryManagementKeys, titleLookupKeys } from './useLibraryManagement';
+import {
+  cancelLibraryPreviewChecks,
+  libraryManagementKeys,
+  titleLookupKeys,
+} from './useLibraryManagement';
 import { normalizeTitleDetail, titleDetailKeys } from './useTitleDetail';
 
 /** A successful write stays accepted even when its subsequent relationship reads fail. */
@@ -94,6 +98,7 @@ export async function invalidateTitleSurfaces(
   titleId: string,
   keepAcceptedDetail = false,
 ): Promise<void> {
+  cancelLibraryPreviewChecks(cache);
   await Promise.all(
     titleSurfaceKeys(titleId)
       .filter((key) => !keepAcceptedDetail || key[0] !== titleDetailKeys.all[0])

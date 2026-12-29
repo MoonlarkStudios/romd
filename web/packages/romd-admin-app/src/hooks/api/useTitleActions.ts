@@ -28,6 +28,7 @@ import {
 import { type UploadProgress, UploadRequestError, uploadWithProgress } from './uploadWithProgress';
 import { catalogSearchKeys } from './useCatalogSearch';
 import { coverageStatsKeys } from './useCoverageStats';
+import { invalidateLibraries } from './useLibraryManagement';
 import { managedSystemKeys } from './useManagedSystems';
 import { type TitleDetailView, titleDetailKeys } from './useTitleDetail';
 import { trackedCollectionKeys } from './useTrackedCollection';
@@ -112,6 +113,7 @@ export function useSetTitleTracking() {
       queryClient.invalidateQueries({
         queryKey: trackedCollectionKeys.all,
       });
+      void invalidateLibraries(queryClient);
       queryClient.invalidateQueries({
         queryKey: coverageStatsKeys.all,
       });
@@ -163,6 +165,7 @@ export function useSetTitlesTracking() {
       queryClient.invalidateQueries({
         queryKey: trackedCollectionKeys.all,
       });
+      void invalidateLibraries(queryClient);
       queryClient.invalidateQueries({
         queryKey: coverageStatsKeys.all,
       });

@@ -10,8 +10,8 @@ import {
   Title,
 } from '@mantine/core';
 import { IconPlus, IconSearch, IconStack2 } from '@tabler/icons-react';
-import { useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useCollections } from '../../hooks/api/useCollectionManagement';
@@ -19,20 +19,39 @@ import { useLibraries } from '../../hooks/api/useLibraryManagement';
 import { usePermissions } from '../../hooks/usePermissions';
 import { CollectionFormModal } from './CollectionFormModal';
 import classes from './Collections.module.css';
+import { collectionDirectory, collectionTab } from './collectionNavigation';
 
 export function Collections() {
   const { canUploadRoms, canManageUsers } = usePermissions();
   const query = useCollections();
   const libraries = useLibraries(canManageUsers);
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const { search, suffix } = collectionDirectory(params);
+  const { state } = useLocation();
+  const origin = state?.collectionId;
+  const returnRow = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (origin && query.isSuccess) returnRow.current?.focus();
+  }, [
+    origin,
+    query.isSuccess,
+  ]);
   const navigate = useNavigate();
-  const [search, setSearch] = useState('');
+  function setSearch(value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set('q', value);
+    else next.delete('q');
+    setParams(next, {
+      replace: true,
+      preventScrollReset: true,
+    });
+  }
   const [opened, setOpened] = useState(false);
   if (params.get('collection'))
     return (
       <Navigate
         replace
-        to={`/collections/${params.get('collection')}`}
+        to={`/collections/${params.get('collection')}${suffix}`}
       />
     );
   const filtered = (query.data ?? []).filter((c) =>
@@ -141,7 +160,8 @@ export function Collections() {
                 className={classes.listRow}
               >
                 <Link
-                  to={`/collections/${collection.id}`}
+                  ref={collection.id === origin ? returnRow : undefined}
+                  to={`/collections/${collection.id}${suffix}`}
                   className={classes.collectionLink}
                 >
                   {collection.coverUrl ? (
@@ -234,7 +254,7 @@ export function Collections() {
                     ) : (
                       <Text
                         component={Link}
-                        to={`/collections/${collection.id}?tab=audiences`}
+                        to={`/collections/${collection.id}?${collectionTab(params, 'audiences')}`}
                         size="xs"
                         className={classes.relationshipLink}
                       >
@@ -252,7 +272,7 @@ export function Collections() {
         opened={opened}
         onClose={() => setOpened(false)}
         collection={null}
-        onSaved={(id) => navigate(`/collections/${id}?tab=build`)}
+        onSaved={(id) => navigate(`/collections/${id}?${collectionTab(params, 'build')}`)}
       />
     </div>
   );

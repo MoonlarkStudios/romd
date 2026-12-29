@@ -94,10 +94,48 @@ catalog snapshot. Inspect matching, added, removed or excluded games, or search
 for a specific title. Results explain the primary exclusion and relevant ratings.
 Evaluation saves no rules, starts no publication and changes no consumer access.
 
-Each result page evaluates again, so concurrent catalog changes can alter totals
-between pages. Choose **Save changes** when the draft is right. The save bar
-shows when your changes are saved. Unsaved edits require a decision before
-leaving the workspace. Use **Preview** to check the published audience.
+Each results page evaluates again, so concurrent catalog changes can alter
+totals between pages. **Compared with saved rules** describes your unsaved
+edits. Choose **Save and preview** to save them and open the audience preview.
+If saving fails, your edits stay in Games. You can also **Save changes** and
+keep editing. Leaving with unsaved edits asks whether to keep or discard them.
+
+## Preview an audience
+
+Start in **Overview → Draft health**. The check uses the saved configuration.
+Select a count to see its games or collections. **Selected games** counts the
+selection before all eligibility checks. **Visible owned games** includes
+incomplete games with an owned release. **Owned and playable** excludes those
+with incomplete files. A game can appear on multiple shelves and still count
+only once. **Without a shelf** finds visible games missing from every attached
+collection. Choose **Build collections** to place them.
+
+Use **Preview draft** or open **Preview → Audience shelves and games**.
+
+- **Draft** shows the owned games that would be visible after publishing the
+  saved rules. It opens by default before first publication and while changes
+  are pending.
+- **Live** shows this audience’s last successful publication, even when its
+  source uses Live rules. It opens by default for a current publication. Before
+  the first publication, Live is disabled. If Draft is unavailable during a
+  rebuild, you can still switch to Live for a published audience.
+- **Changes** compares the two sets. Check additions and removals separately
+  and see which shelves would appear or become empty. Before first publication
+  the comparison starts from an empty audience. Both views use today’s shelf
+  placements, order, membership and artwork.
+
+**Home** uses the first five nonempty featured collections in placement
+order. The spotlight draws up to three different games from the first three
+collections. The lead collection moves to the end of the rails. Use **Open
+collection** to see a complete shelf in play order, **Collections** for every
+visible shelf, or **Games** to search and inspect individual games. An empty
+shelf stays available for inspection from the library’s **Collections** tab.
+
+The preview shows shared audience content at desktop, tablet and mobile
+widths. It leaves out personal history, private notes, bookmarks, downloads
+and play. Availability here does not indicate device compatibility. Use
+**Refresh** to check again. If the results change while you browse, the
+preview starts a fresh check once. Choose **Retry** if it changes again.
 
 ## Publish changes
 
@@ -106,8 +144,9 @@ publication and **Publish changes** after later imports, policy edits, or tracki
 changes. Consumers keep the previous published snapshot until publication succeeds.
 
 Review the change in owned games, assigned account count, and shelves that will
-become empty before confirming publication. If the inputs change, review the new
-impact before trying again. The library shows the latest publication job and its
+become empty before confirming publication. Review checks the saved rules again.
+If the audience has changed since preview, check the updated impact and tick
+the acknowledgement before publishing. Closing review leaves access unchanged. The library shows the latest publication job and its
 outcome. Repair invalid rules or wait for a catalog rebuild, then review and publish
 again when prompted.
 
@@ -115,14 +154,18 @@ again when prompted.
 
 Use **Collections** to attach, detach, reorder and feature shared collections.
 Attachment controls placement for this audience. Editing a shared collection
-changes it for all attached libraries. Empty filtered collections remain manageable
-here and are omitted from consumer shelves. See [Collections](collection-workspace.md).
+changes it for all attached libraries. A newly added game that people can
+already access can appear on a shelf immediately. Removing it from the shelf
+can leave it in Browse. Select a **Draft** or **Live** count to open that shelf.
+Use **Show collections** to find empty or newly visible shelves. Choose **All
+attached collections** to reorder them. See [Collections](collection-workspace.md).
 
 Turn on **Inherit collections** alongside **Game source** to follow the
 source's shelves. This takes effect when you save. Collections already attached
 locally stay local. Hide an inherited shelf in **Collections** and attach it
 again to restore it. Rearranging or featuring shelves here preserves your
-layout as the source adds new shelves at the end. Removing a shelf from the
+layout as the source adds new shelves at the end. Adding a local shelf can
+also preserve the current order and featured settings here. Removing a shelf from the
 source removes its inherited placements. Changing sources or turning off
 inheritance clears inherited placements and overrides, keeping local shelves.
 A shelf can only show games available to that audience.
@@ -170,10 +213,10 @@ in a library**. Pick a library, then use **Choose another library** to compare
 the same game across audiences. **Back to title** or **Back to review** returns
 to where you started.
 
-**Preview** shows owned games in the published audience, including collection
-order. Use **Filter by collection** to see an attached collection. The game
-picker, **Game results**, and **Preview** use the title's selected cover.
-Preview does not simulate a device or promise emulator compatibility.
+From a result, choose **Why hidden?** to check its current eligibility.
+Use **Review tracking** to open the title’s tracking control or **Review game
+selection** to inspect this library’s rules. **Hidden on this shelf** also
+includes collection members outside the saved selection.
 
 The signed-in consumer web app updates its library views and restarts paging
 when it observes a new publication.

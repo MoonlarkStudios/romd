@@ -16,17 +16,13 @@
 .sectionHeading { composes: sectionHeading from "../../components/Workspace/Workspace.module.css"; }
 .stat { font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: 0; }
 .overviewStat { min-width: 0; padding: 0 0 18px; border-bottom: 1px solid var(--mantine-color-default-border); }
-.overviewSection { padding: 8px 0 20px; border-bottom: 1px solid var(--mantine-color-default-border); }
 .tabs { composes: tabs from "../../components/Workspace/Workspace.module.css"; }
 .tabsList { composes: tabsList from "../../components/Workspace/Workspace.module.css"; }
 .tab { composes: tab from "../../components/Workspace/Workspace.module.css"; }
 .shelf { border: 1px solid var(--mantine-color-default-border); border-radius: 14px; padding: 20px; background: var(--mantine-color-default); }
 .shelfArt { width: 64px; height: 78px; border-radius: 8px; object-fit: cover; background: var(--mantine-color-default-hover); display: grid; place-items: center; color: var(--mantine-color-dimmed); flex-shrink: 0; }
-.preview { border: 1px solid var(--mantine-color-default-border); border-radius: 18px; padding: 28px; background: var(--mantine-color-default); }
-.gameArt { aspect-ratio: 3 / 4; width: 100%; border-radius: 9px; }
 .empty { padding: 32px 0; }
 .saveBar { border-top: 1px solid var(--mantine-color-default-border); padding-top: 20px; margin-top: 14px; }
-@media (max-width: 600px) { .preview { padding: 18px; } }
 @media (max-width: 800px) { .libraryRow { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; } .rowPolicy { grid-column: 1; grid-row: 2; } .libraryRow > svg { display: none; } }
 
 .gamesWorkspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
@@ -55,3 +51,29 @@
   color: var(--mantine-color-dimmed);
 }
 .comparisonIcon[data-positive] { color: var(--mantine-primary-color-light-color); }
+
+.healthMetrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  column-gap: var(--mantine-spacing-xl);
+}
+.healthMetric {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-xs) 0;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+  text-decoration: none;
+  color: inherit;
+  font-size: var(--mantine-font-size-sm);
+}
+.healthMetric:hover, .healthMetric:focus-visible {
+  color: var(--mantine-primary-color-filled);
+  text-decoration: underline;
+}
+.healthMetric:focus-visible {
+  outline: 2px solid var(--romd-admin-focus);
+  outline-offset: 2px;
+}
+.healthMetric strong { font-variant-numeric: tabular-nums; }

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { writtenTitleFixture, writtenTitleViewFixture } from '../../test/msw/fixtures/enrichment';
 import { TitleConflictError } from './titleConflict';
 import { catalogSearchKeys } from './useCatalogSearch';
+import { libraryManagementKeys } from './useLibraryManagement';
 import {
   useDeleteTitleMedia,
   useMergeTitles,
@@ -58,6 +59,7 @@ function createHarness() {
   });
   queryClient.setQueryData(catalogSearchKeys.all, 'catalog');
   queryClient.setQueryData(trackedCollectionKeys.all, 'tracked');
+  queryClient.setQueryData(libraryManagementKeys.previews(), 'preview');
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
@@ -79,7 +81,7 @@ describe('tracking query invalidation', () => {
     });
   });
 
-  it('invalidates catalog and tracked collection queries after a single tracking mutation', async () => {
+  it('invalidates catalog, tracking and preview queries after a single tracking mutation', async () => {
     const { queryClient, wrapper } = createHarness();
     const { result } = renderHook(() => useSetTitleTracking(), {
       wrapper,
@@ -94,9 +96,10 @@ describe('tracking query invalidation', () => {
 
     expect(queryClient.getQueryState(catalogSearchKeys.all)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(trackedCollectionKeys.all)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(libraryManagementKeys.previews())?.isInvalidated).toBe(true);
   });
 
-  it('invalidates catalog and tracked collection queries after a bulk tracking mutation', async () => {
+  it('invalidates catalog, tracking and preview queries after a bulk tracking mutation', async () => {
     const { queryClient, wrapper } = createHarness();
     const { result } = renderHook(() => useSetTitlesTracking(), {
       wrapper,
@@ -114,6 +117,7 @@ describe('tracking query invalidation', () => {
 
     expect(queryClient.getQueryState(catalogSearchKeys.all)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(trackedCollectionKeys.all)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(libraryManagementKeys.previews())?.isInvalidated).toBe(true);
   });
   it('sends canonical pins and explicit reset without changing tracking', async () => {
     const { wrapper } = createHarness();
