@@ -43,7 +43,8 @@ public sealed class LibraryMaterializationService(
         logger.LogInformation("Materializing library '{Name}' (ID: {Id})", library.Name, library.Id);
 
         // A rotated revision never returns, so a stale review settles even when the claim timed out.
-        if (job?.ReviewedRevision is { } reviewed && library.MaterializationRevision != reviewed)
+        if (job is { ReviewedRevision: null } && library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder ||
+            job?.ReviewedRevision is { } reviewed && library.MaterializationRevision != reviewed)
             return await SettleAsync(library, job, PublicationOutcome.InputsChanged, null, MaterializationResult.Deferred(), ct);
         if (claim.IsError)
         {
@@ -74,8 +75,8 @@ public sealed class LibraryMaterializationService(
 
         var platformIdsNeedingRebuild = await catalogProjection.GetPlatformIdsNeedingRebuildAsync(ct);
         var blocked = platformIdsNeedingRebuild.Count != 0 &&
-            (library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly
-                ? (await libraryRepo.GetHandpickedPlatformIdsAsync(library.Configuration.IncludeTitleIds, ct)).Any(platformIdsNeedingRebuild.Contains)
+            (!library.Configuration.HasOpenSelection()
+                ? (await libraryRepo.GetSelectedPlatformIdsAsync(library.Configuration, ct)).Any(platformIdsNeedingRebuild.Contains)
                 : MaterializationCatalogGate.IsBlocked(library.Configuration, platformIdsNeedingRebuild));
         if (blocked)
         {
@@ -88,7 +89,7 @@ public sealed class LibraryMaterializationService(
             return await SettleAsync(library, job, PublicationOutcome.CatalogRebuilding, null, MaterializationResult.Deferred(), ct);
         }
 
-        var candidates = library.Configuration.SourceLibraryId.HasValue
+        var candidates = library.Configuration.Inputs().Any()
             ? await dataProvider.GetSourceCandidatesAsync(libraryId, library.Configuration, ct)
             : await dataProvider.GetCandidatesAsync(library.Configuration, ct);
         if (candidates is null)

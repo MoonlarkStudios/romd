@@ -70,8 +70,8 @@ export function CollectionAudiences({ collectionId }: { collectionId: string }) 
         size="sm"
         c="dimmed"
       >
-        Edits to this shared collection update every attached library. Each audience’s access rules
-        still apply.
+        Shelf edits show up immediately for games the audience can access. To use this collection to
+        select games, open Games in the library.
       </Text>
       {placements.isError ? (
         <Alert color="red">{placements.error.message}</Alert>
@@ -274,7 +274,8 @@ function CollectionAttachmentPicker({
               size="sm"
               c="dimmed"
             >
-              Each library’s rules determine which games its audience sees.
+              This adds a shelf to each library. Its audience sees only games they already have
+              access to.
             </Text>
           )}
           <TextInput
@@ -365,7 +366,7 @@ function CollectionAttachmentPicker({
             >
               {availableIds.length
                 ? `Add to ${availableIds.length} ${availableIds.length === 1 ? 'library' : 'libraries'}`
-                : 'Add to libraries'}
+                : 'Show as shelf'}
             </Button>
           </Group>
         </>

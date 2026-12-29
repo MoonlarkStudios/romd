@@ -57,7 +57,7 @@ public interface ICollectionRepository
     /// </summary>
     Task ApplyItemOrderStagedAsync(int collectionId, IReadOnlyCollection<CollectionItem> items, CancellationToken ct = default);
 
-    Task DeleteAsync(int id, CancellationToken ct = default);
+    Task<ErrorOr<Deleted>> DeleteAsync(int id, CancellationToken ct = default);
 }
 
 /// <summary>

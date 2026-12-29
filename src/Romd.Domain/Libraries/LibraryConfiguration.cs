@@ -16,8 +16,13 @@ public enum LibrarySourceMode
 public enum LibraryTitleSelectionMode
 {
     Rules = 0,
-    IncludeOnly = 1
+    IncludeOnly = 1,
+    Builder = 2
 }
+
+public enum LibraryInputRole { Include, Require, Exclude }
+
+public sealed record LibraryInput(int LibraryId, LibrarySourceMode Mode, LibraryInputRole Role);
 
 public enum LibraryConfigurationState
 {
@@ -61,6 +66,69 @@ public sealed record LibraryConfiguration
         UnknownGenrePolicy = UnknownMetadataPolicy.Hide,
         ShowMissingGames = false
     };
+
+    // LibraryCollectionSources owns these links. They are independent of shelf placement.
+    private IReadOnlyList<int> _sourceCollectionIds = Array.Empty<int>();
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<int> SourceCollectionIds
+    {
+        get => _sourceCollectionIds;
+        init => _sourceCollectionIds = value is null ? null! : Array.AsReadOnly(value.Order().ToArray());
+    }
+
+    private IReadOnlyList<int> _requiredCollections = [];
+    private IReadOnlyList<int> _excludedCollections = [];
+    private IReadOnlyList<LibraryInput> _inputs = [];
+    private IReadOnlyList<int> _matchingPlatforms = [];
+    private IReadOnlyList<string> _matchingGenres = [];
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<int> RequiredCollectionIds
+    {
+        get => _requiredCollections;
+        init => _requiredCollections = value is null ? null! : Array.AsReadOnly(value.Order().ToArray());
+    }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<int> ExcludedCollectionIds
+    {
+        get => _excludedCollections;
+        init => _excludedCollections = value is null ? null! : Array.AsReadOnly(value.Order().ToArray());
+    }
+
+    public IReadOnlyList<LibraryInput> LibraryInputs
+    {
+        get => _inputs;
+        init => _inputs = value is null ? null! : Array.AsReadOnly(value.ToArray());
+    }
+
+    public bool IncludeMatchingGames { get; init; }
+    public IReadOnlyList<int> MatchingPlatformIds
+    {
+        get => _matchingPlatforms;
+        init => _matchingPlatforms = value is null ? null! : Array.AsReadOnly(value.ToArray());
+    }
+    public IReadOnlyList<string> MatchingGenres
+    {
+        get => _matchingGenres;
+        init => _matchingGenres = value is null ? null! : Array.AsReadOnly(value.ToArray());
+    }
+
+    public int[] CollectionInputs() => [.. SourceCollectionIds, .. RequiredCollectionIds, .. ExcludedCollectionIds];
+
+    public IEnumerable<LibraryInput> Inputs()
+    {
+        if (SourceLibraryId is int id)
+            yield return new(id, SourceMode, LibraryInputRole.Require);
+        foreach (var input in LibraryInputs)
+            yield return input;
+    }
+
+    public bool CanBoundSelection() => TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
+        !IncludeMatchingGames && !LibraryInputs.Any(i => i.Role == LibraryInputRole.Include && i.Mode == LibrarySourceMode.LiveRules);
+
+    public bool HasOpenSelection() => TitleSelectionMode == LibraryTitleSelectionMode.Rules ||
+        IncludeMatchingGames || LibraryInputs.Any(input => input.Role == LibraryInputRole.Include);
 
     // Scope
     public int? SourceLibraryId { get; init; }
@@ -171,6 +239,33 @@ public static class LibraryConfigurationValidator
 
         if (config.ExcludeTitleIds is null)
             return "Excluded title IDs are required.";
+
+        if (config.SourceCollectionIds is null || config.RequiredCollectionIds is null ||
+            config.ExcludedCollectionIds is null || config.LibraryInputs is null ||
+            config.MatchingPlatformIds is null || config.MatchingGenres is null)
+            return "Selection inputs are required.";
+
+        var collections = config.CollectionInputs();
+        if (collections.Length > 500 || collections.Any(id => id <= 0) ||
+            collections.Distinct().Count() != collections.Length)
+            return "Choose up to 500 distinct collections.";
+
+        if (config.LibraryInputs.Count > 100 || config.LibraryInputs.Any(i => i is null || i.LibraryId <= 0 ||
+                !Enum.IsDefined(i.Mode) || !Enum.IsDefined(i.Role)) ||
+            config.Inputs().GroupBy(i => (i.LibraryId, i.Mode)).Any(group => group.Count() > 1))
+            return "Choose distinct library inputs with valid modes and roles.";
+
+        if (!config.IncludeMatchingGames && (config.MatchingPlatformIds.Count > 0 || config.MatchingGenres.Count > 0) ||
+            config.MatchingPlatformIds.Any(id => id <= 0) || config.MatchingGenres.Any(string.IsNullOrWhiteSpace))
+            return "Choose valid matching rules.";
+
+        if (config.TitleSelectionMode != LibraryTitleSelectionMode.Builder &&
+            (collections.Length > 0 || config.LibraryInputs.Count > 0 || config.IncludeMatchingGames))
+            return "Choose the builder to combine game sources.";
+
+        if (config.TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
+            config.IncludeTitleIds.Intersect(config.ExcludeTitleIds).Any())
+            return "A game cannot be both individually added and excluded.";
 
         if (config.AllowedPlatformIds.Any(id => id <= 0))
             return "Allowed platform IDs must be valid positive identifiers.";

@@ -1328,6 +1328,11 @@ namespace Romd.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
 
+                    b.Property<Guid>("MembershipRevision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -2599,6 +2604,45 @@ namespace Romd.Persistence.Migrations
                     b.HasIndex("CollectionId");
 
                     b.ToTable("LibraryCollections", "romd");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.LibraryCollectionSourceEntity", b =>
+                {
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CollectionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Role")
+                        .HasColumnType("integer");
+
+                    b.HasKey("LibraryId", "CollectionId");
+
+                    b.HasIndex("CollectionId", "LibraryId");
+
+                    b.ToTable("LibraryCollectionSources", "romd");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.LibraryDependencyEntity", b =>
+                {
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SourceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Mode")
+                        .HasColumnType("integer");
+
+                    b.HasKey("LibraryId", "SourceId", "Mode");
+
+                    b.HasIndex("SourceId", "Mode", "LibraryId");
+
+                    b.ToTable("LibraryDependencies", "romd", t =>
+                        {
+                            t.HasCheckConstraint("CK_LibraryDependencies_Distinct", "\"LibraryId\" <> \"SourceId\"");
+                        });
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.LibraryEntity", b =>
@@ -6437,6 +6481,37 @@ namespace Romd.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.LibraryCollectionSourceEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.CollectionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CollectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_LibraryCollectionSources_Collection");
+
+                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
+                        .WithMany("SelectionSources")
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.LibraryDependencyEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
+                        .WithMany("Dependencies")
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
+                        .WithMany()
+                        .HasForeignKey("SourceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.LibraryEntity", b =>
                 {
                     b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
@@ -6998,6 +7073,13 @@ namespace Romd.Persistence.Migrations
                     b.Navigation("Disks");
 
                     b.Navigation("Roms");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.LibraryEntity", b =>
+                {
+                    b.Navigation("Dependencies");
+
+                    b.Navigation("SelectionSources");
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.MediaReconciliationDefinitionEntity", b =>

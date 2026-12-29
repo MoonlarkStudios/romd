@@ -495,7 +495,10 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
       {reviewing && (
         <LibraryPublishDialog
           libraryId={libraryId}
-          usesLiveRules={library.configuration?.sourceMode === 'LiveRules'}
+          usesLiveRules={
+            library.configuration?.sourceMode === 'LiveRules' ||
+            !!library.configuration?.libraryInputs?.some((i) => i.mode === 'LiveRules')
+          }
           action={publishLabel}
           blockedReason={publishBlockedReason}
           close={() => setReviewing(false)}
@@ -522,7 +525,11 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
               key={tab}
               value={tab}
             >
-              {tab === 'access' ? 'People' : tab.charAt(0).toUpperCase() + tab.slice(1)}
+              {tab === 'access'
+                ? 'People'
+                : tab === 'collections'
+                  ? 'Shelves'
+                  : tab.charAt(0).toUpperCase() + tab.slice(1)}
             </Tabs.Tab>
           ))}
         </Tabs.List>
@@ -590,7 +597,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 mt="md"
                 onClick={() => go('collections')}
               >
-                Arrange collections
+                Arrange shelves
               </Button>
             </div>
             <div className={classes.overviewStat}>
@@ -657,7 +664,12 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           onPreview={() => setPreviewAfterSave(true)}
         />
       )}
-      {active === 'collections' && <LibraryCollections libraryId={libraryId} />}
+      {active === 'collections' && (
+        <LibraryCollections
+          libraryId={libraryId}
+          sourceIds={library.configuration?.sourceCollectionIds}
+        />
+      )}
       {active === 'access' && <LibraryPeople library={library} />}
       {active === 'preview' && (
         <Stack gap="lg">

@@ -13,6 +13,9 @@ public sealed record TitleCandidates(
     IReadOnlyList<GameCandidate> Candidates,
     bool IsTracked)
 {
+    public IReadOnlyList<int> CollectionIds { get; init; } = [];
+    public IReadOnlyList<LibraryInput> MatchedInputs { get; init; } = [];
+    public IReadOnlyList<int> PublishedLibraryIds { get; init; } = [];
     // A handpick is a selection inside the source, never proof of membership.
     public int? SourceMemberId { get; init; }
 }

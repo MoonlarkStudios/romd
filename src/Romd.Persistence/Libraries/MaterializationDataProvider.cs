@@ -66,20 +66,25 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                           select title;
         }
 
-        if (config.TitleSelectionMode == LibraryTitleSelectionMode.Rules &&
+        if (config.TitleSelectionMode != LibraryTitleSelectionMode.IncludeOnly &&
             config.AllowedPlatformIds.Count > 0)
         {
             var platformIds = config.AllowedPlatformIds.ToList();
             titlesQuery = titlesQuery.Where(t => platformIds.Contains(t.PlatformId));
         }
 
-        if (config.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly)
+        if (config.CanBoundSelection())
+        {
+            var selected = LibrarySourcePlan.ExplicitTitles(context, config);
+            titlesQuery = titlesQuery.Where(t => selected.Contains(t.Id));
+        }
+        else if (config.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly)
         {
             var titleIds = config.IncludeTitleIds.ToList();
             titlesQuery = titlesQuery.Where(t => titleIds.Contains(t.Id));
         }
 
-        var plan = await LibrarySourcePlan.ResolveAsync(context, libraryId, config.SourceLibraryId, config.SourceMode, ct);
+        var plan = await LibrarySourcePlan.ResolveAsync(context, libraryId, config, ct);
         if (plan is null)
             return null;
         titlesQuery = plan.Restrict(context, titlesQuery, config);
@@ -96,7 +101,7 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
         var regions = context.DatGameRegions.AsNoTracking();
         var languages = context.DatGameLanguages.AsNoTracking();
         if (config.SourceLibraryId.HasValue || !config.IncludeUntrackedTitles ||
-            config.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly ||
+            config.TitleSelectionMode != LibraryTitleSelectionMode.Rules ||
             config.AllowedPlatformIds.Count > 0)
         {
             roms = roms.Where(r => candidateGameIds.Contains(r.DatGameId));
@@ -179,8 +184,9 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                 g => g.Key,
                 g => g.Select(r => r.ToDomain()).ToList());
 
-        bool proven = !plan.UsesRules && plan.PublishedId.HasValue && config.SourceAdditions().Length == 0;
-        HashSet<int> members = proven ? [] : await plan.ReadPublishedMembersAsync(context, candidateTitleIds.ToArray(), ct);
+        var memberships = await LibrarySourcePlan.ReadMembershipsAsync(context, plan.CollectionInputs(config),
+            candidateTitleIds.ToArray(), ct);
+        var members = await plan.ReadPublishedMembersAsync(context, candidateTitleIds.ToArray(), ct);
         var titles = candidateRows
             .GroupBy(r => r.TitleId)
             .Select(g =>
@@ -205,8 +211,9 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                     first.Genre,
                     ratingsLookup.GetValueOrDefault(first.TitleId) ?? [],
                     candidates,
-                    first.IsTracked);
-                return plan.Apply(facts, proven || members.Contains(first.TitleId));
+                    first.IsTracked)
+                { CollectionIds = memberships.GetValueOrDefault(first.TitleId) ?? [] };
+                return plan.Apply(facts with { PublishedLibraryIds = members.GetValueOrDefault(first.TitleId) ?? [] });
             })
             .ToList();
         return titles;

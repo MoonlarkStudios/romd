@@ -101,6 +101,8 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
     public DbSet<GameLanguageAliasEntity> GameLanguageAliases => Set<GameLanguageAliasEntity>();
     public DbSet<DatGameRegionEntity> DatGameRegions => Set<DatGameRegionEntity>();
     public DbSet<DatGameLanguageEntity> DatGameLanguages => Set<DatGameLanguageEntity>();
+    public DbSet<LibraryDependencyEntity> LibraryDependencies => Set<LibraryDependencyEntity>();
+    public DbSet<LibraryCollectionSourceEntity> LibraryCollectionSources => Set<LibraryCollectionSourceEntity>();
     public DbSet<LibraryCollectionEntity> LibraryCollections => Set<LibraryCollectionEntity>();
     public DbSet<CollectionEntity> Collections => Set<CollectionEntity>();
     public DbSet<CollectionItemEntity> CollectionItems => Set<CollectionItemEntity>();
@@ -235,6 +237,8 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
         GameLanguageAliasEntity.Configure(modelBuilder.Entity<GameLanguageAliasEntity>());
         DatGameRegionEntity.Configure(modelBuilder.Entity<DatGameRegionEntity>());
         DatGameLanguageEntity.Configure(modelBuilder.Entity<DatGameLanguageEntity>());
+        LibraryDependencyEntity.Configure(modelBuilder.Entity<LibraryDependencyEntity>());
+        LibraryCollectionSourceEntity.Configure(modelBuilder.Entity<LibraryCollectionSourceEntity>());
         LibraryCollectionEntity.Configure(modelBuilder.Entity<LibraryCollectionEntity>());
         CollectionEntity.Configure(modelBuilder.Entity<CollectionEntity>());
         CollectionItemEntity.Configure(modelBuilder.Entity<CollectionItemEntity>());

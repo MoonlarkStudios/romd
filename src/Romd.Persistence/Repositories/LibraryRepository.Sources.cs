@@ -11,7 +11,7 @@ public sealed partial class LibraryRepository
 {
     // Serialize graph edits before reading the old edges. Otherwise two individually valid
     // reparentings could commit a cycle. Shelf replacements use the same transaction guard.
-    public async Task LockLibraryGraphAsync(int? proposedSourceId, CancellationToken ct)
+    public async Task LockLibraryGraphAsync(int? proposedSourceId, CancellationToken ct, int[]? otherSources = null)
     {
         if (context.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Library relationship changes require a transaction.");
@@ -21,33 +21,67 @@ public sealed partial class LibraryRepository
         // Order a new edge against publication of this parent only. If the worker already
         // checked for children, wait for its commit before validating the source. Otherwise
         // the worker's activation UPDATE waits and its invalidation sees the new child.
-        if (proposedSourceId is int sourceId)
+        var ids = (otherSources ?? []).Concat(proposedSourceId is int id ? [id] : Array.Empty<int>()).Distinct().ToArray();
+        if (ids.Length > 0)
             await context.Database.ExecuteSqlInterpolatedAsync(
-                $"""SELECT "Id" FROM romd."Libraries" WHERE "Id" = {sourceId} FOR SHARE""", ct);
+                $"""SELECT "Id" FROM romd."Libraries" WHERE "Id" = ANY({ids}) ORDER BY "Id" FOR SHARE""", ct);
+    }
+
+    public async Task LockSelectionSourcesAsync(IReadOnlyList<int> collectionIds, CancellationToken ct)
+    {
+        if (collectionIds.Count == 0)
+            return;
+        if (context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Source selection requires a transaction.");
+
+        var ids = collectionIds.ToArray();
+        await context.Database.ExecuteSqlInterpolatedAsync(
+            $"""SELECT "Id" FROM romd."Collections" WHERE "Id" = ANY({ids}) ORDER BY "Id" FOR SHARE""", ct);
     }
 
     public Task<bool> HasDerivedLibrariesAsync(int libraryId, CancellationToken ct) =>
-        context.Libraries.AnyAsync(l => l.SourceLibraryId == libraryId, ct);
+        context.Libraries.AnyAsync(l => l.SourceLibraryId == libraryId ||
+            context.LibraryDependencies.Any(d => d.SourceId == libraryId && d.LibraryId == l.Id), ct);
+
+    // Called under the proposed collections' share locks and the relationship edit guard.
+    public async Task<bool> PreservesHandpicksAsync(LibraryConfiguration previous, LibraryConfiguration proposed, CancellationToken ct)
+    {
+        if (previous.TitleSelectionMode != LibraryTitleSelectionMode.IncludeOnly ||
+            proposed.TitleSelectionMode != LibraryTitleSelectionMode.Builder || proposed.IncludeMatchingGames ||
+            proposed.LibraryInputs.Count > 0 || proposed.RequiredCollectionIds.Count > 0 || proposed.ExcludedCollectionIds.Count > 0)
+            return false;
+        var members = await context.CollectionItems.Where(i => proposed.SourceCollectionIds.Contains(i.CollectionId))
+            .Select(i => i.TitleId).Distinct().ToArrayAsync(ct);
+        var original = previous.IncludeTitleIds.Except(previous.ExcludeTitleIds).ToHashSet();
+        return original.Except(members).ToHashSet().SetEquals(proposed.IncludeTitleIds) &&
+            members.Except(original).ToHashSet().SetEquals(proposed.ExcludeTitleIds);
+    }
 
     public async Task<bool> CanUseSourceAsync(int? libraryId, int sourceId, LibrarySourceMode mode, CancellationToken ct)
     {
-        if (await LibrarySourcePlan.ResolveAsync(context, libraryId, sourceId, mode, ct) is null)
-            return false;
-        if (libraryId is not int childId)
-            return true;
-
-        return !await WouldCreateCycleAsync(context, childId, sourceId, ct);
+        return await CanUseInputsAsync(libraryId, new LibraryConfiguration { SourceLibraryId = sourceId, SourceMode = mode }, ct);
     }
 
-    internal static Task<bool> WouldCreateCycleAsync(RomdDbContext context, int childId, int sourceId, CancellationToken ct)
+    public async Task<bool> CanUseInputsAsync(int? libraryId, LibraryConfiguration config, CancellationToken ct)
+    {
+        if (await LibrarySourcePlan.ResolveAsync(context, libraryId, config, ct) is null)
+            return false;
+        return libraryId is not int childId || !await WouldCreateCycleAsync(context, childId,
+            config.Inputs().Select(i => i.LibraryId).Distinct().ToArray(), ct);
+    }
+
+    internal static Task<bool> WouldCreateCycleAsync(RomdDbContext context, int childId, int[] sourceIds, CancellationToken ct)
     {
         // UNION terminates even if data was corrupted outside the application.
         return context.Database.SqlQuery<int>($"""
-            WITH RECURSIVE ancestors AS (
-                SELECT "Id", "SourceLibraryId" FROM romd."Libraries" WHERE "Id" = {sourceId}
+            WITH RECURSIVE edges AS (
+                SELECT "Id", "SourceLibraryId" AS parent FROM romd."Libraries" WHERE "SourceLibraryId" IS NOT NULL
+                UNION ALL
+                SELECT "LibraryId", "SourceId" FROM romd."LibraryDependencies"
+            ), ancestors("Id") AS (
+                SELECT unnest({sourceIds}::integer[])
                 UNION
-                SELECT parent."Id", parent."SourceLibraryId" FROM romd."Libraries" parent
-                JOIN ancestors child ON parent."Id" = child."SourceLibraryId"
+                SELECT e.parent FROM edges e JOIN ancestors a ON e."Id" = a."Id"
             )
             SELECT "Id" AS "Value" FROM ancestors
             """).AnyAsync(id => id == childId, ct);
@@ -83,7 +117,10 @@ public sealed partial class LibraryRepository
     {
         // Compare normalized saved policies by value, ignoring placement-only edits.
         var comparable = previous with { InheritCollections = current.InheritCollections };
-        return JsonSerializer.Serialize(comparable) == JsonSerializer.Serialize(current)
+        return previous.SourceCollectionIds.SequenceEqual(current.SourceCollectionIds) &&
+            previous.RequiredCollectionIds.SequenceEqual(current.RequiredCollectionIds) &&
+            previous.ExcludedCollectionIds.SequenceEqual(current.ExcludedCollectionIds) &&
+            JsonSerializer.Serialize(comparable) == JsonSerializer.Serialize(current)
             ? Task.CompletedTask : InvalidateBranchAsync(libraryId, LibrarySourceMode.LiveRules, ct);
     }
 
@@ -100,9 +137,11 @@ public sealed partial class LibraryRepository
         {
             var rows = await context.Libraries.Where(l => l.SourceLibraryId.HasValue && parents.Contains(l.SourceLibraryId.Value))
                 .Select(l => new { l.Id, l.ConfigurationJson }).ToListAsync(ct);
+            var additional = await context.LibraryDependencies.Where(d => parents.Contains(d.SourceId) &&
+                    (mode == null || d.Mode == mode)).Select(d => d.LibraryId).ToArrayAsync(ct);
             var ids = rows.Where(l => (mode is null || LibraryEntity.DeserializeConfig(l.ConfigurationJson).SourceMode == mode)
-                    && visited.Add(l.Id))
-                .Select(l => l.Id).ToArray();
+                    && !visited.Contains(l.Id))
+                .Select(l => l.Id).Concat(additional).Where(visited.Add).ToArray();
             if (ids.Length == 0)
                 break;
             await context.Libraries.Where(l => ids.Contains(l.Id))

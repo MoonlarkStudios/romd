@@ -19,6 +19,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     public async Task<Library?> GetByIdAsync(int id, CancellationToken ct = default)
     {
         var entity = await context.Libraries
+            .Include(l => l.SelectionSources)
             .AsNoTracking()
             .FirstOrDefaultAsync(l => l.Id == id, ct);
 
@@ -28,6 +29,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     public async Task<Library?> GetByNameAsync(string name, CancellationToken ct = default)
     {
         var entity = await context.Libraries
+            .Include(l => l.SelectionSources)
             .AsNoTracking()
             .FirstOrDefaultAsync(l => l.Name == name, ct);
 
@@ -37,6 +39,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     public async Task<Library?> GetDefaultAsync(CancellationToken ct = default)
     {
         var entity = await context.Libraries
+            .Include(l => l.SelectionSources)
             .AsNoTracking()
             .FirstOrDefaultAsync(l => l.IsDefault, ct);
 
@@ -46,6 +49,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     public async Task<IReadOnlyList<Library>> GetAllAsync(CancellationToken ct = default)
     {
         var entities = await context.Libraries
+            .Include(l => l.SelectionSources)
             .AsNoTracking()
             .OrderBy(l => l.Name)
             .ToListAsync(ct);
@@ -99,9 +103,13 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             return validationError;
         }
 
+        if (configuration.CollectionInputs().Length > 0 && await FindMissingIdAsync(
+                context.Collections.AsNoTracking().Select(c => c.Id), configuration.CollectionInputs(), ct) is not null)
+            return "A selected collection no longer exists.";
+
         if (await FindMissingIdAsync(
                 context.Platforms.AsNoTracking().Select(platform => platform.Id),
-                configuration.AllowedPlatformIds,
+                configuration.AllowedPlatformIds.Concat(configuration.MatchingPlatformIds).Distinct().ToArray(),
                 ct) is int missingPlatformId)
         {
             return $"Allowed platform ID {missingPlatformId} does not exist.";
@@ -165,6 +173,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     public async Task<IReadOnlyList<Library>> GetNeedingMaterializationAsync(CancellationToken ct = default)
     {
         var entities = await context.Libraries
+            .Include(l => l.SelectionSources)
             .AsNoTracking()
             .Where(l => l.NeedsMaterialization && l.ConfigurationState == ValidConfigurationState)
             .ToListAsync(ct);
@@ -203,8 +212,11 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             """, ct);
     }
 
-    public async Task<IReadOnlyList<int>> GetHandpickedPlatformIdsAsync(IReadOnlyList<int> titleIds, CancellationToken ct) =>
-        await context.Titles.Where(title => titleIds.Contains(title.Id)).Select(title => title.PlatformId).Distinct().ToArrayAsync(ct);
+    public async Task<IReadOnlyList<int>> GetSelectedPlatformIdsAsync(LibraryConfiguration configuration, CancellationToken ct) =>
+        await context.Titles.Where(title => context.CollectionItems.Any(item =>
+                configuration.SourceCollectionIds.Contains(item.CollectionId) && item.TitleId == title.Id) ||
+                configuration.IncludeTitleIds.Contains(title.Id))
+            .Select(title => title.PlatformId).Distinct().ToArrayAsync(ct);
 
     public async Task FlagAllForRematerializationAsync(CancellationToken ct = default)
     {
@@ -280,9 +292,24 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     private async Task ApplyMutableFieldsAsync(Library library, CancellationToken ct)
     {
         var entity = await context.Libraries
+            .Include(l => l.SelectionSources)
             .AsTracking()
             .SingleAsync(candidate => candidate.Id == library.Id, ct);
         var updated = LibraryEntity.FromDomain(library);
+
+        var wanted = updated.SelectionSources.ToDictionary(link => link.CollectionId);
+        entity.SelectionSources.RemoveAll(link => !wanted.ContainsKey(link.CollectionId));
+        foreach (var link in entity.SelectionSources)
+        {
+            link.Role = wanted[link.CollectionId].Role;
+            wanted.Remove(link.CollectionId);
+        }
+        entity.SelectionSources.AddRange(wanted.Values);
+
+        await context.Entry(entity).Collection(l => l.Dependencies).LoadAsync(ct);
+        var dependencies = updated.Dependencies.ToDictionary(link => (link.SourceId, link.Mode));
+        entity.Dependencies.RemoveAll(link => !dependencies.Remove((link.SourceId, link.Mode)));
+        entity.Dependencies.AddRange(dependencies.Values);
 
         entity.Name = updated.Name;
         entity.SourceLibraryId = updated.SourceLibraryId;

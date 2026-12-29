@@ -35,7 +35,7 @@ public sealed partial class LibraryDraftEvaluator
         if (draft)
         {
             var config = library.Configuration;
-            source = await LibrarySourcePlan.ResolveAsync(context, libraryId, config.SourceLibraryId, config.SourceMode, ct);
+            source = await LibrarySourcePlan.ResolveAsync(context, libraryId, config, ct);
             if (source is null)
                 return LibraryErrors.SourceUnavailable();
             if (await libraries.ValidateConfigurationReferencesAsync(config, ct, libraryId) is not null)
@@ -43,11 +43,11 @@ public sealed partial class LibraryDraftEvaluator
             var dirty = await catalog.GetPlatformIdsNeedingRebuildAsync(ct);
             if (dirty.Count > 0)
             {
-                bool handpicked = config.TitleSelectionMode == SelectionMode.IncludeOnly;
-                var systems = handpicked
-                    ? await libraries.GetHandpickedPlatformIdsAsync(config.IncludeTitleIds, ct)
+                bool explicitSelection = !config.HasOpenSelection();
+                var systems = explicitSelection
+                    ? await libraries.GetSelectedPlatformIdsAsync(config, ct)
                     : config.AllowedPlatformIds;
-                if ((!handpicked && systems.Count == 0) || systems.Any(dirty.Contains))
+                if ((!explicitSelection && systems.Count == 0) || systems.Any(dirty.Contains))
                     return Error.Conflict("Libraries.CatalogUpdating", "A system used by this library is updating. Try again when it finishes.");
             }
         }

@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useCollection, useDeleteCollection } from '../../hooks/api/useCollectionManagement';
+import { useLibraries } from '../../hooks/api/useLibraryManagement';
 import { usePermissions } from '../../hooks/usePermissions';
 import {
   CollectionAttachmentDialog,
@@ -13,6 +14,7 @@ import {
 } from './CollectionAudiences';
 import { CollectionBuild } from './CollectionBuild';
 import { CollectionFormModal } from './CollectionFormModal';
+import { affectedDrafts, collectionRole } from './CollectionImpact';
 import { CollectionPreview } from './CollectionPreview';
 import classes from './Collections.module.css';
 import { collectionDirectory, collectionTab, libraryPlacementReturn } from './collectionNavigation';
@@ -22,6 +24,14 @@ export function CollectionWorkspace() {
   const permissions = usePermissions();
   const collection = useCollection(collectionId);
   const placements = useCollectionPlacements(collectionId, permissions.canManageUsers);
+  const libraries = useLibraries(permissions.canManageUsers);
+  const sources = permissions.canManageUsers
+    ? (libraries.data ?? []).filter((l) => collectionRole(l, collectionId))
+    : [];
+  const affected = permissions.canManageUsers
+    ? affectedDrafts(libraries.data ?? [], collectionId)
+    : [];
+  const indirect = affected.filter((l) => !collectionRole(l, collectionId));
   const remove = useDeleteCollection();
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
@@ -158,6 +168,20 @@ export function CollectionWorkspace() {
             </div>
           </Group>
           <Group>
+            {permissions.canManageUsers && !busy && (
+              <Button
+                component={Link}
+                to="/libraries"
+                state={{
+                  buildFromCollections: [
+                    collectionId,
+                  ],
+                }}
+                {...workspaceActionProps}
+              >
+                Build library
+              </Button>
+            )}
             {canEdit && (
               <Button
                 variant="light"
@@ -171,7 +195,7 @@ export function CollectionWorkspace() {
                 Edit details & artwork
               </Button>
             )}
-            {canDelete && (
+            {canDelete && !sources.length && (
               <Button
                 variant="subtle"
                 color="red"
@@ -196,7 +220,7 @@ export function CollectionWorkspace() {
             size="sm"
             c="dimmed"
           >
-            Libraries
+            Shown as a shelf in
           </Text>
           {placements.isError ? (
             <Button
@@ -228,10 +252,89 @@ export function CollectionWorkspace() {
               size="sm"
               className={classes.relationshipLink}
             >
-              Not used in a library
+              {sources.length || !libraries.isSuccess
+                ? 'Add to a library as a shelf'
+                : 'Not used in a library'}
             </Text>
           )}
         </Group>
+      )}
+      {permissions.canManageUsers && (
+        <Stack
+          gap={4}
+          mt="xs"
+        >
+          {libraries.isError && (
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              onClick={() => libraries.refetch()}
+            >
+              Retry game sources
+            </Button>
+          )}
+          {sources.length > 0 && (
+            <>
+              <Group gap="sm">
+                <Text
+                  size="sm"
+                  c="dimmed"
+                >
+                  {sources.every((l) => collectionRole(l, collectionId) === 'Includes')
+                    ? 'Supplies games to'
+                    : 'Used in game selection by'}
+                </Text>
+                {sources.map((library) => (
+                  <Text
+                    component={Link}
+                    key={library.id}
+                    to={`/libraries/${library.id}?tab=games`}
+                    size="sm"
+                    className={classes.relationshipLink}
+                  >
+                    {library.name}
+                    {collectionRole(library, collectionId) !== 'Includes'
+                      ? ` · ${collectionRole(library, collectionId)}`
+                      : ''}
+                  </Text>
+                ))}
+              </Group>
+              {indirect.length > 0 && (
+                <Group gap="xs">
+                  <Text size="sm">Also affected through Live rules</Text>
+                  {indirect.map((l) => (
+                    <Text
+                      component={Link}
+                      key={l.id}
+                      to={`/libraries/${l.id}?tab=games`}
+                      size="sm"
+                      className={classes.relationshipLink}
+                    >
+                      {l.name}
+                    </Text>
+                  ))}
+                </Group>
+              )}
+              <Text
+                size="sm"
+                c="dimmed"
+              >
+                Adding or removing games changes these drafts. Review and publish each library to
+                update access.
+                {canDelete && ' Remove this source from each library before deleting it.'}
+              </Text>
+            </>
+          )}
+        </Stack>
+      )}
+      {!permissions.canManageUsers && canEdit && (
+        <Text
+          size="sm"
+          c="dimmed"
+        >
+          Other libraries may use this collection. Edits update shared shelves immediately and can
+          change the next publication.
+        </Text>
       )}
       {notice && (
         <Text
@@ -288,6 +391,9 @@ export function CollectionWorkspace() {
         <CollectionBuild
           key={collectionId}
           collection={detail}
+          affected={affected}
+          audienceNames={audienceNames}
+          impactUnavailable={permissions.canManageUsers && !libraries.isSuccess}
           canEdit={canEdit}
           onBusyChange={setBusy}
           onAttach={

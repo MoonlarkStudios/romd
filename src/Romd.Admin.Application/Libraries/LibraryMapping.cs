@@ -102,6 +102,14 @@ public static class LibraryMapping
             IncludeUntrackedTitles = config.IncludeUntrackedTitles,
             ShowMissingGames = config.ShowMissingGames,
             SelectedDiscSetIds = config.SelectedDiscSetIds.Select(IdCoder.Encode).ToList(),
+            RequiredCollectionIds = config.RequiredCollectionIds.Select(IdCoder.Encode).ToArray(),
+            ExcludedCollectionIds = config.ExcludedCollectionIds.Select(IdCoder.Encode).ToArray(),
+            LibraryInputs = config.LibraryInputs.Select(i => new Romd.Contracts.Management.Libraries.LibraryInput(
+                IdCoder.Encode(i.LibraryId), i.Mode.ToContract(), i.Role.ToContract())).ToArray(),
+            IncludeMatchingGames = config.IncludeMatchingGames,
+            MatchingSystemKeys = config.MatchingPlatformIds.Select(systemKeys.Required).ToArray(),
+            MatchingGenres = config.MatchingGenres,
+            SourceCollectionIds = config.SourceCollectionIds.Select(IdCoder.Encode).ToArray(),
             IncludeTitleIds = config.IncludeTitleIds.Select(IdCoder.Encode).ToList(),
             ExcludeTitleIds = config.ExcludeTitleIds.Select(IdCoder.Encode).ToList()
         };

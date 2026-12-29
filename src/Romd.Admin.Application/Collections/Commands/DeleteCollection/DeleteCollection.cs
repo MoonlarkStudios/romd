@@ -17,8 +17,6 @@ public sealed class DeleteCollectionCommandHandler(
         if (collection is null)
             return CollectionErrors.NotFound();
 
-        await collectionRepository.DeleteAsync(command.Id, ct);
-
-        return Result.Deleted;
+        return await collectionRepository.DeleteAsync(command.Id, ct);
     }
 }

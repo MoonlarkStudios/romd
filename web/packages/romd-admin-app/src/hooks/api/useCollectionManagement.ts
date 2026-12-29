@@ -50,7 +50,7 @@ export async function normalizeCollectionDetail(
   };
 }
 
-async function loadCollectionDetail(collectionId: string): Promise<CollectionDetailView> {
+export async function loadCollectionDetail(collectionId: string): Promise<CollectionDetailView> {
   const response = await getCollection({
     path: {
       collectionId,
@@ -109,8 +109,9 @@ function getApiErrorMessage(error: unknown, fallback: string): string {
   return error.detail ?? error.title ?? fallback;
 }
 
-export function useCollections(systemKey?: string) {
+export function useCollections(systemKey?: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: collectionKeys.list(systemKey),
     queryFn: async () => {
       return collectPages(async (cursor) => {

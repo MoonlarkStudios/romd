@@ -279,11 +279,23 @@ public sealed partial class CollectionRepository(
             .AsTracking()
             .SingleOrDefaultAsync(i => i.CollectionId == collectionId && i.TitleId == titleId, ct);
 
-    public async Task DeleteAsync(int id, CancellationToken ct = default)
+    public async Task<ErrorOr<Deleted>> DeleteAsync(int id, CancellationToken ct = default)
     {
-        await context.Collections
-            .Where(c => c.Id == id)
-            .ExecuteDeleteAsync(ct);
+        try
+        {
+            // Reject normal conflicts without attempting cascading deletes. The restrictive
+            // FK also protects against a new source committed after this statement's snapshot.
+            int deleted = await context.Collections.Where(c => c.Id == id &&
+                !context.LibraryCollectionSources.Any(link => link.CollectionId == id)).ExecuteDeleteAsync(ct);
+            if (deleted == 0 && await context.LibraryCollectionSources.AnyAsync(link => link.CollectionId == id, ct))
+                return CollectionErrors.UsedForSelection();
+            return deleted == 0 ? CollectionErrors.NotFound() : Result.Deleted;
+        }
+        catch (Npgsql.PostgresException ex) when (ex.SqlState == Npgsql.PostgresErrorCodes.ForeignKeyViolation &&
+            ex.ConstraintName == "FK_LibraryCollectionSources_Collection")
+        {
+            return CollectionErrors.UsedForSelection();
+        }
     }
 
 

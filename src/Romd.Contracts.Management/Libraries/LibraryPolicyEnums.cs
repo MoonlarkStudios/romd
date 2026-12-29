@@ -13,7 +13,8 @@ public enum LibrarySourceMode
 public enum LibraryTitleSelectionMode
 {
     Rules = 0,
-    IncludeOnly = 1
+    IncludeOnly = 1,
+    Builder = 2
 }
 
 /// <summary>

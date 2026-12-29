@@ -26,7 +26,10 @@ public interface ILibraryRepository
     /// </summary>
     Task UpdateStagedAsync(Library library, CancellationToken ct = default);
 
-    Task LockLibraryGraphAsync(int? proposedSourceId, CancellationToken ct);
+    Task LockSelectionSourcesAsync(IReadOnlyList<int> collectionIds, CancellationToken ct);
+    Task LockLibraryGraphAsync(int? proposedSourceId, CancellationToken ct, int[]? otherSources = null);
+    Task<bool> PreservesHandpicksAsync(LibraryConfiguration previous, LibraryConfiguration proposed, CancellationToken ct);
+    Task<bool> CanUseInputsAsync(int? libraryId, LibraryConfiguration config, CancellationToken ct);
     Task<bool> CanUseSourceAsync(int? libraryId, int sourceId, LibrarySourceMode mode, CancellationToken ct);
     Task InvalidateLiveDependentsAsync(int libraryId, LibraryConfiguration previous, LibraryConfiguration current, CancellationToken ct);
     Task<bool> HasDerivedLibrariesAsync(int libraryId, CancellationToken ct);
@@ -50,7 +53,7 @@ public interface ILibraryRepository
     ///     past the wait limit. That is temporary contention, not an observed revision change.
     /// </summary>
     Task<ErrorOr<Guid>> ClaimMaterializationRevisionAsync(int libraryId, CancellationToken ct);
-    Task<IReadOnlyList<int>> GetHandpickedPlatformIdsAsync(IReadOnlyList<int> titleIds, CancellationToken ct);
+    Task<IReadOnlyList<int>> GetSelectedPlatformIdsAsync(LibraryConfiguration configuration, CancellationToken ct);
     /// <summary>Marks additive ROM availability changes without revoking published access.</summary>
     Task MarkUpdatesAvailableByPlatformAsync(int platformId, CancellationToken ct = default);
     Task FlagAllForRematerializationAsync(CancellationToken ct = default);

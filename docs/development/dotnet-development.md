@@ -272,7 +272,13 @@ clears the retry age for uploads still waiting only on promotion.
 
 Migration `20261229022417_LibraryInheritance` adds the nullable source reference
 and inherited collection placement state. Existing libraries keep their catalog
-scope and local shelves. Current readiness is version 112.
+scope and local shelves. Migration
+`20261229162757_LibraryCollectionSources` adds explicit collection selection
+links, membership revisions and transactional invalidation for each dependent
+draft. Shelf placement does not populate these links.
+Migration `20261229213456_UnifiedLibraryInputs` records each collection's
+role, preserves existing inclusions and adds indexed `LibraryDependencies`
+for the builder. Schema readiness is version 114.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

@@ -10275,6 +10275,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -24666,9 +24676,70 @@
           }
         }
       },
+      "LibraryCollectionChange": {
+        "required": [
+          "collectionId",
+          "titleIds",
+          "adding"
+        ],
+        "type": "object",
+        "properties": {
+          "collectionId": {
+            "type": "string"
+          },
+          "titleIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "adding": {
+            "type": "boolean"
+          }
+        }
+      },
       "LibraryConfiguration": {
         "type": "object",
         "properties": {
+          "sourceCollectionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "requiredCollectionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "excludedCollectionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "libraryInputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryInput"
+            }
+          },
+          "includeMatchingGames": {
+            "type": "boolean"
+          },
+          "matchingSystemKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "matchingGenres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "sourceLibraryId": {
             "type": [
               "null",
@@ -24991,6 +25062,22 @@
             "type": "integer",
             "format": "int32",
             "default": 48
+          },
+          "collectionChange": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LibraryCollectionChange"
+              }
+            ]
+          },
+          "resumeAfterTitleId": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -25067,6 +25154,27 @@
           "attachedCollectionCount": {
             "type": "integer",
             "format": "int32"
+          },
+          "matchedInputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryInput"
+            }
+          },
+          "ruleMatched": {
+            "type": "boolean"
+          },
+          "audienceBlocks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sourceCollectionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -25087,6 +25195,32 @@
           "count": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "LibraryInput": {
+        "required": [
+          "libraryId"
+        ],
+        "type": "object",
+        "properties": {
+          "libraryId": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "Published",
+              "LiveRules"
+            ],
+            "default": "Published"
+          },
+          "role": {
+            "enum": [
+              "Include",
+              "Require",
+              "Exclude"
+            ],
+            "default": "Include"
           }
         }
       },
@@ -25579,7 +25713,8 @@
       "LibraryTitleSelectionMode": {
         "enum": [
           "Rules",
-          "IncludeOnly"
+          "IncludeOnly",
+          "Builder"
         ]
       },
       "LibraryTitleVisibility": {
@@ -31846,6 +31981,10 @@
               "null",
               "boolean"
             ]
+          },
+          "preserveHandpicks": {
+            "type": "boolean",
+            "default": false
           }
         }
       },

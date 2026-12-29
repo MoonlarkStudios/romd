@@ -29,7 +29,11 @@ export const titleSelectionModeOptions: {
   },
   {
     value: 'IncludeOnly',
-    label: 'Whitelist only',
+    label: 'Handpick games',
+  },
+  {
+    value: 'Builder',
+    label: 'Library builder',
   },
 ];
 
@@ -116,6 +120,13 @@ export const defaultContentRatingPolicy: NonNullable<LibraryConfiguration['conte
 
 export const defaultLibraryConfiguration: Required<LibraryConfiguration> = {
   titleSelectionMode: 'Rules',
+  sourceCollectionIds: [],
+  excludedCollectionIds: [],
+  requiredCollectionIds: [],
+  libraryInputs: [],
+  includeMatchingGames: false,
+  matchingSystemKeys: [],
+  matchingGenres: [],
   sourceLibraryId: null,
   sourceMode: 'Published',
   inheritCollections: false,

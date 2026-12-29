@@ -29,10 +29,17 @@ import {
   unknownMetadataPolicyOptions,
 } from './libraryOptions';
 
-interface LibraryFormState extends SourceSettings {
+export interface LibraryFormState extends SourceSettings {
+  libraryInputs: NonNullable<LibraryConfiguration['libraryInputs']>;
+  requiredCollectionIds: string[];
+  excludedCollectionIds: string[];
+  includeMatchingGames: boolean;
+  matchingSystemKeys: string[];
+  matchingGenres: string[];
   name: string;
   isDefault: boolean;
   titleSelectionMode: TitleSelectionModeValue;
+  sourceCollectionIds: string[];
   allowedSystemKeys: string[];
   excludedDatIds: string[];
   selectedDiscSetIds: string[];
@@ -89,6 +96,15 @@ export function toFormState(library: Library | null): LibraryFormState {
     inheritCollections: configuration.inheritCollections ?? false,
     name: library?.name ?? '',
     isDefault: library?.isDefault ?? false,
+    libraryInputs: configuration.libraryInputs ?? [],
+    requiredCollectionIds: configuration.requiredCollectionIds ?? [],
+    excludedCollectionIds: configuration.excludedCollectionIds ?? [],
+    includeMatchingGames: configuration.includeMatchingGames ?? false,
+    matchingSystemKeys: configuration.matchingSystemKeys ?? [],
+    matchingGenres: configuration.matchingGenres ?? [],
+    sourceCollectionIds: [
+      ...(configuration.sourceCollectionIds ?? []),
+    ],
     titleSelectionMode: normalizeTitleSelectionMode(configuration.titleSelectionMode),
     allowedSystemKeys: [
       ...(configuration.allowedSystemKeys ?? []),
@@ -141,36 +157,35 @@ export function toConfiguration(form: LibraryFormState): LibraryConfiguration {
     unknownRatingPolicy: form.unknownRatingPolicy,
   };
 
-  if (form.titleSelectionMode === 'IncludeOnly') {
-    return {
-      ...source,
-      titleSelectionMode: form.titleSelectionMode,
-      allowedSystemKeys: [],
-      excludedDatIds: form.excludedDatIds,
-      selectedDiscSetIds: form.selectedDiscSetIds,
-      contentRatingPolicy,
-      allowedGenres: [],
-      unknownGenrePolicy: defaultLibraryConfiguration.unknownGenrePolicy,
-      showMissingGames: form.showMissingGames,
-      includeUntrackedTitles: form.includeUntrackedTitles,
-      includeTitleIds: form.includeTitleIds,
-      excludeTitleIds: [],
-    };
-  }
-
+  const builder = form.titleSelectionMode === 'Builder';
+  const picks = form.titleSelectionMode === 'IncludeOnly';
   return {
+    ...defaultLibraryConfiguration,
     ...source,
     titleSelectionMode: form.titleSelectionMode,
-    allowedSystemKeys: form.allowedSystemKeys,
+    sourceCollectionIds: builder ? form.sourceCollectionIds : [],
+    ...(builder
+      ? {
+          libraryInputs: form.libraryInputs,
+          requiredCollectionIds: form.requiredCollectionIds,
+          excludedCollectionIds: form.excludedCollectionIds,
+          includeMatchingGames: form.includeMatchingGames,
+          matchingSystemKeys: form.includeMatchingGames ? form.matchingSystemKeys : [],
+          matchingGenres: form.includeMatchingGames ? form.matchingGenres : [],
+        }
+      : {}),
+    allowedSystemKeys: picks ? [] : form.allowedSystemKeys,
     excludedDatIds: form.excludedDatIds,
     selectedDiscSetIds: form.selectedDiscSetIds,
     contentRatingPolicy,
-    allowedGenres: form.allowedGenres,
-    unknownGenrePolicy: form.unknownGenrePolicy,
+    allowedGenres: picks ? [] : form.allowedGenres,
+    unknownGenrePolicy: picks
+      ? defaultLibraryConfiguration.unknownGenrePolicy
+      : form.unknownGenrePolicy,
     showMissingGames: form.showMissingGames,
     includeUntrackedTitles: form.includeUntrackedTitles,
     includeTitleIds: form.includeTitleIds,
-    excludeTitleIds: form.excludeTitleIds,
+    excludeTitleIds: picks ? [] : form.excludeTitleIds,
   };
 }
 

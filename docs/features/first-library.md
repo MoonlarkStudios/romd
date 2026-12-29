@@ -80,8 +80,9 @@ games. Open **Libraries → All Titles → Games** to review or edit its rules.
 To add the same starting rules to an existing installation, open **Libraries →
 New library** and choose **All Titles**. You can also create a narrower library
 and give it a name such as **Living room**.
-Choose **Select with rules** to set a system scope or **Handpick games** to add
-specific titles. The picker starts with games that have files on your server.
+In **Library builder**, choose collections, include a library or pick individual
+games. For an automatic selection, turn on **Include matching games** and
+choose systems or genres. The picker starts with games that have local files.
 Set a maximum content-rating age and choose **Create draft** to open **Games**.
 
 Review the eligible games and exclusion reasons. In **Content ratings**,

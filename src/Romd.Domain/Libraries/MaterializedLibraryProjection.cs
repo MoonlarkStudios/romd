@@ -176,7 +176,7 @@ public static class MaterializedLibraryProjectionBuilder
 
     private static string? GetScopeBlockReason(TitleCandidates title, LibraryConfiguration config)
     {
-        if (config.TitleSelectionMode == LibraryTitleSelectionMode.Rules &&
+        if (config.TitleSelectionMode != LibraryTitleSelectionMode.IncludeOnly &&
             config.AllowedPlatformIds.Count > 0 && !config.AllowedPlatformIds.Contains(title.PlatformId))
             return "SystemScope";
 
@@ -187,6 +187,21 @@ public static class MaterializedLibraryProjectionBuilder
             !config.IncludeTitleIds.Contains(title.TitleId))
         {
             return "NotInIncludeList";
+        }
+
+        if (config.TitleSelectionMode == LibraryTitleSelectionMode.Builder)
+        {
+            if (title.CollectionIds.Any(config.ExcludedCollectionIds.Contains))
+                return "ExcludedCollection";
+            if (title.MatchedInputs.Any(i => i.Role == LibraryInputRole.Exclude))
+                return "ExcludedLibrary";
+            if (!config.IncludeTitleIds.Contains(title.TitleId) && !title.CollectionIds.Any(config.SourceCollectionIds.Contains) &&
+                !title.MatchedInputs.Any(i => i.Role == LibraryInputRole.Include) && !MatchesRule(title, config))
+                return "OutsideSourceCollections";
+            if (!config.RequiredCollectionIds.All(title.CollectionIds.Contains))
+                return "OutsideRequiredCollection";
+            if (config.LibraryInputs.Any(i => i.Role == LibraryInputRole.Require && !title.MatchedInputs.Contains(i)))
+                return "OutsideRequiredLibrary";
         }
 
         if (config.SourceLibraryId is int sourceId && title.SourceMemberId != sourceId &&
@@ -207,9 +222,31 @@ public static class MaterializedLibraryProjectionBuilder
         return null;
     }
 
+    public static bool MatchesRule(TitleCandidates title, LibraryConfiguration config) =>
+        config.IncludeMatchingGames &&
+        (config.MatchingPlatformIds.Count == 0 || config.MatchingPlatformIds.Contains(title.PlatformId)) &&
+        (config.MatchingGenres.Count == 0 || title.Genre is not null &&
+            config.MatchingGenres.Contains(title.Genre, StringComparer.OrdinalIgnoreCase));
+
+    public static IEnumerable<string> AudienceBlocks(TitleCandidates title, LibraryConfiguration config)
+    {
+        if (!config.IncludeUntrackedTitles && !title.IsTracked)
+            yield return "Untracked";
+        if (config.TitleSelectionMode != LibraryTitleSelectionMode.IncludeOnly &&
+            config.AllowedPlatformIds.Count > 0 && !config.AllowedPlatformIds.Contains(title.PlatformId))
+            yield return "SystemScope";
+        if (GetRatingBlockReason(title, config) is { } rating)
+            yield return rating;
+        if (GetGenreBlockReason(title, config) is { } genre)
+            yield return genre;
+        if (config.SourceLibraryId is int id && id != title.SourceMemberId &&
+            !(config.TitleSelectionMode == LibraryTitleSelectionMode.Rules && config.IncludeTitleIds.Contains(title.TitleId)))
+            yield return "OutsideSourceLibrary";
+    }
+
     private static string? GetGenreBlockReason(TitleCandidates title, LibraryConfiguration config)
     {
-        if (config.IncludeTitleIds.Contains(title.TitleId))
+        if (config.TitleSelectionMode != LibraryTitleSelectionMode.Builder && config.IncludeTitleIds.Contains(title.TitleId))
             return null;
 
         if (config.AllowedGenres.Count == 0)

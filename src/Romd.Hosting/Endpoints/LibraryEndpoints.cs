@@ -149,9 +149,22 @@ public static class LibraryEndpoints
             return ProblemResults.ValidationProblem("Libraries.InvalidConfiguration", "configuration", "Configuration is required.");
         var failures = new Dictionary<string, string[]>();
         var configuration = await MapConfigFromDto(request.Configuration, referenceCatalog, failures, ct);
+        var resume = RequestBodyIds.CollectOptional(request.ResumeAfterTitleId, "resumeAfterTitleId", failures);
+        if (resume.HasValue && request.Cursor is not null)
+            failures["resumeAfterTitleId"] = ["Restart from a title or continue with a cursor, not both."];
+        CollectionChange? change = null;
+        if (request.CollectionChange is { } edit)
+        {
+            int collectionId = RequestBodyIds.Collect([edit.CollectionId], "collectionChange.collectionId", failures)[0];
+            var ids = RequestBodyIds.Collect(edit.TitleIds ?? [], "collectionChange.titleIds", failures).ToArray();
+            if (ids.Length is < 1 or > 24 || ids.Distinct().Count() != ids.Length)
+                failures["collectionChange.titleIds"] = ["Choose between one and 24 distinct games."];
+            change = new(collectionId, ids, edit.Adding);
+        }
         if (configuration is null || failures.Count > 0)
             return InvalidConfiguration(failures);
-        var result = await handler.HandleAsync(new(libraryId.Value, configuration, request.View, request.Query, 0, request.Cursor, request.Limit), ct);
+        var result = await handler.HandleAsync(new(libraryId.Value, configuration, request.View, request.Query, resume ?? 0,
+            request.Cursor, request.Limit, change), ct);
         return result.Match(Results.Ok, ToLibraryProblem);
     }
 
@@ -247,7 +260,7 @@ public static class LibraryEndpoints
             return NameRequired(failures);
 
         var result = await handler.HandleAsync(
-            new UpdateLibraryCommand(libraryId, request.Name, configuration, request.IsDefault),
+            new UpdateLibraryCommand(libraryId, request.Name, configuration, request.IsDefault, request.PreserveHandpicks),
             cancellationToken);
         return result.Match(Results.Ok, ToLibraryProblem);
     }
@@ -305,9 +318,40 @@ public static class LibraryEndpoints
         [FromServices] IReferenceCatalogService referenceCatalog, IDictionary<string, string[]> failures, CancellationToken ct)
     {
         int priorFailures = failures.Count;
+        // Omitted arrays retain their contract defaults. Reject explicit nulls before
+        // decoding IDs so a malformed exclusion never silently widens access.
+        void CheckArray(object? value, string field)
+        {
+            if (value is null)
+                failures[$"configuration.{field}"] = ["Expected an array."];
+        }
+
+        CheckArray(dto.LibraryInputs, "libraryInputs");
+        CheckArray(dto.SourceCollectionIds, "sourceCollectionIds");
+        CheckArray(dto.RequiredCollectionIds, "requiredCollectionIds");
+        CheckArray(dto.ExcludedCollectionIds, "excludedCollectionIds");
+        CheckArray(dto.MatchingSystemKeys, "matchingSystemKeys");
+        CheckArray(dto.MatchingGenres, "matchingGenres");
+        CheckArray(dto.AllowedSystemKeys, "allowedSystemKeys");
+        CheckArray(dto.AllowedGenres, "allowedGenres");
+        CheckArray(dto.ExcludedDatIds, "excludedDatIds");
+        CheckArray(dto.SelectedDiscSetIds, "selectedDiscSetIds");
+        CheckArray(dto.IncludeTitleIds, "includeTitleIds");
+        CheckArray(dto.ExcludeTitleIds, "excludeTitleIds");
+        if (dto.ContentRatingPolicy is { } rating)
+            CheckArray(rating.BoardPreference, "contentRatingPolicy.boardPreference");
+        if (failures.Count > priorFailures)
+            return null;
+
         var sourceId = RequestBodyIds.CollectOptional(dto.SourceLibraryId, "configuration.sourceLibraryId", failures);
         var excludedDatIds = RequestBodyIds.Collect(dto.ExcludedDatIds, "configuration.excludedDatIds", failures);
         var selectedDiscSetIds = RequestBodyIds.Collect(dto.SelectedDiscSetIds, "configuration.selectedDiscSetIds", failures);
+        var sourceCollectionIds = RequestBodyIds.Collect(dto.SourceCollectionIds, "configuration.sourceCollectionIds", failures);
+        var required = RequestBodyIds.Collect(dto.RequiredCollectionIds, "configuration.requiredCollectionIds", failures);
+        var excluded = RequestBodyIds.Collect(dto.ExcludedCollectionIds, "configuration.excludedCollectionIds", failures);
+        var inputIds = RequestBodyIds.Collect(dto.LibraryInputs.Select(i => i?.LibraryId), "configuration.libraryInputs", failures);
+        var matching = await referenceCatalog.CollectBodySystemKeysAsync(
+            dto.MatchingSystemKeys, "configuration.matchingSystemKeys", failures, ct);
         var includeTitleIds = RequestBodyIds.Collect(dto.IncludeTitleIds, "configuration.includeTitleIds", failures);
         var excludeTitleIds = RequestBodyIds.Collect(dto.ExcludeTitleIds, "configuration.excludeTitleIds", failures);
         var systemIds = await referenceCatalog.CollectBodySystemKeysAsync(
@@ -333,6 +377,14 @@ public static class LibraryEndpoints
             SourceLibraryId = sourceId,
             SourceMode = dto.SourceMode.ToDomain(),
             InheritCollections = dto.InheritCollections,
+            SourceCollectionIds = sourceCollectionIds,
+            RequiredCollectionIds = required,
+            ExcludedCollectionIds = excluded,
+            LibraryInputs = dto.LibraryInputs.Select((i, index) =>
+                new Romd.Domain.Libraries.LibraryInput(inputIds[index], i.Mode.ToDomain(), i.Role.ToDomain())).ToArray(),
+            IncludeMatchingGames = dto.IncludeMatchingGames,
+            MatchingPlatformIds = matching,
+            MatchingGenres = dto.MatchingGenres,
             IncludeTitleIds = includeTitleIds,
             ExcludeTitleIds = excludeTitleIds
         };

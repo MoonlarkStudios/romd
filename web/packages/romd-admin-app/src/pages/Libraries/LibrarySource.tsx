@@ -44,25 +44,36 @@ export function availableSources(
       library,
     ]),
   );
+  const done = new Map<string, boolean>();
   return libraries.filter((library) => {
-    let edge: LibrarySourceMode | undefined = mode;
     const visited = new Set<string>();
-    let candidate: Library | undefined = library;
-    while (candidate) {
-      if (candidate.id === currentId || visited.has(candidate.id)) return false;
-      visited.add(candidate.id);
-      // Stop checking eligibility at a snapshot, but keep walking to detect cycles.
-      if (edge) {
-        if (candidate.configurationState !== 'Valid') return false;
-        if (edge === 'Published' && !candidate.lastMaterializedAt) return false;
-        edge =
-          edge === 'LiveRules' ? (candidate.configuration?.sourceMode ?? 'Published') : undefined;
-      }
-      const parentId: string | null | undefined = candidate.configuration?.sourceLibraryId;
-      candidate = parentId ? byId.get(parentId) : undefined;
-      if (parentId && (parentId === currentId || (edge && !candidate))) return false;
+    function visit(id: string, edge?: LibrarySourceMode): boolean {
+      if (id === currentId || visited.has(id)) return false;
+      const key = JSON.stringify([
+        id,
+        edge,
+      ]);
+      const cached = done.get(key);
+      if (cached !== undefined) return cached;
+      const node = byId.get(id);
+      if (!node) return !edge;
+      if (
+        edge &&
+        (node.configurationState !== 'Valid' || (edge === 'Published' && !node.lastMaterializedAt))
+      )
+        return false;
+      visited.add(id);
+      const policy = node.configuration;
+      const next = (mode?: LibrarySourceMode) =>
+        edge === 'LiveRules' ? (mode ?? 'Published') : undefined;
+      const valid =
+        (!policy?.sourceLibraryId || visit(policy.sourceLibraryId, next(policy.sourceMode))) &&
+        (policy?.libraryInputs ?? []).every((input) => visit(input.libraryId, next(input.mode)));
+      visited.delete(id);
+      done.set(key, valid);
+      return valid;
     }
-    return true;
+    return visit(library.id, mode);
   });
 }
 
@@ -179,7 +190,7 @@ export function LibrarySource({
             </Text>
           )}
           <Switch
-            label="Inherit collections"
+            label="Inherit shelves"
             checked={value.inheritCollections}
             description="Bring in shared shelves when you save. You can hide, reorder or feature them here without changing the source."
             onChange={(event) =>
@@ -200,17 +211,45 @@ export function LibraryRelationships({ library }: { library: Library }) {
   const libraries = query.data ?? [];
   const sourceId = library.configuration?.sourceLibraryId;
   const source = libraries.find((l) => l.id === sourceId);
-  const children = libraries.filter((l) => l.configuration?.sourceLibraryId === library.id);
+  const children = libraries.filter(
+    (l) =>
+      l.configuration?.sourceLibraryId === library.id ||
+      l.configuration?.libraryInputs?.some((input) => input.libraryId === library.id),
+  );
+  const inputs = library.configuration?.libraryInputs ?? [];
   if (query.isError) return <Alert color="yellow">Could not load library relationships.</Alert>;
-  if (query.isPending || (!sourceId && !children.length)) return null;
+  if (query.isPending || (!sourceId && !children.length && !inputs.length)) return null;
   return (
     <Stack
       className={classes.panel}
       gap="sm"
     >
+      {inputs.map((input) => (
+        <Group
+          key={input.libraryId + input.mode}
+          gap="xs"
+        >
+          <Text size="sm">
+            {input.role === 'Require'
+              ? 'Requires'
+              : input.role === 'Exclude'
+                ? 'Excludes'
+                : 'Includes'}
+          </Text>
+          <Anchor
+            component={Link}
+            to={`/libraries/${input.libraryId}`}
+          >
+            {libraries.find((l) => l.id === input.libraryId)?.name ?? 'View library'}
+          </Anchor>
+          <Badge variant="light">{modeLabel(input.mode)}</Badge>
+        </Group>
+      ))}
       {sourceId && (
         <Group gap="xs">
-          <Text size="sm">Game source</Text>
+          <Text size="sm">
+            {library.configuration?.titleSelectionMode === 'Builder' ? 'Requires' : 'Game source'}
+          </Text>
           <Anchor
             component={Link}
             to={`/libraries/${sourceId}`}
@@ -220,7 +259,7 @@ export function LibraryRelationships({ library }: { library: Library }) {
           </Anchor>
           <Badge variant="light">{modeLabel(library.configuration?.sourceMode)}</Badge>
           {library.configuration?.inheritCollections && (
-            <Badge variant="light">Inherits collections</Badge>
+            <Badge variant="light">Inherits shelves</Badge>
           )}
         </Group>
       )}
@@ -251,7 +290,19 @@ export function LibraryRelationships({ library }: { library: Library }) {
               >
                 {child.name}
               </Anchor>
-              <Badge variant="light">{modeLabel(child.configuration?.sourceMode)}</Badge>
+              {child.configuration?.sourceLibraryId === library.id && (
+                <Badge variant="light">{modeLabel(child.configuration.sourceMode)}</Badge>
+              )}
+              {child.configuration?.libraryInputs
+                ?.filter((input) => input.libraryId === library.id)
+                .map((input) => (
+                  <Badge
+                    key={input.mode}
+                    variant="light"
+                  >
+                    {modeLabel(input.mode)}
+                  </Badge>
+                ))}
               {child.publishedGameCount != null && (
                 <Text size="sm">
                   {child.publishedGameCount.toLocaleString()} published owned games

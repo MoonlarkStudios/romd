@@ -4,44 +4,40 @@ import {
   Button,
   Group,
   Modal,
-  MultiSelect,
   NativeSelect,
   Radio,
   Select,
-  SimpleGrid,
   Skeleton,
   Stack,
   Text,
   TextInput,
   Title,
 } from '@mantine/core';
-import {
-  IconAdjustmentsHorizontal,
-  IconArrowRight,
-  IconLibrary,
-  IconListCheck,
-  IconPlus,
-  IconSearch,
-} from '@tabler/icons-react';
+import { IconArrowRight, IconPlus, IconSearch } from '@tabler/icons-react';
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useCreateLibrary, useLibraries } from '../../hooks/api/useLibraryManagement';
-import { usePlatforms } from '../../hooks/api/usePlatforms';
 import classes from './Libraries.module.css';
-import { LibrarySource, requiresSource, type SourceSettings } from './LibrarySource';
-import { TitleOverridePicker } from './libraryForm';
+import { hasInclusions, LibraryBuilder } from './LibraryBuilder';
+import { requiresSource } from './LibrarySource';
+import { toConfiguration, toFormState } from './libraryForm';
 import { libraryDirectory } from './libraryNavigation';
 import {
   allTitlesLibraryConfiguration,
-  defaultLibraryConfiguration,
   type MaxMinimumAgeValue,
   maxMinimumAgeOptions,
 } from './libraryOptions';
 import { publicationStatus } from './libraryRefresh';
 
-type LibrarySelection = 'AllTitles' | 'Rules' | 'IncludeOnly';
+function emptyBuilder(ids: string[] = []): ReturnType<typeof toFormState> {
+  return {
+    ...toFormState(null),
+    titleSelectionMode: 'Builder' as const,
+    sourceCollectionIds: ids,
+  };
+}
 
 export function Libraries() {
   const libraries = useLibraries();
@@ -61,27 +57,20 @@ export function Libraries() {
       preventScrollReset: true,
     });
   };
-  const [opened, setOpened] = useState(false);
-  const [name, setName] = useState('');
-  const [ratingAge, setRatingAge] = useState<MaxMinimumAgeValue>('18');
-  const [selection, setSelection] = useState<LibrarySelection>('Rules');
-  const [source, setSource] = useState<SourceSettings>({
-    sourceLibraryId: null,
-    sourceMode: 'Published',
-    inheritCollections: false,
+  const { state } = useLocation();
+  const [sourceIds] = useState<string[]>(() => {
+    const selected: unknown = state?.buildFromCollections;
+    return Array.isArray(selected)
+      ? [
+          ...new Set(selected.filter((id): id is string => typeof id === 'string')),
+        ].slice(0, 500)
+      : [];
   });
-  const needsLibrary = selection !== 'AllTitles' && requiresSource(source);
-  const [systems, setSystems] = useState<string[]>([]);
-  const [games, setGames] = useState<string[]>([]);
-  const platforms = usePlatforms();
-  const selectPreset = (value: string) => {
-    if (value === 'AllTitles') {
-      setSelection('AllTitles');
-      if (!name.trim()) setName('All Titles');
-    } else if (value === 'Rules' || value === 'IncludeOnly') {
-      setSelection(value);
-    }
-  };
+  const [opened, setOpened] = useState(sourceIds.length > 0);
+  const [name, setName] = useState('');
+  const [form, setForm] = useState(() => emptyBuilder(sourceIds));
+  const [all, setAll] = useState(false);
+  const incomplete = !all && (requiresSource(form) || !hasInclusions(form));
   const filtered = (libraries.data ?? []).filter((library) => {
     if (!library.name.toLowerCase().includes(search.toLowerCase())) return false;
     const state = publicationStatus(library);
@@ -111,15 +100,8 @@ export function Libraries() {
             leftSection={<IconPlus size={18} />}
             onClick={() => {
               setName('');
-              setRatingAge('18');
-              setSelection('Rules');
-              setSource({
-                sourceLibraryId: null,
-                sourceMode: 'Published',
-                inheritCollections: false,
-              });
-              setSystems([]);
-              setGames([]);
+              setForm(emptyBuilder());
+              setAll(false);
               create.reset();
               setOpened(true);
             }}
@@ -276,7 +258,13 @@ export function Libraries() {
                   >
                     {library.configuration?.titleSelectionMode === 'IncludeOnly'
                       ? 'Handpicked games'
-                      : 'Selected by rules'}
+                      : library.configuration?.titleSelectionMode === 'Builder'
+                        ? 'Library builder · ' +
+                          (library.configuration.sourceCollectionIds?.length ?? 0) +
+                          (library.configuration.sourceCollectionIds?.length === 1
+                            ? ' included collection'
+                            : ' included collections')
+                        : 'Selected by rules'}
                   </Text>
                 </div>
                 <Text
@@ -300,8 +288,8 @@ export function Libraries() {
                     c="dimmed"
                   >
                     {library.collectionIds == null
-                      ? 'Collections unavailable'
-                      : `${library.collectionIds.length} ${library.collectionIds.length === 1 ? 'collection' : 'collections'}`}
+                      ? 'Shelves unavailable'
+                      : `${library.collectionIds.length} ${library.collectionIds.length === 1 ? 'shelf' : 'shelves'}`}
                   </Text>
                 </Stack>
                 <IconArrowRight
@@ -319,6 +307,12 @@ export function Libraries() {
           if (!create.isPending) setOpened(false);
         }}
         title="New library"
+        xOffset="var(--mantine-spacing-sm)"
+        styles={{
+          content: {
+            minWidth: 0,
+          },
+        }}
         size="lg"
         radius="lg"
         centered
@@ -326,24 +320,11 @@ export function Libraries() {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (needsLibrary) return;
+            if (incomplete || !name.trim() || create.isPending) return;
             const library = await create
               .mutateAsync({
                 name: name.trim(),
-                configuration:
-                  selection === 'AllTitles'
-                    ? allTitlesLibraryConfiguration
-                    : {
-                        ...defaultLibraryConfiguration,
-                        ...(source.sourceLibraryId ? source : {}),
-                        titleSelectionMode: selection,
-                        allowedSystemKeys: selection === 'Rules' ? systems : [],
-                        includeTitleIds: selection === 'IncludeOnly' ? games : [],
-                        contentRatingPolicy: {
-                          ...defaultLibraryConfiguration.contentRatingPolicy,
-                          maxMinimumAge: ratingAge === 'none' ? null : Number(ratingAge),
-                        },
-                      },
+                configuration: all ? allTitlesLibraryConfiguration : toConfiguration(form),
               })
               .catch(() => null);
             if (library) navigate(`/libraries/${library.id}?tab=games`);
@@ -359,158 +340,66 @@ export function Libraries() {
               onChange={(e) => setName(e.currentTarget.value)}
             />
             <Radio.Group
-              label="How should games be selected?"
-              name="library-selection-mode"
-              value={selection}
-              onChange={selectPreset}
+              label="Starting point"
+              value={all ? 'all' : 'builder'}
+              onChange={(v) => {
+                setAll(v === 'all');
+                if (v === 'all' && !name.trim()) setName('All Titles');
+                if (v === 'builder' && name === 'All Titles') setName('');
+              }}
             >
-              <SimpleGrid
-                cols={{
-                  base: 1,
-                  sm: 3,
-                }}
-                spacing="sm"
-                mt="xs"
-              >
-                <Radio.Card
-                  value="AllTitles"
-                  className={classes.selectionCard}
-                >
-                  <Group
-                    gap="xs"
-                    wrap="nowrap"
-                  >
-                    <IconLibrary
-                      size={18}
-                      aria-hidden="true"
-                    />
-                    <Text
-                      size="sm"
-                      fw={650}
-                    >
-                      All Titles
-                    </Text>
-                    <Radio.Indicator ml="auto" />
-                  </Group>
-                  <Text
-                    c="dimmed"
-                    size="xs"
-                  >
-                    Include owned games across all systems, including untracked and unrated games.
-                  </Text>
-                </Radio.Card>
-                <Radio.Card
-                  value="Rules"
-                  className={classes.selectionCard}
-                >
-                  <Group
-                    gap="xs"
-                    wrap="nowrap"
-                  >
-                    <IconAdjustmentsHorizontal
-                      size={18}
-                      aria-hidden="true"
-                    />
-                    <Text
-                      size="sm"
-                      fw={650}
-                    >
-                      Select with rules
-                    </Text>
-                    <Radio.Indicator ml="auto" />
-                  </Group>
-                  <Text
-                    c="dimmed"
-                    size="xs"
-                  >
-                    Add matching games automatically.
-                  </Text>
-                </Radio.Card>
-                <Radio.Card
-                  value="IncludeOnly"
-                  className={classes.selectionCard}
-                >
-                  <Group
-                    gap="xs"
-                    wrap="nowrap"
-                  >
-                    <IconListCheck
-                      size={18}
-                      aria-hidden="true"
-                    />
-                    <Text
-                      size="sm"
-                      fw={650}
-                    >
-                      Handpick games
-                    </Text>
-                    <Radio.Indicator ml="auto" />
-                  </Group>
-                  <Text
-                    c="dimmed"
-                    size="xs"
-                  >
-                    Include only the games you select.
-                  </Text>
-                </Radio.Card>
-              </SimpleGrid>
-            </Radio.Group>
-            {selection !== 'AllTitles' && (
-              <LibrarySource
-                value={source}
-                onChange={setSource}
-                inModal
-              />
-            )}
-            {selection === 'Rules' ? (
-              <MultiSelect
-                label="Systems"
-                placeholder={systems.length ? undefined : 'All systems'}
-                searchable
-                clearable
-                comboboxProps={{
-                  withinPortal: false,
-                }}
-                value={systems}
-                onChange={setSystems}
-                data={(platforms.data ?? []).map((platform) => ({
-                  value: platform.key,
-                  label: platform.name,
-                }))}
-              />
-            ) : (
-              selection === 'IncludeOnly' && (
-                <TitleOverridePicker
-                  label="Find games"
-                  description={
-                    source.sourceLibraryId
-                      ? 'Handpicked games must also qualify in the source library.'
-                      : undefined
-                  }
-                  localFirst
-                  withinPortal={false}
-                  value={games}
-                  onChange={setGames}
+              <Group mt="xs">
+                <Radio
+                  value="builder"
+                  label="Library builder"
                 />
-              )
-            )}
-            {selection !== 'AllTitles' && (
-              <Select
-                label="Maximum content-rating age"
-                description="Unrated games are held for review."
-                data={maxMinimumAgeOptions}
-                comboboxProps={{
-                  withinPortal: false,
-                }}
-                value={ratingAge}
-                allowDeselect={false}
-                onChange={(value) => {
-                  if (value) setRatingAge(value as MaxMinimumAgeValue);
-                }}
-              />
+                <Radio
+                  value="all"
+                  label="All Titles"
+                />
+              </Group>
+            </Radio.Group>
+            {all ? (
+              <Alert color="yellow">
+                All Titles includes owned games across all systems, including untracked and unrated
+                games.
+              </Alert>
+            ) : (
+              <>
+                <LibraryBuilder
+                  value={form}
+                  inModal
+                  onChange={(patch) =>
+                    setForm((v) => ({
+                      ...v,
+                      ...patch,
+                    }))
+                  }
+                />
+                <Select
+                  label="Maximum content-rating age"
+                  description="Unrated games are held for review."
+                  data={maxMinimumAgeOptions}
+                  comboboxProps={{
+                    withinPortal: false,
+                  }}
+                  value={form.maxMinimumAge}
+                  allowDeselect={false}
+                  onChange={(v) => {
+                    if (v)
+                      setForm((current) => ({
+                        ...current,
+                        maxMinimumAge: v as MaxMinimumAgeValue,
+                      }));
+                  }}
+                />
+              </>
             )}
             {create.isError && <Alert color="red">{create.error.message}</Alert>}
-            <Group justify="flex-end">
+            <Group
+              justify="flex-end"
+              className={classes.createBar}
+            >
               <Button
                 variant="subtle"
                 color="gray"
@@ -522,7 +411,7 @@ export function Libraries() {
               <Button
                 type="submit"
                 {...workspaceActionProps}
-                disabled={needsLibrary || !name.trim()}
+                disabled={incomplete || !name.trim()}
                 loading={create.isPending}
               >
                 Create draft

@@ -4,6 +4,7 @@ import {
   Button,
   Group,
   Loader,
+  NativeSelect,
   SegmentedControl,
   Select,
   Stack,
@@ -18,15 +19,15 @@ import {
   previewLibraryConfiguration,
 } from '@romd/admin-api-client';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { GameCover } from '../../components/GameCover';
-import { libraryManagementKeys } from '../../hooks/api/useLibraryManagement';
+import { useCollections } from '../../hooks/api/useCollectionManagement';
+import { libraryManagementKeys, useLibraries } from '../../hooks/api/useLibraryManagement';
 import classes from './Libraries.module.css';
-import { LibraryRules } from './LibraryRules';
+import { type GameOverride, LibraryRules } from './LibraryRules';
 import { requiresSource } from './LibrarySource';
 import { exclusionReasons } from './libraryEvaluation';
-import { toConfiguration, toFormState } from './libraryForm';
 
 export function LibraryGames({
   library,
@@ -37,11 +38,6 @@ export function LibraryGames({
   onDirtyChange: (dirty: boolean) => void;
   onPreview?: () => void;
 }) {
-  // Start from the configuration LibraryRules reports on mount, so opening Games evaluates once
-  // instead of re-evaluating its normalized copy after the draft debounce.
-  const [configuration, setConfiguration] = useState<LibraryConfiguration>(() =>
-    toConfiguration(toFormState(library)),
-  );
   const [panel, setPanel] = useState('rules');
   return (
     <div>
@@ -62,27 +58,29 @@ export function LibraryGames({
         ]}
         mb="lg"
       />
-      <div className={classes.gamesWorkspace}>
-        <div className={panel === 'results' ? classes.mobileHidden : undefined}>
-          <LibraryRules
-            library={library}
-            section="games"
-            onDirtyChange={onDirtyChange}
-            onConfigurationChange={setConfiguration}
-            onPreview={onPreview}
-          />
-        </div>
-        <div className={panel === 'rules' ? classes.mobileHidden : undefined}>
-          {requiresSource(configuration) ? (
-            <Alert>Choose a source library to see which games qualify.</Alert>
-          ) : (
-            <DraftResults
-              library={library}
-              configuration={configuration}
-            />
-          )}
-        </div>
-      </div>
+      <LibraryRules
+        library={library}
+        section="games"
+        onDirtyChange={onDirtyChange}
+        onPreview={onPreview}
+        layout={(editor, configuration, override, saving) => (
+          <div className={classes.gamesWorkspace}>
+            <div className={panel === 'results' ? classes.mobileHidden : undefined}>{editor}</div>
+            <div className={panel === 'rules' ? classes.mobileHidden : undefined}>
+              {requiresSource(configuration) ? (
+                <Alert>Choose a source library to see which games qualify.</Alert>
+              ) : (
+                <DraftResults
+                  library={library}
+                  configuration={configuration}
+                  override={override}
+                  saving={saving}
+                />
+              )}
+            </div>
+          </div>
+        )}
+      />
     </div>
   );
 }
@@ -90,13 +88,34 @@ export function LibraryGames({
 function DraftResults({
   library,
   configuration,
+  override,
+  saving,
 }: {
+  override: GameOverride;
+  saving: boolean;
   library: Library;
   configuration: LibraryConfiguration;
 }) {
+  const sources = useCollections(undefined, configuration.titleSelectionMode === 'Builder');
+  const libraries = useLibraries(configuration.titleSelectionMode === 'Builder');
+  const libraryName = (id: string) => libraries.data?.find((l) => l.id === id)?.name ?? 'Library';
+  const names = new Map(
+    sources.data?.map((c) => [
+      c.id,
+      c.name,
+    ]),
+  );
   const [search, setSearch] = useState('');
   const [view, setView] = useState('matching');
   const [cursor, setCursor] = useState<string | undefined>();
+  const [pageStart, setPageStart] = useState<string>();
+  const [resume, setResume] = useState<string>();
+  const focus = useRef<{
+    id: string;
+    index: number;
+    top: number;
+  } | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const serialized = JSON.stringify(configuration);
   const [debounced] = useDebouncedValue(serialized, 600);
   const [debouncedSearch] = useDebouncedValue(search, 400);
@@ -109,6 +128,23 @@ function DraftResults({
   ]);
   const [cursorKey, setCursorKey] = useState('');
   const activeCursor = cursorKey === filterKey ? cursor : undefined;
+  const scope = JSON.stringify([
+    {
+      ...configuration,
+      includeTitleIds: undefined,
+      excludeTitleIds: undefined,
+    },
+    search,
+    view,
+  ]);
+  const [pageScope, setPageScope] = useState('');
+  const resumeAfterTitleId = activeCursor || scope !== pageScope ? undefined : resume;
+  const firstPage = () => {
+    setCursor(undefined);
+    setResume(undefined);
+    setPageStart(undefined);
+    setPageScope('');
+  };
   const query = useQuery({
     queryKey: [
       ...libraryManagementKeys.evaluations(),
@@ -118,6 +154,7 @@ function DraftResults({
       view,
       debouncedSearch,
       activeCursor,
+      resumeAfterTitleId,
     ],
     enabled: !waiting,
     retry: false,
@@ -131,6 +168,11 @@ function DraftResults({
           view,
           query: debouncedSearch,
           cursor: activeCursor,
+          ...(resumeAfterTitleId
+            ? {
+                resumeAfterTitleId,
+              }
+            : {}),
         },
         signal,
       });
@@ -146,11 +188,43 @@ function DraftResults({
       return response.data;
     },
   });
-  const data = waiting || query.isFetching || query.isError ? undefined : query.data;
+  const refreshing = waiting || query.isFetching;
+  const data = refreshing || query.isError ? undefined : query.data;
+  const previous = useRef<typeof data>(undefined);
+  const rows = data ?? (focus.current && !query.isError ? previous.current : undefined);
+  useLayoutEffect(() => {
+    if (!data) return;
+    previous.current = data;
+    const anchor = focus.current;
+    if (!anchor) return;
+    focus.current = null;
+    const node = panel.current;
+    const inputs = Array.from(node?.querySelectorAll<HTMLSelectElement>('select[data-game]') ?? []);
+    const target =
+      inputs.find((i) => i.dataset.game === anchor.id) ??
+      inputs[Math.min(anchor.index, inputs.length - 1)];
+    if (!target) {
+      node?.focus({
+        preventScroll: true,
+      });
+      return;
+    }
+    if (document.activeElement === document.body || document.activeElement === target) {
+      target.focus({
+        preventScroll: true,
+      });
+      const shift = target.getBoundingClientRect().top - anchor.top;
+      if (shift) window.scrollBy(0, shift);
+    }
+  }, [
+    data,
+  ]);
   return (
     <Stack
       gap="lg"
       className={classes.resultsPanel}
+      ref={panel}
+      tabIndex={-1}
     >
       <Title
         order={2}
@@ -162,7 +236,9 @@ function DraftResults({
         size="sm"
         c="dimmed"
       >
-        Compared with saved rules
+        {configuration.titleSelectionMode === 'Builder'
+          ? 'Distinct games compared with saved settings'
+          : 'Compared with saved rules'}
       </Text>
       <div
         className={classes.changeSummary}
@@ -177,9 +253,11 @@ function DraftResults({
             {query.error.message}
             <Button
               variant="subtle"
-              onClick={() => (activeCursor ? setCursor(undefined) : void query.refetch())}
+              onClick={() =>
+                activeCursor || resumeAfterTitleId ? firstPage() : void query.refetch()
+              }
             >
-              {activeCursor ? 'Restart results' : 'Try again'}
+              {activeCursor || resumeAfterTitleId ? 'Restart results' : 'Try again'}
             </Button>
           </Alert>
         ) : !data ? (
@@ -199,7 +277,10 @@ function DraftResults({
               <Button
                 size="compact-sm"
                 variant="light"
-                onClick={() => setView('added')}
+                onClick={() => {
+                  firstPage();
+                  setView('added');
+                }}
               >
                 {data.addedCount} added
               </Button>
@@ -207,7 +288,10 @@ function DraftResults({
                 size="compact-sm"
                 variant="light"
                 color={data.removedCount ? 'orange' : 'gray'}
-                onClick={() => setView('removed')}
+                onClick={() => {
+                  firstPage();
+                  setView('removed');
+                }}
               >
                 {data.removedCount} removed
               </Button>
@@ -225,7 +309,8 @@ function DraftResults({
               c="dimmed"
             >
               {data.savedCount.toLocaleString()} eligible in saved settings
-              {configuration.sourceMode === 'LiveRules' &&
+              {(configuration.sourceMode === 'LiveRules' ||
+                configuration.libraryInputs?.some((i) => i.mode === 'LiveRules')) &&
                 '. Review publication to compare with what players see.'}
             </Text>
           </Stack>
@@ -235,6 +320,7 @@ function DraftResults({
         label="Find a game in the catalog"
         value={search}
         onChange={(e) => {
+          firstPage();
           setSearch(e.currentTarget.value);
           setView('all');
         }}
@@ -244,7 +330,10 @@ function DraftResults({
         value={view}
         allowDeselect={false}
         onChange={(v) => {
-          if (v) setView(v);
+          if (v) {
+            firstPage();
+            setView(v);
+          }
         }}
         data={[
           {
@@ -269,16 +358,16 @@ function DraftResults({
           },
         ]}
       />
-      {data && (
+      {rows && (
         <>
-          {data.page.items.length === 0 ? (
+          {rows.page.items.length === 0 ? (
             <Text c="dimmed">No games match this view and search.</Text>
           ) : (
             <ul
               className={classes.evaluationList}
               aria-label="Game results"
             >
-              {data.page.items.map((game) => (
+              {rows.page.items.map((game, index) => (
                 <li
                   key={game.id}
                   className={classes.evaluationRow}
@@ -327,6 +416,121 @@ function DraftResults({
                         {game.ratingAge != null ? ` · age ${game.ratingAge}` : ''}
                       </Text>
                     )}
+                    {configuration.titleSelectionMode === 'Builder' && (
+                      <Text
+                        size="xs"
+                        c="dimmed"
+                      >
+                        {[
+                          ...(game.sourceCollectionIds ?? []).map(
+                            (id) =>
+                              (configuration.excludedCollectionIds?.includes(id)
+                                ? 'Excluded by '
+                                : configuration.requiredCollectionIds?.includes(id)
+                                  ? 'Required · '
+                                  : '') + (names.get(id) ?? 'Selected collection'),
+                          ),
+                          ...(game.ruleMatched
+                            ? [
+                                'Matching rule',
+                              ]
+                            : []),
+                          ...(configuration.sourceLibraryId
+                            ? [
+                                (game.audienceBlocks?.includes('OutsideSourceLibrary')
+                                  ? 'Missing '
+                                  : 'Required · ') +
+                                  libraryName(configuration.sourceLibraryId) +
+                                  (configuration.sourceMode === 'LiveRules'
+                                    ? ' (Live rules)'
+                                    : ' (Published)'),
+                              ]
+                            : []),
+                          ...(game.matchedInputs ?? []).map(
+                            (i) =>
+                              (i.role === 'Exclude'
+                                ? 'Excluded by '
+                                : i.role === 'Require'
+                                  ? 'Required · '
+                                  : '') +
+                              libraryName(i.libraryId) +
+                              (i.mode === 'LiveRules' ? ' (Live rules)' : ' (Published)'),
+                          ),
+                          ...(configuration.requiredCollectionIds ?? [])
+                            .filter((id) => !game.sourceCollectionIds?.includes(id))
+                            .map((id) => `Missing ${names.get(id) ?? 'required collection'}`),
+                          ...(configuration.libraryInputs ?? [])
+                            .filter(
+                              (i) =>
+                                i.role === 'Require' &&
+                                !game.matchedInputs?.some(
+                                  (m) => m.libraryId === i.libraryId && m.mode === i.mode,
+                                ),
+                            )
+                            .map((i) => `Missing ${libraryName(i.libraryId)}`),
+                          ...(game.audienceBlocks ?? [])
+                            .filter((b) => b !== game.reason && b !== 'OutsideSourceLibrary')
+                            .map((b) => exclusionReasons[b] ?? b),
+                          ...(configuration.excludeTitleIds?.includes(game.id) &&
+                          game.reason !== 'ManualExclude'
+                            ? [
+                                'Individual exclusion',
+                              ]
+                            : []),
+                          ...(configuration.includeTitleIds?.includes(game.id)
+                            ? [
+                                'Individual addition',
+                              ]
+                            : []),
+                        ].join(' · ')}
+                      </Text>
+                    )}
+                    {configuration.titleSelectionMode === 'Builder' && (
+                      <NativeSelect
+                        size="xs"
+                        aria-label={`Selection for ${game.name}`}
+                        value={
+                          configuration.excludeTitleIds?.includes(game.id)
+                            ? 'Exclude'
+                            : configuration.includeTitleIds?.includes(game.id)
+                              ? 'Include'
+                              : 'Automatic'
+                        }
+                        data-game={game.id}
+                        disabled={saving}
+                        onChange={(event) => {
+                          const action = event.currentTarget.value;
+                          if (
+                            action === 'Automatic' ||
+                            action === 'Include' ||
+                            action === 'Exclude'
+                          ) {
+                            focus.current = {
+                              id: game.id,
+                              index,
+                              top: event.currentTarget.getBoundingClientRect().top,
+                            };
+                            setResume(activeCursor || resumeAfterTitleId ? pageStart : undefined);
+                            setCursor(undefined);
+                            override(game.id, action);
+                          }
+                        }}
+                        data={[
+                          {
+                            value: 'Automatic',
+                            label: 'Automatic · follow sources',
+                          },
+                          {
+                            value: 'Include',
+                            label: 'Include individually',
+                          },
+                          {
+                            value: 'Exclude',
+                            label: 'Exclude from this library',
+                          },
+                        ]}
+                      />
+                    )}
                     {game.attachedCollectionCount > 0 && (
                       <Text
                         size="xs"
@@ -353,17 +557,20 @@ function DraftResults({
           <Group justify="space-between">
             <Button
               variant="subtle"
-              disabled={!activeCursor}
-              onClick={() => setCursor(undefined)}
+              disabled={!activeCursor && !resumeAfterTitleId}
+              onClick={firstPage}
             >
               First page
             </Button>
             <Button
               variant="light"
-              disabled={!data.page.nextCursor}
+              disabled={!rows.page.nextCursor || refreshing}
               onClick={() => {
+                setPageScope(scope);
+                setPageStart(rows.page.items.at(-1)?.id);
+                setResume(undefined);
                 setCursorKey(filterKey);
-                setCursor(data.page.nextCursor ?? undefined);
+                setCursor(rows.page.nextCursor ?? undefined);
               }}
             >
               Next games
@@ -373,7 +580,7 @@ function DraftResults({
             size="xs"
             c="dimmed"
           >
-            Evaluated {new Date(data.evaluatedAt).toLocaleTimeString()}. Each page refreshes the
+            Evaluated {new Date(rows.evaluatedAt).toLocaleTimeString()}. Each page refreshes the
             comparison. Destination compatibility is not evaluated here.
           </Text>
         </>
