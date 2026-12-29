@@ -75,6 +75,8 @@ public sealed class CatalogMemoryHarnessTests
         try
         {
             var manifest = await new DatasetGenerator(options).GenerateAsync();
+            // This miniature fixture fits entirely in the shared block on each preview shelf.
+            manifest.RowCounts["CollectionItems"].ShouldBe((long)scale.Titles * LibraryPreviewDataset.ShelfCount);
             await using var provider = HarnessServices.Build(options.ScaleConnectionString);
             var context = new ScenarioContext(provider, provider.GetRequiredService<SqlCaptureInterceptor>(),
                 new(scale), manifest, options.ScaleConnectionString);

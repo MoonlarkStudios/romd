@@ -49,8 +49,9 @@ public sealed partial class DatasetGenerator
             INSERT INTO romd."LibraryCollections" ("LibraryId","CollectionId","SortOrder","IsFeatured")
             SELECT l,s,@shelves-s,s>3 FROM generate_series(1,2) l CROSS JOIN generate_series(1,@shelves) s;
             INSERT INTO romd."CollectionItems" ("Id","CollectionId","TitleId","SortOrder","AddedAt","CreatedAt","CreatedByUserId")
-            SELECT (s-1)*2*@shared+t,s,CASE WHEN t<=@shared THEN t ELSE t+(s-1)*@shared END,2*@shared-t,@now,@now,@actor
-            FROM generate_series(1,@shelves) s CROSS JOIN generate_series(1,2*@shared) t;
+            SELECT (s-1)*2*@shared+t,s,title."Id",2*@shared-t,@now,@now,@actor
+            FROM generate_series(1,@shelves) s CROSS JOIN generate_series(1,2*@shared) t
+            JOIN romd."Titles" title ON title."Id"=CASE WHEN t<=@shared THEN t ELSE t+(s-1)*@shared END;
             INSERT INTO romd."CatalogReleases" ("Id","PlatformId","CatalogTitleId","Fingerprint","Name","SourceCount","HasTitleConflict","SizeBytes","FileCount","CreatedAt","CreatedByUserId","UpdatedAt")
             SELECT "Id","PlatformId","Id",'preview-'||"Id","Name",2,false,32,2,@now,@actor,@now
             FROM romd."Titles" WHERE ("Id"-1)%10<>9;
