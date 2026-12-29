@@ -36,6 +36,32 @@ namespace Romd.Hosting.IntegrationTests.Endpoints;
 public sealed partial class EssentialsLibraryEndpointsTests
 {
     [Fact]
+    public async Task Builder_MissingEditIdsAndNullSelectionArrays_ReturnFieldErrors()
+    {
+        await using var fixture = await DeliveryFixture.CreateAsync();
+        await using var factory = fixture.CreateAdminHost();
+        using var admin = factory.CreateClient().WithTestUser(Guid.NewGuid(), "curator@localhost", [RomdRoleType.Admin]);
+        var path = $"/api/libraries/{IdCoder.Encode(1)}/configuration/preview";
+        using var missing = await admin.PostAsJsonAsync(path, new
+        {
+            configuration = new { },
+            collectionChange = new { collectionId = Shelves[0].PublicId, adding = true }
+        });
+        missing.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await missing.Content.ReadAsStringAsync()).ShouldContain("collectionChange.titleIds");
+        using var invalid = await admin.PostAsJsonAsync(path, new
+        {
+            configuration = new { libraryInputs = (string[]?)null, excludedCollectionIds = (string[]?)null },
+            collectionChange = new { collectionId = Shelves[0].PublicId, titleIds = (string[]?)null, adding = true }
+        });
+        invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var errors = await invalid.Content.ReadAsStringAsync();
+        errors.ShouldContain("configuration.libraryInputs");
+        errors.ShouldContain("configuration.excludedCollectionIds");
+        errors.ShouldContain("collectionChange.titleIds");
+    }
+
+    [Fact]
     public async Task Builder_UnreviewedJobAcceptedBeforeConversion_CannotPublishTheNewSelection()
     {
         await using var fixture = await DeliveryFixture.CreateAsync();

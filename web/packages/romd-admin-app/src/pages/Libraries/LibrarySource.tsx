@@ -290,14 +290,19 @@ export function LibraryRelationships({ library }: { library: Library }) {
               >
                 {child.name}
               </Anchor>
-              <Badge variant="light">
-                {child.configuration?.sourceLibraryId === library.id
-                  ? modeLabel(child.configuration.sourceMode)
-                  : child.configuration?.libraryInputs
-                      ?.filter((i) => i.libraryId === library.id)
-                      .map((i) => modeLabel(i.mode))
-                      .join(' + ')}
-              </Badge>
+              {child.configuration?.sourceLibraryId === library.id && (
+                <Badge variant="light">{modeLabel(child.configuration.sourceMode)}</Badge>
+              )}
+              {child.configuration?.libraryInputs
+                ?.filter((input) => input.libraryId === library.id)
+                .map((input) => (
+                  <Badge
+                    key={input.mode}
+                    variant="light"
+                  >
+                    {modeLabel(input.mode)}
+                  </Badge>
+                ))}
               {child.publishedGameCount != null && (
                 <Text size="sm">
                   {child.publishedGameCount.toLocaleString()} published owned games

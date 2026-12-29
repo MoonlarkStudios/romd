@@ -156,7 +156,7 @@ public static class LibraryEndpoints
         if (request.CollectionChange is { } edit)
         {
             int collectionId = RequestBodyIds.Collect([edit.CollectionId], "collectionChange.collectionId", failures)[0];
-            var ids = RequestBodyIds.Collect(edit.TitleIds, "collectionChange.titleIds", failures).ToArray();
+            var ids = RequestBodyIds.Collect(edit.TitleIds ?? [], "collectionChange.titleIds", failures).ToArray();
             if (ids.Length is < 1 or > 24 || ids.Distinct().Count() != ids.Length)
                 failures["collectionChange.titleIds"] = ["Choose between one and 24 distinct games."];
             change = new(collectionId, ids, edit.Adding);
@@ -318,6 +318,31 @@ public static class LibraryEndpoints
         [FromServices] IReferenceCatalogService referenceCatalog, IDictionary<string, string[]> failures, CancellationToken ct)
     {
         int priorFailures = failures.Count;
+        // Omitted arrays retain their contract defaults. Reject explicit nulls before
+        // decoding IDs so a malformed exclusion never silently widens access.
+        void CheckArray(object? value, string field)
+        {
+            if (value is null)
+                failures[$"configuration.{field}"] = ["Expected an array."];
+        }
+
+        CheckArray(dto.LibraryInputs, "libraryInputs");
+        CheckArray(dto.SourceCollectionIds, "sourceCollectionIds");
+        CheckArray(dto.RequiredCollectionIds, "requiredCollectionIds");
+        CheckArray(dto.ExcludedCollectionIds, "excludedCollectionIds");
+        CheckArray(dto.MatchingSystemKeys, "matchingSystemKeys");
+        CheckArray(dto.MatchingGenres, "matchingGenres");
+        CheckArray(dto.AllowedSystemKeys, "allowedSystemKeys");
+        CheckArray(dto.AllowedGenres, "allowedGenres");
+        CheckArray(dto.ExcludedDatIds, "excludedDatIds");
+        CheckArray(dto.SelectedDiscSetIds, "selectedDiscSetIds");
+        CheckArray(dto.IncludeTitleIds, "includeTitleIds");
+        CheckArray(dto.ExcludeTitleIds, "excludeTitleIds");
+        if (dto.ContentRatingPolicy is { } rating)
+            CheckArray(rating.BoardPreference, "contentRatingPolicy.boardPreference");
+        if (failures.Count > priorFailures)
+            return null;
+
         var sourceId = RequestBodyIds.CollectOptional(dto.SourceLibraryId, "configuration.sourceLibraryId", failures);
         var excludedDatIds = RequestBodyIds.Collect(dto.ExcludedDatIds, "configuration.excludedDatIds", failures);
         var selectedDiscSetIds = RequestBodyIds.Collect(dto.SelectedDiscSetIds, "configuration.selectedDiscSetIds", failures);

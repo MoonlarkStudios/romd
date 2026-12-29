@@ -3414,6 +3414,32 @@ describe('library inheritance', () => {
     expect(config?.inheritCollections).toBe(false);
   });
 
+  it('shows both the published limit and Live rules exclusion on the same linked library', async () => {
+    vi.mocked(listLibraries).mockResolvedValue({
+      data: finalPage([
+        source,
+        {
+          ...derived,
+          configuration: {
+            ...derived.configuration,
+            titleSelectionMode: 'Builder',
+            sourceMode: 'Published',
+            libraryInputs: [
+              {
+                libraryId: source.id,
+                mode: 'LiveRules',
+                role: 'Exclude',
+              },
+            ],
+          },
+        },
+      ]),
+    } as never);
+    render(<LibraryRelationships library={source} />);
+    expect(await screen.findByText('Published games')).toBeInTheDocument();
+    expect(screen.getByText('Live rules')).toBeInTheDocument();
+  });
+
   it('links dependent libraries and hides inherited shelves only from this audience', async () => {
     vi.mocked(listLibraries).mockResolvedValue({
       data: finalPage([
