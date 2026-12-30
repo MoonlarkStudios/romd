@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
+using Romd.Admin.Application.Curation.Commands.ApplyGameSelection;
 using Romd.Contracts.Common.Models;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryDiscSetOptions;
@@ -108,6 +110,20 @@ public static class LibraryEndpoints
             .WithName("ListLibraryCollections")
             .Produces<Page<LibraryCollection>>().ProducesProblems(400, 404);
 
+        app.MapGet("/collections/{collectionId}/picks", ListCollectionPicks)
+            .RequireAuthorization(AuthorizationPolicies.RequireAdmin).WithTags("Collections")
+            .WithName("ListCollectionPicks").Produces<LibraryPickPage>().ProducesProblems(404, 409);
+        var selections = app.MapGroup("/game-selections").RequireAuthorization(AuthorizationPolicies.RequireAdmin)
+            .WithTags("Game selections");
+        selections.MapPost("/preview", async (PreviewGameSelectionRequest request,
+            IQueryHandler<PreviewGameSelectionQuery, GameSelectionPreview> handler, CancellationToken ct) =>
+            (await handler.HandleAsync(new(request), ct)).Match(Results.Ok, ToLibraryProblem))
+            .WithName("PreviewGameSelection").Produces<GameSelectionPreview>().ProducesProblems(400, 404, 409);
+        selections.MapPost("/batch-apply", async (ApplyGameSelectionRequest request,
+            ICommandHandler<ApplyGameSelectionCommand, LibraryPickSummary> handler, CancellationToken ct) =>
+            (await handler.HandleAsync(new(request), ct)).Match(Results.Ok, ToLibraryProblem))
+            .WithName("ApplyGameSelection").Produces<LibraryPickSummary>().ProducesProblems(400, 404, 409);
+
         group.MapGet("{libraryId}/picks", ListPicks)
             .WithName("ListLibraryPicks").Produces<LibraryPickPage>().ProducesProblems(404, 409).ETagOnlyRead();
 
@@ -215,6 +231,14 @@ public static class LibraryEndpoints
         bool localFilesOnly = false, string? cursor = null, [Range(1, 100)] int limit = 24) =>
         (await handler.HandleAsync(new(libraryId, scope, query, systemKey?.SystemId, genre, localFilesOnly, cursor, limit), ct))
             .Match(page => Results.Ok(page).WithETag(context, page.Revision), ToLibraryProblem);
+
+    private static async Task<IResult> ListCollectionPicks(Sqid collectionId,
+        IQueryHandler<ListLibraryPicksQuery, LibraryPickPage> handler, CancellationToken ct,
+        LibraryPickScope scope = LibraryPickScope.Available, [StringLength(200)] string? query = null,
+        SystemKeyParameter? systemKey = null, [StringLength(200, MinimumLength = 1)] string? genre = null,
+        bool localFilesOnly = false, string? cursor = null, [Range(1, 100)] int limit = 24) =>
+        (await handler.HandleAsync(new(collectionId, scope, query, systemKey?.SystemId, genre, localFilesOnly, cursor, limit, true), ct))
+            .Match(Results.Ok, ToLibraryProblem);
 
     private static async Task<IResult> UpdatePicks(Sqid libraryId, HttpContext context, UpdateLibraryPicksRequest request,
         ICommandHandler<UpdateLibraryPicksCommand, LibraryPickSummary> handler, CancellationToken ct)

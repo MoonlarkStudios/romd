@@ -36,6 +36,12 @@ internal static class ApiContractPolicyAllowlists
         new Dictionary<string, ReviewedRevisionField>(StringComparer.Ordinal)
         {
             {
+                "admin GameSelection.revision",
+                new(RevisionFieldClassification.SnapshotBinding,
+                    "Binds the filtered add/remove batch and its exceptions to the library draft or collection " +
+                    "membership observed in the picker. Preview and batch-apply reject a changed snapshot with 409.")
+            },
+            {
                 "admin POST /api/libraries/{libraryId}/materialize ?reviewedRevision",
                 new(RevisionFieldClassification.SnapshotBinding,
                     "Binds the queued computation to the saved rules and catalog inputs used by the impact review. " +

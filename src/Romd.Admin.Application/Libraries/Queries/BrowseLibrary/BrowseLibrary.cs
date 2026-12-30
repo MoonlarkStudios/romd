@@ -1,4 +1,5 @@
 using ErrorOr;
+using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Application.Common.Cqrs;
@@ -17,10 +18,12 @@ public sealed record CountLibraryTitlesQuery(LibraryBrowseFilters Filters) : IQu
 
 public sealed record ListLibraryPicksQuery(int LibraryId, LibraryPickScope Scope = LibraryPickScope.Available,
     string? Query = null, int? SystemId = null, string? Genre = null, bool LocalFilesOnly = false,
-    string? Cursor = null, int Limit = 24) : IQuery<LibraryPickPage>;
+    string? Cursor = null, int Limit = 24, bool IsCollection = false) : IQuery<LibraryPickPage>;
 
 public interface ILibraryBrowser
 {
+    Task<ErrorOr<SelectionPlan>> PlanSelectionAsync(
+        SelectionInput input, CancellationToken ct);
     Task<ErrorOr<LibraryPickPage>> ListPicksAsync(ListLibraryPicksQuery query, CancellationToken ct);
     Task<ErrorOr<LibraryBrowsePage>> BrowseAsync(BrowseLibraryQuery query, CancellationToken ct);
     Task<ErrorOr<LibraryBrowseCount>> CountAsync(LibraryBrowseFilters filters, CancellationToken ct);

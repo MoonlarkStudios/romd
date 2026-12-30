@@ -219,18 +219,7 @@ public sealed partial class CollectionRepository(
         int collectionId,
         CancellationToken ct = default)
     {
-        if (context.Database.CurrentTransaction is null)
-        {
-            throw new InvalidOperationException(
-                "Collection item mutations must lock the collection inside the caller's transaction.");
-        }
-
-        // Taken before membership is read: under READ COMMITTED each later statement sees every
-        // item mutation that committed while this request waited for the lock.
-        var locked = await context.Database
-            .SqlQuery<int>($"""SELECT "Id" AS "Value" FROM romd."Collections" WHERE "Id" = {collectionId} FOR UPDATE""")
-            .ToListAsync(ct);
-        if (locked.Count == 0)
+        if (!await LockForAppendStagedAsync(collectionId, ct))
             return null;
 
         var entity = await context.Collections
@@ -238,6 +227,35 @@ public sealed partial class CollectionRepository(
             .Include(c => c.Items.OrderBy(i => i.SortOrder))
             .SingleAsync(c => c.Id == collectionId, ct);
         return entity.ToDomainWithItems();
+    }
+
+    public async Task<bool> LockForAppendStagedAsync(int collectionId, CancellationToken ct)
+    {
+        if (context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Collection item mutations must lock the collection in the caller's transaction.");
+
+        var locked = await context.Database
+            .SqlQuery<int>($"""SELECT "Id" AS "Value" FROM romd."Collections" WHERE "Id" = {collectionId} FOR UPDATE""")
+            .ToListAsync(ct);
+        return locked.Count > 0;
+    }
+
+    // Caller holds the same row lock as single-item writes. Append in reviewed order,
+    // retaining IDs, notes and positions on every existing item.
+    public async Task<Guid> AppendStagedAsync(int collectionId, int[] titleIds, Guid actorId, DateTimeOffset now, CancellationToken ct)
+    {
+        if (context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Appending games requires an active transaction.");
+        long timestamp = now.ToUnixTimeMilliseconds();
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO romd."CollectionItems" ("CollectionId", "TitleId", "SortOrder", "AddedAt", "CreatedAt", "CreatedByUserId")
+            SELECT {collectionId}, item.title, last_item.position + item.ordinality::integer, {timestamp}, {timestamp}, {actorId}
+            FROM unnest({titleIds}) WITH ORDINALITY AS item(title, ordinality)
+            CROSS JOIN (SELECT COALESCE(MAX("SortOrder"), -1) AS position FROM romd."CollectionItems"
+                        WHERE "CollectionId" = {collectionId}) AS last_item
+            ORDER BY item.ordinality
+            """, ct);
+        return await context.Collections.Where(c => c.Id == collectionId).Select(c => c.MembershipRevision).SingleAsync(ct);
     }
 
     public async Task AddItemStagedAsync(CollectionItem item, CancellationToken ct = default) =>

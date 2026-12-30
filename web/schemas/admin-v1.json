@@ -1395,6 +1395,125 @@
         }
       }
     },
+    "/api/collections/{collectionId}/picks": {
+      "get": {
+        "tags": [
+          "Collections"
+        ],
+        "operationId": "ListCollectionPicks",
+        "parameters": [
+          {
+            "name": "collectionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "default": "Available",
+              "$ref": "#/components/schemas/LibraryPickScope"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "schema": {
+              "maxLength": 200,
+              "minLength": 0,
+              "type": "string"
+            }
+          },
+          {
+            "name": "systemKey",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "genre",
+            "in": "query",
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "name": "localFilesOnly",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer",
+              "format": "int32",
+              "default": 24
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryPickPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/collections/{collectionId}/library-placements": {
       "get": {
         "tags": [
@@ -4553,6 +4672,126 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LibraryEvaluation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/game-selections/preview": {
+      "post": {
+        "tags": [
+          "Game selections"
+        ],
+        "operationId": "PreviewGameSelection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewGameSelectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GameSelectionPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/game-selections/batch-apply": {
+      "post": {
+        "tags": [
+          "Game selections"
+        ],
+        "operationId": "ApplyGameSelection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyGameSelectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryPickSummary"
                 }
               }
             }
@@ -19928,6 +20167,21 @@
           }
         }
       },
+      "ApplyGameSelectionRequest": {
+        "required": [
+          "selection",
+          "reviewKey"
+        ],
+        "type": "object",
+        "properties": {
+          "selection": {
+            "$ref": "#/components/schemas/GameSelection"
+          },
+          "reviewKey": {
+            "type": "string"
+          }
+        }
+      },
       "ApplySourceLifecycle": {
         "required": [
           "action",
@@ -23128,6 +23382,254 @@
           }
         }
       },
+      "GameSelection": {
+        "required": [
+          "target",
+          "targetId",
+          "revision",
+          "filters",
+          "add",
+          "remove",
+          "except"
+        ],
+        "type": "object",
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/GameSelectionTarget"
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GameSelectionFilter"
+            }
+          },
+          "add": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "except": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "GameSelectionAudience": {
+        "required": [
+          "id",
+          "name",
+          "isShelf",
+          "shelfAdditions",
+          "isSource",
+          "draftGains",
+          "draftLosses",
+          "gainsVsLive",
+          "lossesVsLive",
+          "outcomes"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "isShelf": {
+            "type": "boolean"
+          },
+          "shelfAdditions": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "isSource": {
+            "type": "boolean"
+          },
+          "draftGains": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "draftLosses": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "gainsVsLive": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lossesVsLive": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GameSelectionOutcome"
+            }
+          }
+        }
+      },
+      "GameSelectionFilter": {
+        "required": [
+          "matchKey",
+          "query",
+          "systemKey",
+          "genre",
+          "localFilesOnly"
+        ],
+        "type": "object",
+        "properties": {
+          "matchKey": {
+            "type": "string"
+          },
+          "query": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "systemKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "genre": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "localFilesOnly": {
+            "type": "boolean"
+          }
+        }
+      },
+      "GameSelectionItem": {
+        "required": [
+          "id",
+          "name",
+          "system",
+          "coverUrl",
+          "removing",
+          "matched",
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "system": {
+            "$ref": "#/components/schemas/SystemSummary"
+          },
+          "coverUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "removing": {
+            "type": "boolean"
+          },
+          "matched": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "GameSelectionOutcome": {
+        "required": [
+          "reason",
+          "count"
+        ],
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "GameSelectionPreview": {
+        "required": [
+          "addCount",
+          "removeCount",
+          "exceptionCount",
+          "visibleMatches",
+          "audiences",
+          "items",
+          "reviewKey"
+        ],
+        "type": "object",
+        "properties": {
+          "addCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "removeCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "exceptionCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "visibleMatches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "audiences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GameSelectionAudience"
+            }
+          },
+          "items": {
+            "$ref": "#/components/schemas/PageOfGameSelectionItem"
+          },
+          "reviewKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "GameSelectionTarget": {
+        "enum": [
+          "Library",
+          "Collection"
+        ]
+      },
       "HangfireDiagnostics": {
         "required": [
           "availability",
@@ -25840,7 +26342,10 @@
           "includeUntrackedTitles",
           "showMissingGames",
           "pickedCount",
-          "titles"
+          "titles",
+          "matchCount",
+          "availableCount",
+          "matchKey"
         ],
         "type": "object",
         "properties": {
@@ -25865,6 +26370,17 @@
           },
           "titles": {
             "$ref": "#/components/schemas/PageOfLibraryPickGame"
+          },
+          "matchCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "availableCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "matchKey": {
+            "type": "string"
           }
         }
       },
@@ -27800,6 +28316,30 @@
           }
         }
       },
+      "PageOfGameSelectionItem": {
+        "required": [
+          "items",
+          "hasNextPage"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GameSelectionItem"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
       "PageOfJob": {
         "required": [
           "items",
@@ -28737,6 +29277,48 @@
         "properties": {
           "candidateReference": {
             "type": "string"
+          }
+        }
+      },
+      "PreviewGameSelectionRequest": {
+        "required": [
+          "selection",
+          "review"
+        ],
+        "type": "object",
+        "properties": {
+          "selection": {
+            "$ref": "#/components/schemas/GameSelection"
+          },
+          "review": {
+            "type": "boolean"
+          },
+          "visibleIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "audienceId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "outcome": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "cursor": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -33034,6 +33616,9 @@
     },
     {
       "name": "Export"
+    },
+    {
+      "name": "Game selections"
     },
     {
       "name": "Health"

@@ -1,0 +1,86 @@
+using ErrorOr;
+using Microsoft.Extensions.Logging;
+using Romd.Admin.Application.Common.Persistence;
+using Romd.Admin.Application.Libraries.Queries.BrowseLibrary;
+using Romd.Application.Common.Cqrs;
+using Romd.Application.Common.Ids;
+using Romd.Application.Common.ReferenceCatalog;
+using Romd.Application.Common.Security;
+using Romd.Contracts.Management.Libraries;
+
+namespace Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
+
+public sealed record SelectionFilter(string MatchKey, string? Query, int? SystemId, string? Genre, bool LocalFilesOnly);
+
+public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetId, string Revision, SelectionFilter[] Filters,
+    int[] Add, int[] Remove, int[] Except, bool Review, int[] Visible, int? AudienceId, string? Outcome, string? Cursor)
+{
+    public static Error Changed() => Error.Conflict("Selection.Changed",
+        "The selection or audience changed. Review again before saving.");
+
+    public static async Task<ErrorOr<SelectionInput>> ReadAsync(PreviewGameSelectionRequest request,
+        IReferenceCatalogService catalog, Guid actorId, CancellationToken ct)
+    {
+        var selection = request.Selection;
+        bool Decode(IReadOnlyList<string>? keys, int max, out int[] ids)
+        {
+            ids = [];
+            if (keys is null || keys.Count > max)
+                return false;
+            ids = new int[keys.Count];
+            for (int i = 0; i < keys.Count; i++)
+                if (!IdCoder.TryDecode(keys[i], out ids[i]))
+                    return false;
+            return ids.Distinct().Count() == keys.Count;
+        }
+
+        if (selection is null || !Enum.IsDefined(selection.Target) || !IdCoder.TryDecode(selection.TargetId, out var id) ||
+            !Guid.TryParseExact(selection.Revision, "D", out _) || selection.Filters is null or { Count: > 32 } ||
+            !Decode(selection.Add, 1000, out var add) || !Decode(selection.Remove, 1000, out var remove) ||
+            !Decode(selection.Except, 1000, out var except) || !Decode(request.VisibleIds ?? [], 100, out var visible) ||
+            add.Intersect(except).Any() || add.Intersect(remove).Any() ||
+            (selection.Target == GameSelectionTarget.Collection && remove.Length > 0) ||
+            request.Outcome is { Length: > 100 } || request.Outcome is not null && request.AudienceId is null)
+            return Error.Validation("Selection.Invalid", "Check the destination, selected games and exceptions.");
+
+        int? audience = null;
+        if (request.AudienceId is not null)
+        {
+            if (!IdCoder.TryDecode(request.AudienceId, out var audienceId))
+                return Error.Validation("Selection.InvalidAudience", "Choose an audience in this review.");
+            audience = audienceId;
+        }
+
+        var filters = new List<SelectionFilter>();
+        foreach (var f in selection.Filters)
+        {
+            if (f is null || f.MatchKey is not { Length: 32 } || f.Query is { Length: > 200 } ||
+                f.Genre is { Length: 0 or > 200 } || f.SystemKey is { Length: 0 or > 200 })
+                return Error.Validation("Selection.InvalidFilter", "Choose a valid catalog filter.");
+            int? system = f.SystemKey is null ? null : await catalog.ResolveSystemIdAsync(f.SystemKey, ct);
+            if (f.SystemKey is not null && system is null)
+                return Error.Validation("Selection.InvalidSystem", "Choose a known system.");
+            filters.Add(new(f.MatchKey, f.Query, system, f.Genre, f.LocalFilesOnly));
+        }
+        return new SelectionInput(actorId, selection.Target == GameSelectionTarget.Collection, id, selection.Revision,
+            filters.ToArray(), add, remove, except, request.Review, visible, audience, request.Outcome, request.Cursor);
+    }
+}
+
+public sealed record SelectionPlan(GameSelectionPreview Preview, int[] Add, int[] Remove);
+
+public sealed record PreviewGameSelectionQuery(PreviewGameSelectionRequest Request) : IQuery<GameSelectionPreview>;
+
+public sealed class PreviewGameSelectionQueryHandler(ILibraryBrowser browser, IReferenceCatalogService catalog,
+    IAuditContext audit, IReadSnapshotTransactionFactory snapshots, ILogger<PreviewGameSelectionQueryHandler> logger)
+    : IQueryHandler<PreviewGameSelectionQuery, GameSelectionPreview>
+{
+    public async Task<ErrorOr<GameSelectionPreview>> HandleAsync(PreviewGameSelectionQuery query, CancellationToken ct = default)
+    {
+        var input = await SelectionInput.ReadAsync(query.Request, catalog, audit.ActorId, ct);
+        if (input.IsError)
+            return input.Errors;
+        var result = await snapshots.ExecuteReadSnapshotAsync(token => browser.PlanSelectionAsync(input.Value, token), logger, ct);
+        return result.IsError ? result.Errors : result.Value.Preview;
+    }
+}

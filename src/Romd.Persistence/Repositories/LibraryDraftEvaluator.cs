@@ -244,7 +244,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
     private async IAsyncEnumerable<PreviewTitle[]> ReadPreviewBatchesAsync(
         LibraryConfiguration saved, LibraryConfiguration draft, LibrarySourcePlan? baseline, LibrarySourcePlan proposed,
         bool deferOwnership, CollectionChange? change,
-        [EnumeratorCancellation] CancellationToken ct)
+        [EnumeratorCancellation] CancellationToken ct, int[]? selection = null)
     {
         // Source summaries have variable fanout. Only prefetch extra batches when
         // this query returns just title metadata and ratings.
@@ -265,6 +265,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             var titles = context.Titles.AsNoTracking();
             if (change is not null)
                 titles = titles.Where(t => change.TitleIds.Contains(t.Id));
+            else if (selection is not null)
+                titles = titles.Where(t => selection.Contains(t.Id));
             var metadata = await titles.AsSingleQuery()
                 .Where(title => title.Id > lastTitleId).OrderBy(title => title.Id)
                 .Take(windowSize)

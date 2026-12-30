@@ -42,6 +42,9 @@ public interface ICollectionRepository
     /// </summary>
     Task<Collection?> LockForItemMutationStagedAsync(int collectionId, CancellationToken ct = default);
 
+    Task<bool> LockForAppendStagedAsync(int collectionId, CancellationToken ct);
+    Task<Guid> AppendStagedAsync(int collectionId, int[] titleIds, Guid actorId, DateTimeOffset now, CancellationToken ct);
+
     /// <summary>Stages insertion of one new item. Never touches other items or collection details.</summary>
     Task AddItemStagedAsync(CollectionItem item, CancellationToken ct = default);
 

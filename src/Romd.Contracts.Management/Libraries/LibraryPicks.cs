@@ -10,7 +10,8 @@ public sealed record LibraryPickGame(string Id, string Name, SystemSummary Syste
     string? CoverUrl, bool HasLocalFiles, bool IsTracked, bool IsLive, bool IsPicked, bool IsExcluded);
 
 public sealed record LibraryPickPage(string Name, string Revision, LibraryTitleSelectionMode SelectionMode,
-    bool IncludeUntrackedTitles, bool ShowMissingGames, int PickedCount, Page<LibraryPickGame> Titles);
+    bool IncludeUntrackedTitles, bool ShowMissingGames, int PickedCount, Page<LibraryPickGame> Titles,
+    int MatchCount, int AvailableCount, string MatchKey);
 
 public sealed record UpdateLibraryPicksRequest(IReadOnlyList<string> Add, IReadOnlyList<string> Remove);
 

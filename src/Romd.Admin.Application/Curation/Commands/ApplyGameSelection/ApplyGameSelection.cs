@@ -1,0 +1,92 @@
+using ErrorOr;
+using Microsoft.Extensions.Logging;
+using Romd.Admin.Application.Collections;
+using Romd.Admin.Application.Common.Persistence;
+using Romd.Admin.Application.Common.Realtime;
+using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
+using Romd.Admin.Application.Libraries;
+using Romd.Admin.Application.Libraries.Queries.BrowseLibrary;
+using Romd.Application.Common.Cqrs;
+using Romd.Application.Common.ReferenceCatalog;
+using Romd.Application.Common.Security;
+using Romd.Contracts.Management.Libraries;
+using Romd.Domain.Libraries;
+using Library = Romd.Domain.Libraries.Library;
+
+namespace Romd.Admin.Application.Curation.Commands.ApplyGameSelection;
+
+public sealed record ApplyGameSelectionCommand(ApplyGameSelectionRequest Request) : ICommand<LibraryPickSummary>;
+
+public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IReferenceCatalogService catalog,
+    IAuditContext audit, ILibraryRepository libraries, ICollectionRepository collections, IUnitOfWork unitOfWork,
+    IAdminEventOutbox outbox, TimeProvider clock, ILogger<ApplyGameSelectionCommandHandler> logger)
+    : ICommandHandler<ApplyGameSelectionCommand, LibraryPickSummary>
+{
+    public async Task<ErrorOr<LibraryPickSummary>> HandleAsync(ApplyGameSelectionCommand command, CancellationToken ct = default)
+    {
+        if (command.Request.ReviewKey is not { Length: 32 })
+            return Error.Validation("Selection.ReviewRequired", "Review the selection before saving.");
+        var parsed = await SelectionInput.ReadAsync(new(command.Request.Selection, true), catalog, audit.ActorId, ct);
+        if (parsed.IsError)
+            return parsed.Errors;
+
+        var input = parsed.Value;
+        var id = input.TargetId;
+        // Determine lock order before acquiring any locks. Check this draft again under the graph guard.
+        var baseline = input.IsCollection ? null : await libraries.GetByIdAsync(id, ct);
+        if (!input.IsCollection && baseline is null)
+            return LibraryErrors.NotFound();
+        return await unitOfWork.ExecuteInTransactionAsync<LibraryPickSummary>(async token =>
+        {
+            if (input.IsCollection)
+            {
+                if (!await collections.LockForAppendStagedAsync(id, token))
+                    return CollectionErrors.NotFound();
+            }
+            else
+                await libraries.LockSelectionSourcesAsync(baseline!.Configuration.CollectionInputs(), token);
+            await libraries.LockLibraryGraphAsync(baseline?.Configuration.SourceLibraryId, token,
+                baseline?.Configuration.LibraryInputs.Select(i => i.LibraryId).ToArray());
+
+            var checkedPlan = await browser.PlanSelectionAsync(input, token);
+            if (checkedPlan.IsError)
+                return checkedPlan.Errors;
+            var plan = checkedPlan.Value;
+            if (plan.Preview.ReviewKey != command.Request.ReviewKey)
+                return SelectionInput.Changed();
+
+            if (input.IsCollection)
+            {
+                var revision = await collections.AppendStagedAsync(id, plan.Add, audit.ActorId, clock.GetUtcNow(), token);
+                return new LibraryPickSummary(revision.ToString(), await collections.CountItemsAsync(id, token));
+            }
+
+            var library = await libraries.GetByIdAsync(id, token);
+            if (library is null || library.MaterializationRevision != baseline!.MaterializationRevision ||
+                library.MaterializationRevision.ToString() != input.Revision)
+                return SelectionInput.Changed();
+            return await SavePicksAsync(library, plan, token);
+        }, logger, ct);
+    }
+
+    private async Task<ErrorOr<LibraryPickSummary>> SavePicksAsync(Library library, SelectionPlan plan, CancellationToken ct)
+    {
+        var previous = library.Configuration;
+        var configuration = previous with
+        {
+            IncludeTitleIds = [.. previous.IncludeTitleIds.Except(plan.Remove), .. plan.Add]
+        };
+        if (LibraryConfigurationValidator.Validate(configuration) is not null ||
+            await libraries.ValidateConfigurationReferencesAsync(configuration, ct, library.Id) is not null)
+            return LibraryErrors.InvalidConfiguration();
+
+        library.UpdateConfiguration(library.Name, configuration, clock.GetUtcNow());
+        await libraries.UpdateStagedAsync(library, ct);
+        await unitOfWork.FlushAsync(ct);
+        await libraries.InvalidateLiveDependentsAsync(library.Id, previous, configuration, ct);
+        await outbox.EnqueueAsync(AdminRealtimeEventTypes.LibraryUpdated, library.ToUpdatedPayload(), ct);
+        var saved = await libraries.GetByIdAsync(library.Id, ct);
+        return saved is null ? LibraryErrors.NotFound() :
+            new LibraryPickSummary(saved.MaterializationRevision.ToString(), configuration.IncludeTitleIds.Count);
+    }
+}

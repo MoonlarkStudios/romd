@@ -593,6 +593,12 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         public Task<CollectionItemReadModel?> GetItemDetailAsync(int collectionId, int titleId, CancellationToken ct) => inner.GetItemDetailAsync(collectionId, titleId, ct);
         public Task<int> CountItemsAsync(int collectionId, CancellationToken ct) => inner.CountItemsAsync(collectionId, ct);
 
+        public Task<bool> LockForAppendStagedAsync(int collectionId, CancellationToken ct) =>
+            inner.LockForAppendStagedAsync(collectionId, ct);
+
+        public Task<Guid> AppendStagedAsync(int collectionId, int[] titleIds, Guid actorId, DateTimeOffset now, CancellationToken ct) =>
+            inner.AppendStagedAsync(collectionId, titleIds, actorId, now, ct);
+
         public async Task<Collection?> LockForItemMutationStagedAsync(int collectionId, CancellationToken ct = default)
         {
             var collection = await inner.LockForItemMutationStagedAsync(collectionId, ct);

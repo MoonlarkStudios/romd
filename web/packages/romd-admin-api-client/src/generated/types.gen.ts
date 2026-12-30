@@ -92,6 +92,11 @@ export type ApplyDatSubscription = {
     candidateSha256: string;
 };
 
+export type ApplyGameSelectionRequest = {
+    selection: GameSelection;
+    reviewKey: string;
+};
+
 export type ApplySourceLifecycle = {
     action: string;
     reviewToken: string;
@@ -849,6 +854,64 @@ export type FacetItem = {
     count: number;
 };
 
+export type GameSelection = {
+    target: GameSelectionTarget;
+    targetId: string;
+    revision: string;
+    filters: Array<GameSelectionFilter>;
+    add: Array<string>;
+    remove: Array<string>;
+    except: Array<string>;
+};
+
+export type GameSelectionAudience = {
+    id: string;
+    name: string;
+    isShelf: boolean;
+    shelfAdditions: number;
+    isSource: boolean;
+    draftGains: number;
+    draftLosses: number;
+    gainsVsLive: number;
+    lossesVsLive: number;
+    outcomes: Array<GameSelectionOutcome>;
+};
+
+export type GameSelectionFilter = {
+    matchKey: string;
+    query: null | string;
+    systemKey: null | string;
+    genre: null | string;
+    localFilesOnly: boolean;
+};
+
+export type GameSelectionItem = {
+    id: string;
+    name: string;
+    system: SystemSummary;
+    coverUrl: null | string;
+    removing: boolean;
+    matched: boolean;
+    reason: null | string;
+};
+
+export type GameSelectionOutcome = {
+    reason: string;
+    count: number;
+};
+
+export type GameSelectionPreview = {
+    addCount: number;
+    removeCount: number;
+    exceptionCount: number;
+    visibleMatches: Array<string>;
+    audiences: Array<GameSelectionAudience>;
+    items: PageOfGameSelectionItem;
+    reviewKey: null | string;
+};
+
+export type GameSelectionTarget = 'Library' | 'Collection';
+
 export type HangfireDiagnostics = {
     availability: DiagnosticAvailability;
     error?: null | string;
@@ -1468,6 +1531,9 @@ export type LibraryPickPage = {
     showMissingGames: boolean;
     pickedCount: number;
     titles: PageOfLibraryPickGame;
+    matchCount: number;
+    availableCount: number;
+    matchKey: string;
 };
 
 export type LibraryPickScope = 'Available' | 'Picked' | 'All';
@@ -1917,6 +1983,12 @@ export type PageOfEnrichmentAssessment = {
     hasNextPage: boolean;
 };
 
+export type PageOfGameSelectionItem = {
+    items: Array<GameSelectionItem>;
+    nextCursor?: null | string;
+    hasNextPage: boolean;
+};
+
 export type PageOfJob = {
     items: Array<Job>;
     nextCursor?: null | string;
@@ -2154,6 +2226,15 @@ export type PlatformMetadataPolicy = {
 
 export type PreviewArtworkRequest = {
     candidateReference: string;
+};
+
+export type PreviewGameSelectionRequest = {
+    selection: GameSelection;
+    review: boolean;
+    visibleIds?: null | Array<string>;
+    audienceId?: null | string;
+    outcome?: null | string;
+    cursor?: null | string;
 };
 
 export type PreviewSystemNameAliasesRequest = {
@@ -3908,6 +3989,49 @@ export type ListAuditEventsResponses = {
 
 export type ListAuditEventsResponse = ListAuditEventsResponses[keyof ListAuditEventsResponses];
 
+export type ListCollectionPicksData = {
+    body?: never;
+    path: {
+        collectionId: string;
+    };
+    query?: {
+        scope?: LibraryPickScope;
+        query?: string;
+        systemKey?: string;
+        genre?: string;
+        localFilesOnly?: boolean;
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/collections/{collectionId}/picks';
+};
+
+export type ListCollectionPicksErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type ListCollectionPicksError = ListCollectionPicksErrors[keyof ListCollectionPicksErrors];
+
+export type ListCollectionPicksResponses = {
+    /**
+     * OK
+     */
+    200: LibraryPickPage;
+};
+
+export type ListCollectionPicksResponse = ListCollectionPicksResponses[keyof ListCollectionPicksResponses];
+
 export type ListCollectionLibraryPlacementsData = {
     body?: never;
     path: {
@@ -5526,6 +5650,72 @@ export type PreviewLibraryConfigurationResponses = {
 };
 
 export type PreviewLibraryConfigurationResponse = PreviewLibraryConfigurationResponses[keyof PreviewLibraryConfigurationResponses];
+
+export type PreviewGameSelectionData = {
+    body: PreviewGameSelectionRequest;
+    path?: never;
+    query?: never;
+    url: '/api/game-selections/preview';
+};
+
+export type PreviewGameSelectionErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type PreviewGameSelectionError = PreviewGameSelectionErrors[keyof PreviewGameSelectionErrors];
+
+export type PreviewGameSelectionResponses = {
+    /**
+     * OK
+     */
+    200: GameSelectionPreview;
+};
+
+export type PreviewGameSelectionResponse = PreviewGameSelectionResponses[keyof PreviewGameSelectionResponses];
+
+export type ApplyGameSelectionData = {
+    body: ApplyGameSelectionRequest;
+    path?: never;
+    query?: never;
+    url: '/api/game-selections/batch-apply';
+};
+
+export type ApplyGameSelectionErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type ApplyGameSelectionError = ApplyGameSelectionErrors[keyof ApplyGameSelectionErrors];
+
+export type ApplyGameSelectionResponses = {
+    /**
+     * OK
+     */
+    200: LibraryPickSummary;
+};
+
+export type ApplyGameSelectionResponse = ApplyGameSelectionResponses[keyof ApplyGameSelectionResponses];
 
 export type UploadData = {
     body: {
