@@ -15,10 +15,23 @@ public sealed record BrowseLibraryQuery(LibraryBrowseFilters Filters, LibraryBro
 
 public sealed record CountLibraryTitlesQuery(LibraryBrowseFilters Filters) : IQuery<LibraryBrowseCount>;
 
+public sealed record ListLibraryPicksQuery(int LibraryId, LibraryPickScope Scope = LibraryPickScope.Available,
+    string? Query = null, int? SystemId = null, string? Genre = null, bool LocalFilesOnly = false,
+    string? Cursor = null, int Limit = 24) : IQuery<LibraryPickPage>;
+
 public interface ILibraryBrowser
 {
+    Task<ErrorOr<LibraryPickPage>> ListPicksAsync(ListLibraryPicksQuery query, CancellationToken ct);
     Task<ErrorOr<LibraryBrowsePage>> BrowseAsync(BrowseLibraryQuery query, CancellationToken ct);
     Task<ErrorOr<LibraryBrowseCount>> CountAsync(LibraryBrowseFilters filters, CancellationToken ct);
+}
+
+public sealed class ListLibraryPicksQueryHandler(ILibraryBrowser browser,
+    IReadSnapshotTransactionFactory snapshots, ILogger<ListLibraryPicksQueryHandler> logger)
+    : IQueryHandler<ListLibraryPicksQuery, LibraryPickPage>
+{
+    public Task<ErrorOr<LibraryPickPage>> HandleAsync(ListLibraryPicksQuery query, CancellationToken ct = default) =>
+        snapshots.ExecuteReadSnapshotAsync(token => browser.ListPicksAsync(query, token), logger, ct);
 }
 
 public sealed class BrowseLibraryQueryHandler(ILibraryBrowser browser,

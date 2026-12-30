@@ -108,6 +108,12 @@ public static class LibraryEndpoints
             .WithName("ListLibraryCollections")
             .Produces<Page<LibraryCollection>>().ProducesProblems(400, 404);
 
+        group.MapGet("{libraryId}/picks", ListPicks)
+            .WithName("ListLibraryPicks").Produces<LibraryPickPage>().ProducesProblems(400, 404, 409).ETagOnlyRead();
+
+        group.MapPatch("{libraryId}/picks", UpdatePicks)
+            .WithName("UpdateLibraryPicks").Produces<LibraryPickSummary>().ProducesProblems(404, 409).ConditionalWrite();
+
         group.MapGet("{libraryId}/titles", BrowseTitles)
             .WithName("BrowseLibraryTitles")
             .WithDescription("Browse this library's published owned games. Each cursor is bound to the filters and result version.")
@@ -200,6 +206,31 @@ public static class LibraryEndpoints
         var result = await handler.HandleAsync(new SetLibraryAttachmentsCommand(libraryId,
             ids.Select((id, index) => (id, request.Collections[index].IsFeatured)).ToList()), ct);
         return result.Match(_ => Results.NoContent(), ToLibraryProblem);
+    }
+
+    private static async Task<IResult> ListPicks(Sqid libraryId, HttpContext context,
+        IQueryHandler<ListLibraryPicksQuery, LibraryPickPage> handler, CancellationToken ct,
+        LibraryPickScope scope = LibraryPickScope.Available, [StringLength(200)] string? query = null,
+        SystemKeyParameter? systemKey = null, [StringLength(200, MinimumLength = 1)] string? genre = null,
+        bool localFilesOnly = false, string? cursor = null, [Range(1, 100)] int limit = 24) =>
+        (await handler.HandleAsync(new(libraryId, scope, query, systemKey?.SystemId, genre, localFilesOnly, cursor, limit), ct))
+            .Match(page => Results.Ok(page).WithETag(context, page.Revision), ToLibraryProblem);
+
+    private static async Task<IResult> UpdatePicks(Sqid libraryId, HttpContext context, UpdateLibraryPicksRequest request,
+        ICommandHandler<UpdateLibraryPicksCommand, LibraryPickSummary> handler, CancellationToken ct)
+    {
+        var condition = Preconditions.IfMatch(context, "Libraries");
+        if (condition.IsError)
+            return ToLibraryProblem(condition.Errors);
+        if (request.Add is null || request.Remove is null)
+            return ProblemResults.ValidationProblem("Libraries.InvalidPicks", "picks", "Supply both add and remove arrays.");
+        if (RequestBodyIds.DecodeAll(request.Add, "add", InvalidIdCode, out var add) is { } addError)
+            return addError;
+        if (RequestBodyIds.DecodeAll(request.Remove, "remove", InvalidIdCode, out var remove) is { } removeError)
+            return removeError;
+
+        var result = await handler.HandleAsync(new(libraryId, add, remove, condition.Value), ct);
+        return result.Match(summary => Results.Ok(summary).WithETag(context, summary.Revision), ToLibraryProblem);
     }
 
     private static async Task<IResult> BrowseTitles(Sqid libraryId,

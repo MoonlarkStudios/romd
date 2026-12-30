@@ -2,6 +2,7 @@ using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
+using Romd.Application.Common.Concurrency;
 using Romd.Application.Common.Content;
 using Romd.Application.Common.Cqrs;
 using Romd.Application.Common.ReferenceCatalog;
@@ -22,6 +23,9 @@ public sealed record UpdateLibraryCommand(
     LibraryConfiguration? Configuration,
     bool? IsDefault, bool PreserveHandpicks = false) : ICommand<ContractLibrary>;
 
+public sealed record UpdateLibraryPicksCommand(int LibraryId, IReadOnlyList<int> Add, IReadOnlyList<int> Remove,
+    RevisionPrecondition Precondition) : ICommand<LibraryPickSummary>;
+
 public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referenceCatalog,
     ILibraryRepository libraryRepository,
     IAdminEventOutbox outbox,
@@ -29,13 +33,50 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
     ILogger<UpdateLibraryCommandHandler> logger,
     RomDeliveryPolicy deliveryPolicy,
     TimeProvider clock)
-    : ICommandHandler<UpdateLibraryCommand, ContractLibrary>
+    : ICommandHandler<UpdateLibraryCommand, ContractLibrary>, ICommandHandler<UpdateLibraryPicksCommand, LibraryPickSummary>
 {
+    public async Task<ErrorOr<LibraryPickSummary>> HandleAsync(UpdateLibraryPicksCommand command, CancellationToken ct = default)
+    {
+        if (command.Add.Count + command.Remove.Count is 0 or > 1000 ||
+            command.Add.Concat(command.Remove).Distinct().Count() != command.Add.Count + command.Remove.Count)
+            return Error.Validation("Libraries.InvalidPicks", "Choose between 1 and 1,000 different games.");
+
+        // Prepare the source lock set from the saved draft. Recheck the same revision under
+        // the graph lock before writing so another editor's rules or picks cannot be lost.
+        var saved = await libraryRepository.GetByIdAsync(command.LibraryId, ct);
+        if (saved is null)
+            return LibraryErrors.NotFound();
+        if (!command.Precondition.IsSatisfiedBy(saved.MaterializationRevision))
+            return PicksChanged();
+        if (!saved.HasValidConfiguration)
+            return LibraryErrors.InvalidConfiguration();
+
+        var config = saved.Configuration;
+        var picks = config.IncludeTitleIds.ToHashSet();
+        if (command.Add.Any(picks.Contains) || !command.Remove.All(picks.Contains) ||
+            command.Add.Intersect(config.ExcludeTitleIds).Any())
+            return Error.Conflict("Libraries.InvalidSelection", "Review existing picks and individual exclusions.");
+
+        var changed = config with { IncludeTitleIds = [.. config.IncludeTitleIds.Except(command.Remove), .. command.Add] };
+        var result = await SaveAsync(new(command.LibraryId, saved.Name, changed, null), saved.MaterializationRevision, ct);
+        return result.IsError ? result.Errors :
+            new LibraryPickSummary(result.Value.MaterializationRevision.ToString(), changed.IncludeTitleIds.Count);
+    }
+
+    private static Error PicksChanged() => Error.Custom(412, "Libraries.PreconditionFailed",
+        "This draft changed. Refresh the game list before saving.");
+
     public async Task<ErrorOr<ContractLibrary>> HandleAsync(
         UpdateLibraryCommand command,
         CancellationToken ct = default)
     {
         var systemKeys = await referenceCatalog.GetSystemKeysAsync(ct);
+        var receipt = await SaveAsync(command, null, ct);
+        return receipt.IsError ? receipt.Errors : receipt.Value.ToContract(systemKeys, deliveryPolicy);
+    }
+
+    private async Task<ErrorOr<Library>> SaveAsync(UpdateLibraryCommand command, Guid? expectedRevision, CancellationToken ct)
+    {
         if (string.IsNullOrWhiteSpace(command.Name))
         {
             return LibraryErrors.NameRequired();
@@ -61,6 +102,9 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                 {
                     return LibraryErrors.NotFound();
                 }
+
+                if (expectedRevision.HasValue && library.MaterializationRevision != expectedRevision)
+                    return PicksChanged();
 
                 var previous = library.Configuration;
                 var configuration = command.Configuration ?? previous;
@@ -123,7 +167,6 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
             return LibraryErrors.PersistenceFailed();
         }
 
-        return receipt.IsError ? receipt.Errors : receipt.Value.ToContract(systemKeys, deliveryPolicy);
+        return receipt;
     }
-
 }

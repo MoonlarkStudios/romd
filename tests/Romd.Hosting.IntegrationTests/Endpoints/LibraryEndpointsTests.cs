@@ -499,6 +499,8 @@ public sealed class LibraryEndpointsTests
             new("/libraries/{libraryId}/configuration/preview", "POST", "PreviewLibraryConfiguration", [200, 400, 404, 409], typeof(LibraryEvaluation)),
             new("/libraries/{libraryId}/attachments", "GET", "ListLibraryAttachments", [200, 404], typeof(IReadOnlyList<LibraryAttachment>)),
             new("/libraries/{libraryId}/attachments", "PUT", "ReplaceLibraryAttachments", [204, 400, 404], typeof(void)),
+            new("/libraries/{libraryId}/picks", "GET", "ListLibraryPicks", [200, 400, 404, 409], typeof(LibraryPickPage)),
+            new("/libraries/{libraryId}/picks", "PATCH", "UpdateLibraryPicks", [200, 400, 404, 409, 412, 428], typeof(LibraryPickSummary)),
             new("/libraries/{libraryId}/titles", "GET", "BrowseLibraryTitles", [200, 400, 404, 409], typeof(LibraryBrowsePage)),
             new("/libraries/{libraryId}/titles/count", "GET", "CountLibraryTitles", [200, 400, 404, 409], typeof(LibraryBrowseCount)),
             new("/libraries/{libraryId}/preview", "GET", "ListLibraryPreviewTitles", [200, 400, 404, 409], typeof(Page<LibraryPreviewTitle>)),
@@ -638,6 +640,8 @@ public sealed class LibraryEndpointsTests
     {
         services.AddSingleton(Substitute.For<IQueryHandler<EvaluateLibraryQuery, LibraryEvaluation>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetLibraryAttachmentsQuery, IReadOnlyList<LibraryAttachment>>>());
+        services.AddSingleton(Substitute.For<IQueryHandler<ListLibraryPicksQuery, LibraryPickPage>>());
+        services.AddSingleton(Substitute.For<ICommandHandler<UpdateLibraryPicksCommand, LibraryPickSummary>>());
         services.AddSingleton(Substitute.For<IQueryHandler<BrowseLibraryQuery, LibraryBrowsePage>>());
         services.AddSingleton(Substitute.For<IQueryHandler<CountLibraryTitlesQuery, LibraryBrowseCount>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetLibraryPreviewQuery, Page<LibraryPreviewTitle>>>());

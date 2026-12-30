@@ -1447,6 +1447,36 @@ export type LibraryInput = {
     role?: 'Include' | 'Require' | 'Exclude';
 };
 
+export type LibraryPickGame = {
+    id: string;
+    name: string;
+    system: SystemSummary;
+    releaseDate: null | string;
+    coverUrl: null | string;
+    hasLocalFiles: boolean;
+    isTracked: boolean;
+    isLive: boolean;
+    isPicked: boolean;
+    isExcluded: boolean;
+};
+
+export type LibraryPickPage = {
+    name: string;
+    revision: string;
+    selectionMode: LibraryTitleSelectionMode;
+    includeUntrackedTitles: boolean;
+    showMissingGames: boolean;
+    pickedCount: number;
+    titles: PageOfLibraryPickGame;
+};
+
+export type LibraryPickScope = 'Available' | 'Picked' | 'All';
+
+export type LibraryPickSummary = {
+    revision: string;
+    pickedCount: number;
+};
+
 export type LibraryPreviewCollection = {
     collectionId: string;
     name: string;
@@ -1931,6 +1961,12 @@ export type PageOfLibraryEvaluationTitle = {
 
 export type PageOfLibraryFacet = {
     items: Array<LibraryFacet>;
+    nextCursor?: null | string;
+    hasNextPage: boolean;
+};
+
+export type PageOfLibraryPickGame = {
+    items: Array<LibraryPickGame>;
     nextCursor?: null | string;
     hasNextPage: boolean;
 };
@@ -3038,6 +3074,11 @@ export type UpdateIgdbProviderSettingsRequest = {
 
 export type UpdateJobRequest = {
     isArchived: boolean;
+};
+
+export type UpdateLibraryPicksRequest = {
+    add: Array<string>;
+    remove: Array<string>;
 };
 
 export type UpdateLibraryRequest = {
@@ -5058,6 +5099,98 @@ export type ListLibraryCollectionsResponses = {
 };
 
 export type ListLibraryCollectionsResponse = ListLibraryCollectionsResponses[keyof ListLibraryCollectionsResponses];
+
+export type ListLibraryPicksData = {
+    body?: never;
+    path: {
+        libraryId: string;
+    };
+    query?: {
+        scope?: LibraryPickScope;
+        query?: string;
+        systemKey?: string;
+        genre?: string;
+        localFilesOnly?: boolean;
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/libraries/{libraryId}/picks';
+};
+
+export type ListLibraryPicksErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type ListLibraryPicksError = ListLibraryPicksErrors[keyof ListLibraryPicksErrors];
+
+export type ListLibraryPicksResponses = {
+    /**
+     * OK
+     */
+    200: LibraryPickPage;
+};
+
+export type ListLibraryPicksResponse = ListLibraryPicksResponses[keyof ListLibraryPicksResponses];
+
+export type UpdateLibraryPicksData = {
+    body: UpdateLibraryPicksRequest;
+    headers: {
+        /**
+         * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
+         */
+        'If-Match': string;
+    };
+    path: {
+        libraryId: string;
+    };
+    query?: never;
+    url: '/api/libraries/{libraryId}/picks';
+};
+
+export type UpdateLibraryPicksErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+    /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Precondition Required
+     */
+    428: ProblemDetails;
+};
+
+export type UpdateLibraryPicksError = UpdateLibraryPicksErrors[keyof UpdateLibraryPicksErrors];
+
+export type UpdateLibraryPicksResponses = {
+    /**
+     * OK
+     */
+    200: LibraryPickSummary;
+};
+
+export type UpdateLibraryPicksResponse = UpdateLibraryPicksResponses[keyof UpdateLibraryPicksResponses];
 
 export type BrowseLibraryTitlesData = {
     body?: never;

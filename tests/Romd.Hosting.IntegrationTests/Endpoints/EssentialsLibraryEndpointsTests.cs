@@ -134,6 +134,8 @@ public sealed partial class EssentialsLibraryEndpointsTests
             using var editor = host.CreateClient().WithTestUser(Guid.NewGuid(), roles: [role]);
             using var deniedStats = await editor.GetAsync($"{path}/preview/stats");
             deniedStats.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+            using var deniedPicks = await editor.GetAsync($"{path}/picks");
+            deniedPicks.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
             using var deniedGames = await editor.GetAsync($"{path}/titles");
             deniedGames.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
             using var deniedCount = await editor.GetAsync($"{path}/titles/count");
@@ -209,11 +211,16 @@ public sealed partial class EssentialsLibraryEndpointsTests
         using var invalid = await admin.GetAsync($"{path}/titles?cursor={after}&order=System");
         invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
-        var swapped = fromCollections
-            ? configuration with { IncludeTitleIds = [IdCoder.Encode(68)], ExcludeTitleIds = [IdCoder.Encode(11)] }
-            : configuration with { IncludeTitleIds = [.. Selection.Except([IdCoder.Encode(11)]), IdCoder.Encode(68)] };
-        using var saved = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(library.Name, swapped), json);
-        saved.EnsureSuccessStatusCode();
+        if (fromCollections)
+        {
+            var swapped = configuration with { IncludeTitleIds = [IdCoder.Encode(68)], ExcludeTitleIds = [IdCoder.Encode(11)] };
+            using var saved = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(library.Name, swapped), json);
+            saved.EnsureSuccessStatusCode();
+        }
+        else
+        {
+            await SwapHandpicksAsync(admin, path, json);
+        }
         using var stale = await admin.GetAsync(Preview(path, published, "Draft"));
         stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         var edited = (await admin.GetFromJsonAsync<LibraryPreviewStats>($"{path}/preview/stats", json)).ShouldNotBeNull();
@@ -379,6 +386,49 @@ public sealed partial class EssentialsLibraryEndpointsTests
             Shelves.Select(s => new LibraryAttachmentRequest(s.PublicId, s.Featured)).ToArray()));
         attached.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         return library;
+    }
+
+    private static async Task SwapHandpicksAsync(HttpClient admin, string path, JsonSerializerOptions json)
+    {
+        string url = $"{path}/picks";
+        using var response = await admin.GetAsync(url);
+        var available = (await response.Content.ReadFromJsonAsync<LibraryPickPage>(json)).ShouldNotBeNull();
+        var tag = response.Headers.ETag.ShouldNotBeNull();
+        tag.Tag.ShouldBe($"\"{available.Revision}\"");
+        available.PickedCount.ShouldBe(67);
+        available.Titles.Items.Single().Id.ShouldBe(IdCoder.Encode(68));
+        var picked = (await admin.GetFromJsonAsync<LibraryPickPage>($"{url}?scope=Picked&limit=2", json)).ShouldNotBeNull();
+        picked.Titles.Items.Count.ShouldBe(2);
+        picked.Titles.Items.ShouldAllBe(t => t.IsPicked && t.IsLive);
+        var cursor = Uri.EscapeDataString(picked.Titles.NextCursor.ShouldNotBeNull());
+        using var invalid = await admin.GetAsync($"{url}?cursor={cursor}");
+        invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var next = (await admin.GetFromJsonAsync<LibraryPickPage>($"{url}?scope=Picked&cursor={cursor}", json)).ShouldNotBeNull();
+        next.Titles.Items.Select(t => t.Id).Intersect(picked.Titles.Items.Select(t => t.Id)).ShouldBeEmpty();
+
+        var delta = new UpdateLibraryPicksRequest([IdCoder.Encode(68)], [IdCoder.Encode(11)]);
+        using var missing = await admin.PatchAsJsonAsync(url, delta, json);
+        missing.StatusCode.ShouldBe(HttpStatusCode.PreconditionRequired);
+        using var duplicate = await SaveAsync(delta with { Remove = delta.Add });
+        duplicate.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var saved = await SaveAsync(delta);
+        saved.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var summary = (await saved.Content.ReadFromJsonAsync<LibraryPickSummary>(json)).ShouldNotBeNull();
+        summary.PickedCount.ShouldBe(67);
+        summary.Revision.ShouldNotBe(available.Revision);
+        saved.Headers.ETag.ShouldNotBeNull().Tag.ShouldBe($"\"{summary.Revision}\"");
+        using var stale = await SaveAsync(delta);
+        stale.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
+        var updated = (await admin.GetFromJsonAsync<LibraryPickPage>(url, json)).ShouldNotBeNull();
+        updated.Titles.Items.Single().Id.ShouldBe(IdCoder.Encode(11));
+        updated.Titles.Items.Single().IsLive.ShouldBeTrue();
+
+        async Task<HttpResponseMessage> SaveAsync(UpdateLibraryPicksRequest body)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Patch, url) { Content = JsonContent.Create(body, options: json) };
+            request.Headers.IfMatch.Add(tag);
+            return await admin.SendAsync(request);
+        }
     }
 
     private static void AssertUnpublishedStats(LibraryPreviewStats stats)
