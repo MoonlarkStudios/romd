@@ -1,4 +1,4 @@
-import { ActionIcon, Group, Stack, Text } from '@mantine/core';
+import { ActionIcon, Button, Group, Stack, Text } from '@mantine/core';
 import type {
   CatalogTitle,
   Library,
@@ -8,6 +8,7 @@ import type {
 } from '@romd/admin-api-client';
 import { IconX } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { gamePosterUrl } from '../../components/artworkPresentation';
 import { GameCover } from '../../components/GameCover';
 import { TitleSearchSelect } from '../../components/TitleSearchSelect';
@@ -206,7 +207,15 @@ export function TitleOverridePicker({
   localFirst?: boolean;
   withinPortal?: boolean;
 }) {
-  const games = usePickedGameMap(value);
+  // Only resolve the visible picks. A library can contain tens of thousands of IDs.
+  const pageSize = 6;
+  const [page, setPage] = useState<number>();
+  const last = Math.max(0, Math.ceil(value.length / pageSize) - 1);
+  const current = Math.min(page ?? last, last);
+  const open = value.length <= pageSize || page !== undefined;
+  const start = current * pageSize;
+  const visible = open ? value.slice(start, start + pageSize) : [];
+  const games = usePickedGameMap(visible);
   const queryClient = useQueryClient();
 
   const handleAdd = (titleId: string | null, title: CatalogTitle | null) => {
@@ -222,6 +231,7 @@ export function TitleOverridePicker({
       });
     }
 
+    setPage(Math.floor(value.length / pageSize));
     onChange([
       ...value,
       titleId,
@@ -238,7 +248,7 @@ export function TitleOverridePicker({
         value={null}
         onChange={handleAdd}
         label={label}
-        placeholder=""
+        placeholder="Search by title…"
         clearAfterSelect
         localFirst={localFirst}
         withinPortal={withinPortal}
@@ -255,12 +265,33 @@ export function TitleOverridePicker({
           {description}
         </Text>
       )}
-      {value.length > 0 && (
+      {value.length > pageSize && (
+        <Group
+          gap="xs"
+          justify="space-between"
+        >
+          <Text
+            size="sm"
+            fw={600}
+          >
+            {value.length.toLocaleString()} selected
+          </Text>
+          <Button
+            type="button"
+            size="compact-sm"
+            variant="subtle"
+            onClick={() => setPage(open ? undefined : 0)}
+          >
+            {open ? 'Hide picks' : 'Show picks'}
+          </Button>
+        </Group>
+      )}
+      {visible.length > 0 && (
         <ul
           className={classes.pickedGames}
           aria-label={`${label} selection`}
         >
-          {value.map((titleId) => {
+          {visible.map((titleId) => {
             const game = games.get(titleId);
             const name = game?.name ?? titleId;
             return (
@@ -290,6 +321,34 @@ export function TitleOverridePicker({
             );
           })}
         </ul>
+      )}
+      {open && last > 0 && (
+        <Group
+          justify="space-between"
+          gap={4}
+        >
+          <Button
+            type="button"
+            size="compact-xs"
+            variant="default"
+            disabled={!current}
+            onClick={() => setPage(current - 1)}
+          >
+            Previous
+          </Button>
+          <Text size="xs">
+            {(start + 1).toLocaleString()}–{(start + visible.length).toLocaleString()}
+          </Text>
+          <Button
+            type="button"
+            size="compact-xs"
+            variant="default"
+            disabled={current === last}
+            onClick={() => setPage(current + 1)}
+          >
+            Next
+          </Button>
+        </Group>
       )}
     </Stack>
   );

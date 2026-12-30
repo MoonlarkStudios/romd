@@ -26,6 +26,7 @@ import {
   IconChevronRight,
   IconLayersIntersect,
   IconLayoutGrid,
+  IconPlus,
   IconSearch,
   IconStarFilled,
 } from '@tabler/icons-react';
@@ -597,6 +598,20 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
             size="sm"
           >
             Edit game access
+          </Button>
+          <Button
+            component={Link}
+            to={tab('picks')}
+            state={{
+              ...location.state,
+              pickLibraryName: data?.name,
+            }}
+            onClick={(e) => rememberCatalogPosition(returnTo, e)}
+            id="add-games"
+            leftSection={<IconPlus size={16} />}
+            size="sm"
+          >
+            Add games
           </Button>
         </Group>
       </Group>

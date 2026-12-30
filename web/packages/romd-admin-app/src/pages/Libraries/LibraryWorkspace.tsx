@@ -66,6 +66,7 @@ import { LibraryCollections } from './LibraryCollections';
 import { LibraryDiagnostics } from './LibraryDiagnostics';
 import { LibraryGames } from './LibraryGames';
 import { LibraryPeople } from './LibraryPeople';
+import { LibraryPicks } from './LibraryPicks';
 import { LibraryPublicationProgress, LibraryPublishDialog } from './LibraryPublishDialog';
 import { LibraryRules } from './LibraryRules';
 import { LibraryRelationships } from './LibrarySource';
@@ -99,7 +100,12 @@ export function LibraryWorkspace() {
   const browse = direct && params.get('tab') === 'browse';
   return (
     <DraftGuardProvider>
-      {browse ? (
+      {direct && params.get('tab') === 'picks' ? (
+        <LibraryPicks
+          key={libraryId}
+          libraryId={libraryId}
+        />
+      ) : browse ? (
         <LibraryBrowser
           key={libraryId}
           libraryId={libraryId}
@@ -691,6 +697,22 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           key={`${libraryId}:${discardEpoch}`}
           library={library}
           onDirtyChange={setDirty}
+          onAddGames={
+            library.configurationState === 'Valid' && !inspect
+              ? (scope) => {
+                  const next = new URLSearchParams(params);
+                  next.set('tab', 'picks');
+                  if (scope === 'Picked') next.set('picks', 'selected');
+                  next.set('from', 'games');
+                  setParams(next, {
+                    state: {
+                      ...state,
+                      pickLibraryName: library.name,
+                    },
+                  });
+                }
+              : undefined
+          }
           onPreview={() => setPreviewAfterSave(true)}
         />
       )}

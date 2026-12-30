@@ -420,6 +420,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         using var stale = await SaveAsync(delta);
         stale.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
         var updated = (await admin.GetFromJsonAsync<LibraryPickPage>(url, json)).ShouldNotBeNull();
+        updated.Revision.ShouldBe(summary.Revision);
         updated.Titles.Items.Single().Id.ShouldBe(IdCoder.Encode(11));
         updated.Titles.Items.Single().IsLive.ShouldBeTrue();
 

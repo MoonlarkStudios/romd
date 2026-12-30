@@ -13,6 +13,7 @@ import {
   Title,
 } from '@mantine/core';
 import type { Library, LibraryConfiguration, RatingBoard } from '@romd/admin-api-client';
+import { IconPlus } from '@tabler/icons-react';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import { useDraft } from '../../components/Administration/DraftGuard';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
@@ -44,10 +45,12 @@ export function LibraryRules({
   library,
   section,
   onDirtyChange,
+  onAddGames,
   layout,
   onPreview,
 }: {
   library: Library;
+  onAddGames?: (scope: 'Available' | 'Picked') => void;
   onPreview?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   layout?: (
@@ -186,12 +189,32 @@ export function LibraryRules({
         )}
         {section === 'games' && (
           <>
-            <Title
-              order={2}
-              className={classes.sectionHeading}
-            >
-              Game selection
-            </Title>
+            <Group justify="space-between">
+              <Title
+                order={2}
+                className={classes.sectionHeading}
+              >
+                Game selection
+              </Title>
+              {onAddGames && (
+                <Button
+                  leftSection={<IconPlus size={16} />}
+                  type="button"
+                  disabled={dirty}
+                  onClick={() => onAddGames('Available')}
+                >
+                  Add games
+                </Button>
+              )}
+            </Group>
+            {dirty && onAddGames && (
+              <Text
+                size="xs"
+                c="dimmed"
+              >
+                Save or reset your edits before opening the game picker.
+              </Text>
+            )}
             {form.titleSelectionMode === 'Builder' ? (
               <>
                 {savedMode === 'Rules' && (
@@ -348,6 +371,33 @@ export function LibraryRules({
                   onChange={(value) => set('excludeTitleIds', value)}
                 />
               </>
+            ) : form.titleSelectionMode === 'IncludeOnly' && onAddGames ? (
+              <Stack gap="xs">
+                <Group justify="space-between">
+                  <Text
+                    size="sm"
+                    fw={600}
+                  >
+                    {form.includeTitleIds.length.toLocaleString()} selected
+                  </Text>
+                  <Button
+                    variant="light"
+                    type="button"
+                    size="compact-sm"
+                    disabled={dirty || !form.includeTitleIds.length}
+                    onClick={() => onAddGames('Picked')}
+                  >
+                    Manage picks
+                  </Button>
+                </Group>
+                <Text
+                  size="xs"
+                  c="dimmed"
+                >
+                  {form.sourceLibraryId ? 'Picks must also qualify in the source library. ' : ''}
+                  Tracking and rating limits still apply.
+                </Text>
+              </Stack>
             ) : form.titleSelectionMode === 'IncludeOnly' ? (
               <TitleOverridePicker
                 label="Handpicked games"

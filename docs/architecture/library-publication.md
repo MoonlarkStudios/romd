@@ -166,6 +166,26 @@ A changed query or sort returns 400. A stale continuation returns 409.
 The browser accepts a count only for the displayed observation and restarts
 once if they disagree. Further conflicts require a manual refresh.
 
+## Individual game picks
+
+Admin `GET /api/libraries/{libraryId}/picks` reads the saved selection and
+catalog under one repeatable snapshot. The server uses the stored inclusion
+and exclusion IDs to filter before seeking by title name and ID. It resolves
+systems and artwork only for the page and returns the pick count without
+sending the full configuration. The default page size is 24, with a maximum
+of 100. Cursors bind the library, filters, browse versions and library
+materialization revision. Live membership and local file indicators are
+catalog context. Draft eligibility is evaluated separately.
+
+The revision and response ETag represent the draft for conditional edits.
+`PATCH` on the same resource requires `If-Match` and disjoint add and remove
+arrays containing 1 to 1,000 distinct title IDs in total. The handler prepares
+the proposed selection from the saved configuration, acquires the existing
+source and graph locks, and checks the revision again before using the
+library update transaction. Stale edits return 412. Individual exclusions
+cannot be overridden through this path. Success returns the new revision
+and pick count. Publication remains a separate operation.
+
 ## Saved audience previews
 
 Admin callers start with `GET /api/libraries/{libraryId}/preview/stats`.

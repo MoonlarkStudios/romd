@@ -40,7 +40,7 @@ vi.mock('../../hooks/api/useJobs', async (original) => ({
   }),
 }));
 
-import { toConfiguration, toFormState } from './libraryForm';
+import { TitleOverridePicker, toConfiguration, toFormState } from './libraryForm';
 import { defaultLibraryConfiguration } from './libraryOptions';
 
 vi.mock('@romd/admin-api-client', async () => ({
@@ -2390,6 +2390,79 @@ it('refreshes attached library cards after editing the shared collection', async
 });
 
 describe('draft Games evaluation', () => {
+  it('opens a 30,000-pick editor without hydrating a title per ID', async () => {
+    const addGames = vi.fn();
+    render(
+      <LibraryGames
+        library={{
+          ...library,
+          configuration: {
+            ...defaultLibraryConfiguration,
+            titleSelectionMode: 'IncludeOnly',
+            includeTitleIds: Array.from(
+              {
+                length: 30000,
+              },
+              (_, i) => `pick-${i}`,
+            ),
+          },
+        }}
+        onDirtyChange={() => {}}
+        onAddGames={addGames}
+      />,
+    );
+    expect(await screen.findByText('30,000 selected')).toBeVisible();
+    expect(getTitle).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole('list', {
+        name: 'Handpicked games selection',
+      }),
+    ).toBeNull();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Add games',
+      }),
+    );
+    expect(addGames).toHaveBeenCalledWith('Available');
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Manage picks',
+      }),
+    );
+    expect(addGames).toHaveBeenCalledWith('Picked');
+    expect(getTitle).not.toHaveBeenCalled();
+  });
+  it('bounds expanded override details even for large builder selections', async () => {
+    render(
+      <TitleOverridePicker
+        label="Handpicked games"
+        value={Array.from(
+          {
+            length: 30000,
+          },
+          (_, i) => `pick-${i}`,
+        )}
+        onChange={() => {}}
+      />,
+    );
+    expect(getTitle).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Show picks',
+      }),
+    );
+    expect(getTitle).toHaveBeenCalledTimes(6);
+    const selection = screen.getByRole('list', {
+      name: 'Handpicked games selection',
+    });
+    expect(within(selection).getAllByRole('listitem')).toHaveLength(6);
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Hide picks',
+      }),
+    );
+    expect(selection).not.toBeInTheDocument();
+  });
   it.each([
     'Rules',
     'IncludeOnly',

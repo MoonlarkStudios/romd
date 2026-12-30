@@ -48,6 +48,31 @@ Browsing never changes a shelf or publishes a draft. If the underlying data
 changes between pages, the browser restarts from the first page with your
 filters intact. Use **Refresh games** if the results change again.
 
+## Add games to a draft
+
+Choose **Add games** from Live or the **Games** editor. Save any edits in
+the editor first. A handpicked library also offers **Manage picks** to open
+the existing selection directly.
+
+- **Not picked** shows catalog games you can add individually. A game marked
+  **Live** is already published and may come from a rule or collection.
+  **Handpicked** shows saved individual picks. **All games** also shows
+  individual exclusions, which you can change in the editor.
+- Search by title or alias, filter by system or genre, or choose **Local files
+  only**. Live passes along your title, system and genre filters. Switch
+  between covers and a list, then choose games across searches and pages.
+  The page action adds only the remaining choices on that page of up to 24.
+- Choose a picked game to remove the individual selection. It may still
+  qualify through a rule or collection. Choose it again to undo.
+- **Review changes** lists additions and removals with their systems. Undo
+  individual changes here or keep browsing. **Save to draft** applies up to
+  1,000 changes together. If another edit has changed the draft, review
+  your list before discarding it and reloading.
+
+A pick alone does not guarantee access. **Preview draft** shows how tracking,
+ratings, file policy and other limits affect the audience. Saving picks leaves
+the published games and shelves unchanged.
+
 ## Combine collections
 
 In **Collections**, select **GameCube Essentials**, **Nintendo Top 50**

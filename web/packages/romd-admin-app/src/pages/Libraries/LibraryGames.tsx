@@ -32,10 +32,12 @@ import { exclusionReasons } from './libraryEvaluation';
 export function LibraryGames({
   library,
   onDirtyChange,
+  onAddGames,
   onPreview,
 }: {
   library: Library;
   onDirtyChange: (dirty: boolean) => void;
+  onAddGames?: (scope: 'Available' | 'Picked') => void;
   onPreview?: () => void;
 }) {
   const [panel, setPanel] = useState('rules');
@@ -61,6 +63,7 @@ export function LibraryGames({
       <LibraryRules
         library={library}
         section="games"
+        onAddGames={onAddGames}
         onDirtyChange={onDirtyChange}
         onPreview={onPreview}
         layout={(editor, configuration, override, saving) => (
@@ -157,6 +160,9 @@ function DraftResults({
       resumeAfterTitleId,
     ],
     enabled: !waiting,
+    // A preview key contains the editable configuration, including every explicit ID.
+    // Do not retain a copy for each past search and cursor.
+    gcTime: 0,
     retry: false,
     queryFn: async ({ signal }) => {
       const response = await previewLibraryConfiguration({

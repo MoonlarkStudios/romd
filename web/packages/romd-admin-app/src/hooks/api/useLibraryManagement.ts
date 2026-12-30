@@ -308,8 +308,9 @@ export function usePickedGameMap(titleIds: string[]): Map<string, TitlePickerGam
   const titleQueries = useQueries({
     queries: uniqueTitleIds.map((titleId) => ({
       queryKey: titleLookupKeys.detail(titleId),
-      queryFn: async (): Promise<TitlePickerGame | null> => {
+      queryFn: async ({ signal }: { signal: AbortSignal }): Promise<TitlePickerGame | null> => {
         const response = await getTitle({
+          signal,
           path: {
             titleId,
           },

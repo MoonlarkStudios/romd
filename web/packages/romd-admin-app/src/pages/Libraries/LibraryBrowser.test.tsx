@@ -7,6 +7,9 @@ import { LibraryWorkspace } from './LibraryWorkspace';
 const api = vi.hoisted(() => ({
   browseLibraryTitles: vi.fn(),
   countLibraryTitles: vi.fn(),
+  listLibraryPicks: vi.fn(),
+  updateLibraryPicks: vi.fn(),
+  getTitle: vi.fn(),
   getLibrary: vi.fn(),
   listLibraries: vi.fn(),
   listCollections: vi.fn(),
@@ -306,4 +309,302 @@ it('restarts an expired continuation once, hides mismatched counts and offers a 
   fireEvent.click(retry);
   expect(await screen.findByText('G00001')).toBeVisible();
   expect(api.browseLibraryTitles).toHaveBeenCalledTimes(3);
+});
+
+function picks(names: string[], picked = false, cursor?: string) {
+  return {
+    data: {
+      name: 'Household',
+      revision: 'draft-3',
+      selectionMode: 'IncludeOnly',
+      pickedCount: 30000,
+      titles: {
+        items: names.map((name) => ({
+          id: name,
+          name,
+          system: {
+            name: 'Super Nintendo',
+            compactLabel: 'SNES',
+          },
+          isPicked: picked,
+          hasLocalFiles: true,
+          isTracked: true,
+        })),
+        nextCursor: cursor,
+        hasNextPage: !!cursor,
+      },
+    },
+  };
+}
+
+it('goes straight from Live to a bounded catalog and reviews only edits across filters and pages', async () => {
+  api.listLibraryPicks.mockImplementation(({ query }) => {
+    if (query.scope === 'Picked')
+      return picks(
+        [
+          'Echo',
+        ],
+        true,
+      );
+    if (query.query)
+      return picks([
+        'Dune',
+      ]);
+    return query.cursor
+      ? picks([
+          'River',
+        ])
+      : picks(
+          [
+            'Solar',
+            'Moon',
+          ],
+          false,
+          'next',
+        );
+  });
+  api.updateLibraryPicks.mockResolvedValue({
+    data: {
+      pickedCount: 30001,
+      revision: 'draft-4',
+    },
+  });
+  open('&tab=browse&systemKey=snes&genre=Racing');
+  fireEvent.click(
+    await screen.findByRole('link', {
+      name: 'Add games',
+    }),
+  );
+  expect(
+    await screen.findByRole('button', {
+      name: /Add Solar/,
+    }),
+  ).toBeVisible();
+  expect(api.listLibraryPicks.mock.calls[0][0].query).toMatchObject({
+    scope: 'Available',
+    limit: 24,
+    systemKey: 'snes',
+    genre: 'Racing',
+  });
+  expect(
+    screen
+      .getByRole('link', {
+        name: 'Back to Live',
+      })
+      .getAttribute('href'),
+  ).toContain('tab=browse&systemKey=snes&genre=Racing');
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Add 2 on page',
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: /Undo Moon/,
+    }),
+  );
+  fireEvent.click(
+    screen.getAllByRole('button', {
+      name: 'Next page',
+    })[0],
+  );
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: /Add River/,
+    }),
+  );
+  fireEvent.change(
+    screen.getByRole('textbox', {
+      name: 'Search games',
+    }),
+    {
+      target: {
+        value: 'Dune',
+      },
+    },
+  );
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: /Add Dune/,
+    }),
+  );
+  expect(api.listLibraryPicks.mock.calls.at(-1)?.[0].query.cursor).toBeUndefined();
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Clear filters',
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: /Handpicked/,
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: /Remove Echo/,
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Review changes',
+    }),
+  );
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText('3 to add · 1 to remove')).toBeVisible();
+  fireEvent.click(
+    dialog.getByRole('button', {
+      name: 'Undo change to River',
+    }),
+  );
+  expect(api.updateLibraryPicks).not.toHaveBeenCalled();
+  fireEvent.click(
+    dialog.getByRole('button', {
+      name: 'Save to draft',
+    }),
+  );
+  expect(await screen.findByText(/Draft saved · 30,001 handpicked/)).toBeVisible();
+  expect(api.updateLibraryPicks).toHaveBeenCalledWith({
+    path: {
+      libraryId: 'home',
+    },
+    headers: {
+      'If-Match': '"draft-3"',
+    },
+    body: {
+      add: [
+        'Solar',
+        'Dune',
+      ],
+      remove: [
+        'Echo',
+      ],
+    },
+  });
+  expect(api.getLibrary).not.toHaveBeenCalled();
+  expect(api.previewLibraryConfiguration).not.toHaveBeenCalled();
+  expect(api.getTitle).not.toHaveBeenCalled();
+});
+
+it('preserves the basket on a stale draft and requires an explicit reload', async () => {
+  api.listLibraryPicks.mockResolvedValue(
+    picks([
+      'Copper',
+    ]),
+  );
+  api.updateLibraryPicks.mockResolvedValue({
+    error: {
+      detail: 'Stale draft',
+    },
+    response: {
+      status: 412,
+    },
+  });
+  open('&tab=picks');
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: /Add Copper/,
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Review changes',
+    }),
+  );
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.click(
+    dialog.getByRole('button', {
+      name: 'Save to draft',
+    }),
+  );
+  const discard = await dialog.findByRole('button', {
+    name: 'Discard and reload',
+  });
+  expect(dialog.getByText('Copper')).toBeVisible();
+  expect(
+    dialog.queryByRole('button', {
+      name: 'Save to draft',
+    }),
+  ).toBeNull();
+  fireEvent.click(discard);
+  expect(
+    await screen.findByRole('button', {
+      name: /Add Copper/,
+    }),
+  ).toBeVisible();
+  expect(api.updateLibraryPicks).toHaveBeenCalledOnce();
+});
+
+it('opens Manage picks on the saved selection and keeps individual exclusions out of page additions', async () => {
+  api.listLibraryPicks.mockImplementation(({ query }) => {
+    if (query.scope === 'Picked')
+      return picks(
+        [
+          'Moon',
+        ],
+        true,
+      );
+    const catalog = picks([
+      'Echo',
+      'Sun',
+      'Moon',
+    ]);
+    Object.assign(catalog.data.titles.items[1], {
+      isExcluded: true,
+    });
+    Object.assign(catalog.data.titles.items[2], {
+      isPicked: true,
+    });
+    return catalog;
+  });
+  open('&tab=picks&from=games&picks=selected');
+  expect(
+    await screen.findByRole('button', {
+      name: /Remove Moon/,
+    }),
+  ).toBeVisible();
+  expect(api.listLibraryPicks.mock.calls[0][0].query.scope).toBe('Picked');
+  const back = screen
+    .getByRole('link', {
+      name: 'Back to game access',
+    })
+    .getAttribute('href');
+  expect(back).toContain('tab=games');
+  expect(back).not.toContain('picks=');
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'All games',
+    }),
+  );
+  expect(
+    await screen.findByRole('button', {
+      name: /Excluded Sun/,
+    }),
+  ).toBeDisabled();
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Add 1 on page',
+    }),
+  );
+  expect(
+    screen.getByRole('button', {
+      name: /Undo Echo/,
+    }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('button', {
+      name: /Remove Moon/,
+    }),
+  ).toBeVisible();
+  expect(screen.getByText('1 to add')).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Clear page additions',
+    }),
+  );
+  expect(
+    screen.queryByRole('button', {
+      name: 'Review changes',
+    }),
+  ).toBeNull();
+  expect(api.updateLibraryPicks).not.toHaveBeenCalled();
 });

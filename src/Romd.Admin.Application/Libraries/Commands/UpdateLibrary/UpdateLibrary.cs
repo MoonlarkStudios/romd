@@ -155,6 +155,11 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                     AdminRealtimeEventTypes.LibraryUpdated,
                     library.ToUpdatedPayload(),
                     token);
+                // The store issues its own materialization revision when flushing a draft.
+                // Return that exact validator while the transaction still owns the write.
+                if (expectedRevision.HasValue)
+                    return await libraryRepository.GetByIdAsync(library.Id, token) ??
+                        throw new InvalidOperationException("The staged library was not found.");
                 return library;
             }, logger, ct);
         }
