@@ -72,6 +72,7 @@ import { LibraryRules } from './LibraryRules';
 import { LibraryRelationships } from './LibrarySource';
 import { libraryDirectory, previewPath } from './libraryNavigation';
 import { awaitsFirstPublication, needsLibraryRefresh, publicationStatus } from './libraryRefresh';
+import { SelectionWorkspace } from './SelectionWorkspace';
 
 const tabs = [
   'overview',
@@ -100,7 +101,12 @@ export function LibraryWorkspace() {
   const browse = direct && params.get('tab') === 'browse';
   return (
     <DraftGuardProvider>
-      {direct && params.get('tab') === 'picks' ? (
+      {direct && params.get('tab') === 'sources' ? (
+        <SelectionWorkspace
+          key={libraryId}
+          targetId={libraryId}
+        />
+      ) : direct && params.get('tab') === 'picks' ? (
         <LibraryPicks
           key={libraryId}
           libraryId={libraryId}
@@ -556,6 +562,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           {library.lastMaterializedAt && !inspect && (
             <Tabs.Tab value="browse">Browse games</Tabs.Tab>
           )}
+          {!inspect && <Tabs.Tab value="sources">Sources</Tabs.Tab>}
           {tabs.map((tab) => (
             <Tabs.Tab
               key={tab}
@@ -701,9 +708,13 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
             library.configurationState === 'Valid' && !inspect
               ? (scope) => {
                   const next = new URLSearchParams(params);
-                  next.set('tab', 'picks');
-                  if (scope === 'Picked') next.set('picks', 'selected');
-                  next.set('from', 'games');
+                  if (scope === 'Picked') {
+                    next.set('tab', 'sources');
+                    next.set('choice', 'Handpicked');
+                  } else {
+                    next.set('tab', 'picks');
+                    next.set('from', 'games');
+                  }
                   setParams(next, {
                     state: {
                       ...state,

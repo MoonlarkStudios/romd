@@ -677,7 +677,12 @@ export function LibraryPicks({
   });
   const fromGames = params.get('from') === 'games';
   const origin = new URLSearchParams(params);
-  origin.set('tab', collection ? 'build' : fromGames ? 'games' : 'browse');
+  const management = collection ? 'selection' : 'sources';
+  const fromManagement = params.get('from') === management;
+  origin.set(
+    'tab',
+    fromManagement ? management : collection ? 'build' : fromGames ? 'games' : 'browse',
+  );
   origin.delete('from');
   origin.delete('picks');
   const success = useRef<HTMLDivElement>(null);
@@ -714,11 +719,15 @@ export function LibraryPicks({
           <IconArrowLeft size={14} />
           {fromDirectory
             ? 'All collections'
-            : collection
-              ? 'Back to collection'
-              : fromGames
-                ? 'Back to game access'
-                : 'Back to Live'}
+            : fromManagement
+              ? collection
+                ? 'Back to Selection'
+                : 'Back to Sources'
+              : collection
+                ? 'Back to collection'
+                : fromGames
+                  ? 'Back to game access'
+                  : 'Back to Live'}
         </Group>
       </Anchor>
       <Group

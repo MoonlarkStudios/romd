@@ -5,8 +5,34 @@ Collections are ordered lists you can reuse across audience libraries. Open
 A collection can supply games to a library, appear as a shelf or do both.
 Shelf edits appear immediately for games the audience can already access.
 Changes to game selection take effect when you publish the library.
-System collections are read-only. **Audiences** and **Preview** require Admin
-access.
+System collections are read-only. **Selection**, **Audiences** and **Preview**
+require Admin access.
+
+## Manage the saved selection
+
+Open **Selection** from the directory or collection to work with existing
+games. The directory shortcut skips loading the ordered list in Build.
+Choose a view at the left or use **Selection view** on a phone. Search
+by name or system and page through the results. **All selected** counts
+each member once.
+**Handpicked** includes direct additions and pins. **Exceptions** keeps
+skipped games even after the last matching rule goes away. Each ongoing
+rule shows all current matches before skips. Two matching rules can supply
+the same game. A rule with zero matches remains active.
+
+Choose **Why?** beside a game here or in **Build** to see how it joined the
+collection. **Pin** keeps a game through future changes. **Unpin** returns
+a match to automatic selection in its current position. **Remove pick**
+removes an individual game without a matching rule. If a note protects
+a pick, choose **Note in Build** to jump to its editor. Remove the note
+before releasing the pick. **Skip** affects every ongoing rule in this
+collection. **Restore** clears the exception.
+
+Changes stay in the review tray across searches and pages. Undo a row,
+clear the tray, or choose **Review changes** to check each affected shelf
+and draft. **Keep browsing** leaves edits staged. **Save collection** applies
+them to the shared collection. To hide a game for one audience only, use
+[the library's Sources](library-audience-workspace.md#manage-sources) instead.
 
 ## Add games from the catalog
 
@@ -34,13 +60,13 @@ intact. Publishing a library is a separate step.
 
 ### Review future matches
 
-Open **Add games** again. **Keeping updated** shows the filters and counts.
-Choose **Select updates** to review arrivals and departures together. You
+Open **Selection** and choose **Pending updates** to see proposed changes.
+**Review updates** shows arrivals and departures together. You
 can skip an addition or pin a departing game to keep it. Nothing changes on
 shared shelves until you save. **Stop following** also offers a review.
 A game covered by another filter stays in place.
 
-In **Automatic**, select a game to skip it or pin it individually. Adding
+In **Selection**, skip an automatic game or pin it individually. Adding
 a note in **Build** pins an automatic game. Removing an automatic game in
 **Build** records a skip. Adding it back clears the skip.
 

@@ -24,7 +24,10 @@ import {
 
 export const pickLimit = 1000;
 export const pickPageSize = 24;
-type PickFilters = {
+export type PickFilters = {
+  ruleKey?: string;
+  sourceId?: string;
+  titleId?: string;
   scope: LibraryPickScope;
   search: string;
   systemKey?: string;
@@ -42,7 +45,9 @@ type Capture = {
   count: number;
 };
 type ExceptionGame = Pick<LibraryPickGame, 'id' | 'name' | 'system' | 'coverUrl'>;
+export type Choice = 'release' | 'exclude' | 'clearExclusion';
 type Basket = {
+  choices?: Map<string, Choice>;
   revision: string;
   captures: Capture[];
   pins: Map<string, ExceptionGame>;
@@ -65,23 +70,41 @@ export async function previewSelection(body: PreviewGameSelectionRequest, signal
   return response.data;
 }
 
-export function useLibraryPicks(targetId: string, origin: URLSearchParams, collection = false) {
+export function useLibraryPicks(
+  targetId: string,
+  origin: URLSearchParams,
+  collection = false,
+  management?: {
+    filters: PickFilters;
+    pages: string[];
+  },
+) {
   const cache = useQueryClient();
-  const [filters, setFilters] = useState<PickFilters>(() => ({
-    ...initial,
-    scope: !collection && origin.get('picks') === 'selected' ? 'Picked' : 'Available',
-    search: origin.get('find') ?? '',
-    systemKey: origin.get('systemKey') || undefined,
-    genre: origin.get('genre') || undefined,
-  }));
+  const [filters, setFilters] = useState<PickFilters>(
+    () =>
+      management?.filters ?? {
+        ...initial,
+        scope: !collection && origin.get('picks') === 'selected' ? 'Picked' : 'Available',
+        search: origin.get('find') ?? '',
+        systemKey: origin.get('systemKey') || undefined,
+        genre: origin.get('genre') || undefined,
+      },
+  );
   const [search] = useDebouncedValue(filters.search.trim(), 250);
   const waiting = search !== filters.search.trim();
-  const [pages, setPages] = useState<string[]>([]);
+  const [pages, setPages] = useState<string[]>(management?.pages ?? []);
   const [basket, setBasket] = useState<Basket>();
   const [saved, setSaved] = useState<string>();
   const { scope, systemKey, genre, localFilesOnly } = filters;
   const query = {
     scope,
+    ...(management
+      ? {
+          sourceId: filters.sourceId,
+          ruleKey: filters.ruleKey,
+          titleId: filters.titleId,
+        }
+      : {}),
     query: search || undefined,
     systemKey,
     genre,
@@ -129,7 +152,7 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
   const games = busy || result.isError ? [] : (page?.titles.items ?? []);
   const changes = Array.from(basket?.manual.values() ?? []);
   const added = changes.filter((g) => !g.isPicked && !g.isAutomatic && !g.isSkipped);
-  const removed = changes.filter((g) => g.isPicked && !g.isAutomatic);
+  const removed = changes.filter((g) => g.isPicked && !g.isAutomatic && !g.isSkipped);
   const skip = changes.filter((g) => g.isAutomatic).map((g) => g.id);
   const restoreSaved = changes.filter((g) => g.isSkipped).map((g) => g.id);
   const pins = Array.from(basket?.pins.keys() ?? []);
@@ -138,7 +161,12 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
   const sync = !!basket?.sync;
   const stop = basket?.stop;
   const updating = sync || !!stop;
-  const edits = !!(updating || pins.length || skip.length || restoreSaved.length);
+  const choices = basket?.choices ?? new Map<string, Choice>();
+  const chosen = (kind: Choice) =>
+    Array.from(choices)
+      .filter(([, choice]) => choice === kind)
+      .map(([id]) => id);
+  const edits = !!(updating || choices.size || pins.length || skip.length || restoreSaved.length);
   const following = captures.filter((c) => c.filter.keepUpdated);
   const rules = page?.rules ?? [];
   const bulk = captures.length > 0 || edits;
@@ -159,6 +187,13 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
                 pin: pins,
                 sync,
                 stopKey: stop?.key,
+                ...(choices.size
+                  ? {
+                      release: chosen('release'),
+                      exclude: chosen('exclude'),
+                      clearExclusion: chosen('clearExclusion'),
+                    }
+                  : {}),
               },
             }
           : {}),
@@ -218,14 +253,24 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
     onSuccess: (data) => {
       setBasket(undefined);
       setPages([]);
+      if (management && stop && filters.ruleKey === stop.key)
+        setFilters({
+          ...filters,
+          scope: 'Selected',
+          ruleKey: undefined,
+        });
       setSaved(
-        following.length || edits
+        management
           ? collection
-            ? 'Collection saved · Rules updated'
-            : 'Draft saved · Rules updated'
-          : collection
-            ? `Collection saved · ${data.pickedCount.toLocaleString()} games`
-            : `Draft saved · ${data.pickedCount.toLocaleString()} handpicked`,
+            ? 'Collection saved'
+            : 'Draft saved · Live access unchanged'
+          : following.length || edits
+            ? collection
+              ? 'Collection saved · Rules updated'
+              : 'Draft saved · Rules updated'
+            : collection
+              ? `Collection saved · ${data.pickedCount.toLocaleString()} games`
+              : `Draft saved · ${data.pickedCount.toLocaleString()} handpicked`,
       );
       if (collection)
         void cache.invalidateQueries({
@@ -273,12 +318,13 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
     exceptions: Basket['exceptions'],
     nextCaptures = captures,
     nextPins = new Map(basket?.pins),
+    nextChoices = choices,
   ) {
     const revision = basket?.revision ?? page?.revision;
     if (
       !revision ||
       save.isPending ||
-      manual.size + nextPins.size > pickLimit ||
+      manual.size + nextPins.size + nextChoices.size > pickLimit ||
       exceptions.size > pickLimit ||
       stale
     )
@@ -286,11 +332,12 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
     setSaved(undefined);
     save.reset();
     setBasket(
-      manual.size || nextCaptures.length || nextPins.size || updating
+      manual.size || nextCaptures.length || nextPins.size || nextChoices.size || updating
         ? {
             revision,
             manual,
             exceptions,
+            choices: nextChoices,
             captures: nextCaptures,
             pins: nextPins,
             sync,
@@ -341,7 +388,22 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
     }
     update(manual, except, captures, nextPins);
   }
-  function undo(item: GameSelectionItem) {
+  function choose(id: string, action?: Choice) {
+    const next = new Map(choices);
+    if (action) next.set(id, action);
+    else next.delete(id);
+    update(
+      new Map(basket?.manual),
+      new Map(basket?.exceptions),
+      captures,
+      new Map(basket?.pins),
+      next,
+    );
+  }
+  function undo(
+    item: Pick<GameSelectionItem, 'id' | 'name' | 'system' | 'coverUrl' | 'ruleAction' | 'matched'>,
+  ) {
+    if (choices.has(item.id)) return choose(item.id);
     if (item.ruleAction === 'Leaving' || item.ruleAction === 'Pin') return pin(item);
     const manual = new Map(basket?.manual);
     manual.delete(item.id);
@@ -428,6 +490,9 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
     }
   };
   return {
+    managing: !!management,
+    choices,
+    choose,
     filters,
     filter,
     clearFilters,

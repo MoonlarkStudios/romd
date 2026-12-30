@@ -28,7 +28,15 @@ import { exclusionReasons } from './libraryEvaluation';
 import { ruleLabel } from './SelectionRules';
 import { type LibraryPicksState, pickLimit, previewSelection } from './useLibraryPicks';
 
-const labels: Record<string, string> = {
+const choiceLabel: Record<string, string> = {
+  Exclude: 'Exclude here',
+  ExcludePick: 'Exclude & remove pick',
+  ClearExclusion: 'Clear exclusion',
+  Unpin: 'Unpin',
+  RemovePick: 'Remove pick',
+};
+
+export const labels: Record<string, string> = {
   ...exclusionReasons,
   OnShelf: 'Will appear on shelf',
   LeavingShelf: 'Will leave shelf',
@@ -47,6 +55,10 @@ const labels: Record<string, string> = {
 
 function summary(browser: LibraryPicksState, addCount = browser.addCount) {
   const { removeCount } = browser;
+  if (browser.choices.size) {
+    const count = browser.choices.size + browser.pins.length + browser.changes.length;
+    return count === 1 ? '1 change' : `${count.toLocaleString()} changes`;
+  }
   if (addCount === undefined) return browser.matchError ? 'Check selection' : 'Counting games…';
   if (!addCount && !removeCount && !browser.pins.length) {
     if (browser.stop) return 'Stop following';
@@ -233,8 +245,11 @@ function Review({ browser, close }: { browser: LibraryPicksState; close: () => v
   const page = data?.items;
   const total =
     data?.audiences[0]?.outcomes.reduce((sum, o) => sum + o.count, 0) ??
-    (data?.addCount ?? 0) + (data?.removeCount ?? 0) + browser.pins.length;
+    (browser.managing && !browser.updating
+      ? browser.changes.length + browser.pins.length + browser.choices.size
+      : (data?.addCount ?? 0) + (data?.removeCount ?? 0) + browser.pins.length);
   const rulesChanged = browser.following.length > 0 || browser.edits;
+  const choices = new Set(browser.choices.values());
   const audience = data?.audiences.find((a) => a.id === drill.audienceId);
   const count = audience?.outcomes.find((o) => o.reason === drill.outcome)?.count ?? total;
   const filter = (next: Drill) => {
@@ -301,9 +316,29 @@ function Review({ browser, close }: { browser: LibraryPicksState; close: () => v
                   ? 'Update from saved filters'
                   : browser.following.length
                     ? 'Keep updated'
-                    : 'Rule exceptions'}
+                    : browser.choices.size
+                      ? 'Individual choices'
+                      : 'Rule exceptions'}
             </Text>
           </Group>
+          {choices.has('release') && (
+            <Text size="xs">
+              {collection
+                ? 'Unpinned games stay if a rule matches. Other handpicks leave this collection.'
+                : 'Removing a pick lets other sources decide whether the game stays.'}
+            </Text>
+          )}
+          {choices.has('exclude') && (
+            <Text size="xs">
+              Excluding a game removes any handpick and blocks all sources in this library only.
+            </Text>
+          )}
+          {choices.has('clearExclusion') && (
+            <Text size="xs">
+              Clearing an exclusion lets sources include the game again. Previous handpicks stay
+              removed.
+            </Text>
+          )}
           {browser.following.map((c) => (
             <Text
               key={c.filter.matchKey}
@@ -326,8 +361,8 @@ function Review({ browser, close }: { browser: LibraryPicksState; close: () => v
           )}
           {!!data?.savedSkips && (
             <Text size="xs">
-              {data.savedSkips.toLocaleString()} skipped across ongoing filters. Restore anytime in
-              Skipped.
+              {data.savedSkips.toLocaleString()} skipped across ongoing filters. Restore anytime in{' '}
+              {browser.managing ? 'Exceptions.' : 'Skipped.'}
             </Text>
           )}
           {!!browser.pins.length && (
@@ -364,8 +399,8 @@ function Review({ browser, close }: { browser: LibraryPicksState; close: () => v
           ))}
           {collection && data.audiences.some((a) => a.isSource && a.draftLosses > 0) && (
             <Alert color="orange">
-              Adding these games would remove access in at least one draft. Check the affected
-              libraries before saving.
+              {browser.managing || browser.updating ? 'These changes' : 'Adding these games'} would
+              remove access in at least one draft. Check the affected libraries before saving.
             </Alert>
           )}
           <Group
@@ -415,20 +450,27 @@ function Review({ browser, close }: { browser: LibraryPicksState; close: () => v
                   </Text>
                 </div>
                 <Badge
-                  color={item.removing ? 'orange' : 'teal'}
+                  color={
+                    item.removing ||
+                    item.ruleAction?.startsWith('Exclude') ||
+                    item.ruleAction === 'RemovePick'
+                      ? 'orange'
+                      : 'teal'
+                  }
                   variant="light"
                 >
-                  {item.ruleAction === 'Pin'
-                    ? 'Pin'
-                    : item.ruleAction === 'Restore'
-                      ? 'Restore'
-                      : item.ruleAction === 'Skip'
-                        ? 'Skip'
-                        : item.removing
-                          ? 'Remove'
-                          : item.ruleAction === 'Automatic'
-                            ? 'Follow'
-                            : 'Add'}
+                  {choiceLabel[item.ruleAction ?? ''] ??
+                    (item.ruleAction === 'Pin'
+                      ? 'Pin'
+                      : item.ruleAction === 'Restore'
+                        ? 'Restore'
+                        : item.ruleAction === 'Skip'
+                          ? 'Skip'
+                          : item.removing
+                            ? 'Remove'
+                            : item.ruleAction === 'Automatic'
+                              ? 'Follow'
+                              : 'Add')}
                 </Badge>
                 <Tooltip
                   label={
@@ -557,7 +599,7 @@ export function ChangeTray({
   browser: LibraryPicksState;
   libraryName: string;
 }) {
-  const [review, setReview] = useState(false);
+  const [review, setReview] = useState(browser.managing && browser.updating);
   const [showExcept, setShowExcept] = useState(false);
   const { captures, exceptions, changes, page, stale, save } = browser;
   const [skipPage, setSkipPage] = useState(0);
@@ -646,6 +688,7 @@ export function ChangeTray({
                 !!browser.matchError ||
                 (!browser.addCount &&
                   !browser.removeCount &&
+                  !browser.choices.size &&
                   !browser.following.length &&
                   !browser.pins.length &&
                   !browser.stop &&
@@ -662,7 +705,7 @@ export function ChangeTray({
       <Modal
         opened={review}
         onClose={close}
-        title={`Review picks · ${libraryName}`}
+        title={`${browser.managing ? 'Review changes' : 'Review picks'} · ${libraryName}`}
         size="lg"
         centered
       >

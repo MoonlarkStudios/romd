@@ -14,8 +14,10 @@ import type { CollectionItem } from '@romd/admin-api-client';
 import { IconArrowDown, IconArrowUp, IconNote, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import { GameCover } from '../../components/GameCover';
+import { GameExplanation } from '../Libraries/GameExplanation';
 
 interface CollectionItemRowProps {
+  explainIn?: string;
   item: CollectionItem;
   index: number;
   total: number;
@@ -28,6 +30,7 @@ interface CollectionItemRowProps {
 
 export function CollectionItemRow({
   item,
+  explainIn,
   index,
   total,
   canEdit,
@@ -90,6 +93,15 @@ export function CollectionItemRow({
           >
             {item.titleName}
           </Text>
+          {explainIn && (
+            <GameExplanation
+              compact
+              collection
+              targetId={explainIn}
+              gameId={item.titleId}
+              name={item.titleName}
+            />
+          )}
           {item.note && (
             <Text
               size="xs"
@@ -141,6 +153,7 @@ export function CollectionItemRow({
               <Popover.Target>
                 <Tooltip label={item.note ? 'Edit note' : 'Add note'}>
                   <ActionIcon
+                    id={`note-${item.titleId}`}
                     aria-label={`Edit note for ${item.titleName}`}
                     disabled={busy}
                     variant="subtle"

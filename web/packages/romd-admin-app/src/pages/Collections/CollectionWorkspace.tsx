@@ -2,12 +2,14 @@ import { Alert, Badge, Button, Group, Modal, Stack, Tabs, Text, Title } from '@m
 import { IconArrowLeft } from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { DraftGuardProvider } from '../../components/Administration/DraftGuard';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useCollection, useDeleteCollection } from '../../hooks/api/useCollectionManagement';
 import { useLibraries } from '../../hooks/api/useLibraryManagement';
 import { usePermissions } from '../../hooks/usePermissions';
 import { LibraryPicks } from '../Libraries/LibraryPicks';
+import { SelectionWorkspace } from '../Libraries/SelectionWorkspace';
 import {
   CollectionAttachmentDialog,
   CollectionAudiences,
@@ -24,6 +26,16 @@ export function CollectionWorkspace() {
   const { collectionId = '' } = useParams();
   const [params] = useSearchParams();
   const { canManageUsers } = usePermissions();
+  if (canManageUsers && params.get('tab') === 'selection')
+    return (
+      <DraftGuardProvider>
+        <SelectionWorkspace
+          key={collectionId}
+          targetId={collectionId}
+          collection
+        />
+      </DraftGuardProvider>
+    );
   if (canManageUsers && params.get('tab') === 'picks')
     return (
       <LibraryPicks
@@ -397,6 +409,14 @@ function CollectionEditor() {
           </Tabs.Tab>
           {permissions.canManageUsers && (
             <>
+              {!detail.isSystem && (
+                <Tabs.Tab
+                  value="selection"
+                  disabled={busy}
+                >
+                  Selection
+                </Tabs.Tab>
+              )}
               <Tabs.Tab
                 value="audiences"
                 disabled={busy}

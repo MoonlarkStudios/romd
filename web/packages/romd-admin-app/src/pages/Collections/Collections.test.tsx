@@ -289,6 +289,233 @@ function mockEssentialsFixture(stage: EssentialsStage, id = 'B') {
 }
 
 describe('Collections', () => {
+  it('navigates saved selection by rule, handpicks and exceptions with a bounded page on each view', async () => {
+    vi.mocked(listCollectionPicks).mockImplementation(async ({ query }) => {
+      const exception = query?.scope === 'Exceptions';
+      const pinned = query?.scope === 'Handpicked';
+      const item = {
+        id: 'star',
+        name: 'Star',
+        system: {
+          name: 'SNES',
+          compactLabel: 'SNES',
+        },
+        isPicked: !exception,
+        isAutomatic: !pinned && !exception,
+        isSkipped: exception,
+        selection: {
+          selected: !exception,
+          ruleKeys: exception
+            ? []
+            : [
+                'A',
+                'B',
+              ],
+          collections: [],
+          limits: [],
+          libraryInputs: [],
+        },
+      };
+      return {
+        data: {
+          name: 'SNES racers',
+          revision: 'review',
+          automaticCount: 221,
+          pickedCount: 223,
+          skippedCount: 1,
+          pendingAddCount: 2,
+          pendingRemoveCount: 1,
+          matchCount: 1,
+          summary: {
+            selectedCount: 223,
+            handpickedCount: 2,
+            excludedCount: 0,
+            collections: [],
+          },
+          rules: [
+            {
+              key: 'A',
+              genre: 'Racing',
+              matchCount: 223,
+            },
+            {
+              key: 'B',
+              genre: 'Racing',
+              localFilesOnly: true,
+              matchCount: 223,
+            },
+            {
+              key: 'Z',
+              genre: 'Puzzle',
+              matchCount: 0,
+            },
+          ],
+          titles: finalPage(
+            query?.ruleKey === 'Z'
+              ? []
+              : [
+                  item,
+                ],
+          ),
+        },
+      } as never;
+    });
+    vi.mocked(previewGameSelection).mockResolvedValue({
+      data: {
+        visibleMatches: [],
+        addCount: 0,
+        removeCount: 0,
+        reviewKey: 'ok',
+        audiences: [],
+        items: finalPage([]),
+      },
+    } as never);
+    renderCollection('/collections?q=Essential');
+    fireEvent.click(
+      await screen.findByRole('link', {
+        name: 'Manage selection for Essential RPGs',
+      }),
+    );
+    expect(
+      await screen.findByText('223 unique games · 221 automatic · 2 handpicked'),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Review updates',
+      }),
+    );
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText('Update from saved filters')).toBeVisible();
+    fireEvent.click(
+      dialog.getByRole('button', {
+        name: 'Keep browsing',
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Clear selection',
+      }),
+    );
+    const mobile = screen.getByLabelText('Selection view');
+    expect(mobile).toHaveTextContent('Pending updates (3)');
+    fireEvent.change(mobile, {
+      target: {
+        value: 'B',
+      },
+    });
+    expect(await screen.findByText('2 matching rules')).toBeVisible();
+    expect(vi.mocked(listCollectionPicks).mock.calls.at(-1)?.[0].query).toMatchObject({
+      scope: 'Rule',
+      ruleKey: 'B',
+      limit: 24,
+    });
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /Puzzle 0/,
+      }),
+    );
+    expect(await screen.findByText('No matches yet')).toBeVisible();
+    expect(
+      screen.getByRole('button', {
+        name: 'Stop following',
+      }),
+    ).toBeEnabled();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /Handpicked 2/,
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Unpin · Star',
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        vi.mocked(previewGameSelection).mock.calls.at(-1)?.[0].body.selection.rules?.release,
+      ).toEqual([
+        'star',
+      ]),
+    );
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Clear selection',
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /Exceptions 1/,
+      }),
+    );
+    expect(await screen.findByText('No current match')).toBeVisible();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Restore Star',
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        vi.mocked(previewGameSelection).mock.calls.at(-1)?.[0].body.selection.rules?.restore,
+      ).toEqual([
+        'star',
+      ]),
+    );
+    expect(mockGetCollectionDetail).not.toHaveBeenCalled();
+    expect(mockSearchCatalog).not.toHaveBeenCalled();
+    expect(applyGameSelection).not.toHaveBeenCalled();
+  });
+  it('links a protected handpick directly to its note in Build', async () => {
+    vi.mocked(listCollectionPicks).mockResolvedValue({
+      data: {
+        name: 'Essential RPGs',
+        revision: 'notes',
+        automaticCount: 0,
+        skippedCount: 0,
+        matchCount: 1,
+        rules: [],
+        summary: {
+          selectedCount: 1,
+          handpickedCount: 1,
+          excludedCount: 0,
+          collections: [],
+        },
+        titles: finalPage([
+          {
+            id: 't1',
+            name: 'Chrono Trigger',
+            isPicked: true,
+            system: {
+              name: 'SNES',
+            },
+            selection: {
+              selected: true,
+              hasNote: true,
+              collections: [],
+              ruleKeys: [],
+              limits: [],
+              libraryInputs: [],
+            },
+          },
+        ]),
+      },
+    } as never);
+    renderCollection('/collections/rpgs?tab=selection');
+    const link = await screen.findByRole('link', {
+      name: 'Edit note for Chrono Trigger in Build',
+    });
+    expect(
+      screen.queryByRole('button', {
+        name: /Remove pick/,
+      }),
+    ).toBeNull();
+    fireEvent.click(link);
+    const editor = await screen.findByRole('button', {
+      name: 'Edit note for Chrono Trigger',
+    });
+    await waitFor(() => expect(editor).toHaveFocus());
+    expect(screen.getByText('A classic')).toBeVisible();
+  });
   it('reviews a saved filter against shelves and drafts and pins a departing game', async () => {
     const system = {
       key: 'snes',

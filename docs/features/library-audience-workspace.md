@@ -48,11 +48,37 @@ Browsing never changes a shelf or publishes a draft. If the underlying data
 changes between pages, the browser restarts from the first page with your
 filters intact. Use **Refresh games** if the results change again.
 
+## Manage sources
+
+Choose **Sources** in a library to see its saved Draft selection. Use the
+list at the left or **Source view** on a phone. Search within a view by
+name or system. **All selected** counts games once before tracking, rating
+and release checks. **Handpicked** includes direct picks and pins.
+**Exceptions** lists skips across this library's ongoing filters.
+**Excluded here** lists games blocked across all inputs in this library.
+
+Choose **Why?** on a row or **Why is this here?** in a Live game preview.
+Compare published access with the saved Draft and see matching collections,
+rules, individual choices and audience limits. Reasons describe the Draft.
+A rating block is separate from a skip. Choose **Open shared Selection**
+to [manage the collection](collection-workspace.md#manage-the-saved-selection)
+for every audience that uses it. Collections used only as shelves stay in
+**Shelves**.
+
+Choose **Remove pick** or **Unpin** to let other sources decide. **Exclude
+here** blocks the game in this library only and replaces any individual
+pick. **Clear exclusion** lets the remaining sources decide again. It does
+not recreate a replaced pick. Choose **Review changes** for the audience
+impact. **Keep browsing** retains staged changes, **Undo** reverses a row
+and **Clear selection** discards all staged edits. **Save to draft** leaves
+Live access unchanged until publication. Use **Games** for advanced inputs
+and audience limits.
+
 ## Add games to a draft
 
-Choose **Add games** from Live or the **Games** editor. Save any edits in
+Choose **Add games** from Live, **Sources** or the **Games** editor. Save any edits in
 the editor first. A handpicked library also offers **Manage picks** to open
-the existing selection directly.
+**Handpicked** in **Sources** directly.
 
 - **Not picked** shows catalog games you can add individually. A game marked
   **Live** is already published and may come from a rule or collection.
@@ -91,11 +117,11 @@ the published games and shelves unchanged.
 
 ### Manage ongoing filters
 
-In **Add games**, **Keeping updated** lists saved filters. A game must match
+In **Sources**, choose an ongoing rule to see all matches. A game must match
 all conditions in a filter. Matching any one filter is enough to join the
 draft. A game leaves when it stops matching unless another source or
-individual pick keeps it. **Automatic** shows games from ongoing filters.
-Select a game to skip it or use **Pin** to keep it as a handpick. **Skipped**
+individual pick keeps it. Rule totals include pins and skips.
+Choose **Skip** or use **Pin** to keep a handpick. **Exceptions**
 lets you restore exceptions, including after you stop following a filter.
 Review the changes before saving. Publish separately to update Live.
 

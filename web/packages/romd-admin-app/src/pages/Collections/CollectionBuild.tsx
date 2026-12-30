@@ -17,6 +17,7 @@ import { useDebouncedValue } from '@mantine/hooks';
 import type { CatalogTitle, Library } from '@romd/admin-api-client';
 import { IconPlus, IconSearch } from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router';
 import { gamePosterUrl } from '../../components/artworkPresentation';
 import { catalogGameLabel } from '../../components/catalogGameLabel';
 import { GameCover } from '../../components/GameCover';
@@ -30,6 +31,7 @@ import {
   useUpdateCollectionItemNote,
 } from '../../hooks/api/useCollectionManagement';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
+import { useRestoreCatalogPosition } from '../Catalog/catalogNavigation';
 import { CollectionImpact, type PendingEdit } from './CollectionImpact';
 import { CollectionItemRow } from './CollectionItemRow';
 import classes from './Collections.module.css';
@@ -51,15 +53,40 @@ export function CollectionBuild({
   onBusyChange: (busy: boolean) => void;
   onAttach?: () => void;
 }) {
+  const location = useLocation();
+  useRestoreCatalogPosition(location.pathname + location.search, !!collection.items.length);
+  useEffect(() => {
+    if (!location.hash.startsWith('#note-')) return;
+    const editor = document.getElementById(location.hash.slice(1));
+    editor?.focus({
+      preventScroll: true,
+    });
+    editor?.scrollIntoView?.({
+      block: 'center',
+    });
+  }, [
+    location.hash,
+  ]);
   const [pending, setPending] = useState<PendingEdit | null>(null);
   function confirmEdit(edit: PendingEdit) {
     if (affected.length || impactUnavailable) setPending(edit);
     else edit.commit();
   }
-  const [search, setSearch] = useState('');
+  const [params, setParams] = useSearchParams();
+  const search = params.get('buildFind') ?? '';
   const [debounced] = useDebouncedValue(search, 300);
-  const [platform, setPlatform] = useState<string | null>(null);
-  const [localFilesOnly, setLocalFilesOnly] = useState(true);
+  const platform = params.get('buildSystem');
+  const localFilesOnly = params.get('buildFiles') !== 'all';
+  function setFilter(key: string, value: string | null) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, {
+      replace: true,
+      preventScrollReset: true,
+      state: location.state,
+    });
+  }
   const [panel, setPanel] = useState(collection.items.length ? 'collection' : 'catalog');
   const [selected, setSelected] = useState<CatalogTitle[]>([]);
   const [accepted, setAccepted] = useState<{
@@ -243,7 +270,7 @@ export function CollectionBuild({
               <TextInput
                 label="Search catalog"
                 value={search}
-                onChange={(e) => setSearch(e.currentTarget.value)}
+                onChange={(e) => setFilter('buildFind', e.currentTarget.value)}
                 leftSection={<IconSearch size={16} />}
               />
               {collection.systemKey ? (
@@ -263,7 +290,7 @@ export function CollectionBuild({
                   clearable
                   searchable
                   value={platform}
-                  onChange={setPlatform}
+                  onChange={(key) => setFilter('buildSystem', key)}
                   data={(platforms.data ?? []).map((p) => ({
                     value: p.key,
                     label: p.name,
@@ -274,7 +301,9 @@ export function CollectionBuild({
                 label="Local files only"
                 size="sm"
                 checked={localFilesOnly}
-                onChange={(event) => setLocalFilesOnly(event.currentTarget.checked)}
+                onChange={(event) =>
+                  setFilter('buildFiles', event.currentTarget.checked ? null : 'all')
+                }
               />
               <Group justify="space-between">
                 <Text size="sm">{choices.length} selected</Text>
@@ -455,6 +484,7 @@ export function CollectionBuild({
                 <CollectionItemRow
                   key={item.titleId}
                   item={item}
+                  explainIn={onAttach && !collection.isSystem ? collection.id : undefined}
                   index={index}
                   total={items.length}
                   canEdit={canEdit}

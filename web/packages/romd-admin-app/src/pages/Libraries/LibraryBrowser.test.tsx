@@ -402,6 +402,160 @@ function picks(names: string[], picked = false, cursor?: string) {
   };
 }
 
+function savedSources() {
+  const game = picks([
+    'G00001',
+  ]).data.titles.items[0];
+  const sources = [
+    {
+      id: 'first',
+      name: 'First Picks',
+      role: 'Include',
+      count: 11,
+    },
+    {
+      id: 'snes',
+      name: 'SNES racers',
+      role: 'Include',
+      count: 223,
+    },
+  ];
+  return {
+    data: {
+      ...picks([]).data,
+      automaticCount: 0,
+      skippedCount: 0,
+      rules: [],
+      summary: {
+        collections: sources,
+        handpickedCount: 0,
+        selectedCount: 233,
+        excludedCount: 0,
+        ratings: {
+          maxMinimumAge: 10,
+          unknownRatingPolicy: 'NeedsReview',
+        },
+      },
+      titles: {
+        items: [
+          {
+            ...game,
+            id: 'a',
+            isLive: true,
+            selection: {
+              selected: true,
+              ruleKeys: [],
+              limits: [
+                'ContentRating',
+              ],
+              draftReason: 'ContentRating',
+              libraryInputs: [],
+              collections: [
+                {
+                  collectionId: 'first',
+                  handpicked: true,
+                  rules: [],
+                },
+                {
+                  collectionId: 'snes',
+                  handpicked: false,
+                  rules: [
+                    'SNES · Racing',
+                    'SNES · Racing · Local files',
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  };
+}
+it('explains a Live result with current Draft sources, both filters and a rating block', async () => {
+  api.listLibraryPicks.mockResolvedValue(savedSources());
+  open('&tab=browse&find=Solar&systemKey=snes');
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Preview G00001',
+    }),
+  );
+  const why = await screen.findByRole('button', {
+    name: 'Why is G00001 here?',
+  });
+  why.focus();
+  fireEvent.click(why);
+  const modal = within(await screen.findByRole('dialog'));
+  expect(await modal.findByText('SNES · Racing · Local files')).toBeVisible();
+  expect(modal.getByText('First Picks · Include')).toBeVisible();
+  expect(modal.getByText('SNES · Racing')).toBeVisible();
+  expect(modal.getByText('Above rating limit')).toBeVisible();
+  expect(modal.getByText('Draft · Hidden')).toBeVisible();
+  expect(modal.getByText('Live · Included')).toBeVisible();
+  expect(
+    modal.getAllByRole('link', {
+      name: /Open shared Selection/,
+    })[1],
+  ).toHaveAttribute('href', '/collections/snes?tab=selection&choiceGame=a');
+  expect(api.listLibraryPicks.mock.calls[0][0].query).toEqual({
+    scope: 'Inspect',
+    titleId: 'a',
+    limit: 1,
+  });
+  fireEvent.keyDown(screen.getByRole('dialog'), {
+    key: 'Escape',
+  });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByDisplayValue('Solar')).toBeVisible();
+  expect(api.getLibrary).not.toHaveBeenCalled();
+});
+it('stages a library-only exclusion, switches sources and undoes without loading the library editor', async () => {
+  api.listLibraryPicks.mockResolvedValue(savedSources());
+  open('&tab=sources');
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Exclude G00001 from Household only',
+    }),
+  );
+  await waitFor(() => expect(api.previewGameSelection).toHaveBeenCalled());
+  expect(api.previewGameSelection.mock.calls[0][0].body.selection).toMatchObject({
+    target: 'Library',
+    targetId: 'home',
+    rules: {
+      exclude: [
+        'a',
+      ],
+    },
+    remove: [],
+  });
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: /SNES racers 223/,
+    }),
+  );
+  expect(
+    await screen.findByRole('link', {
+      name: 'Open shared Selection',
+    }),
+  ).toHaveAttribute('href', '/collections/snes?tab=selection');
+  expect(api.listLibraryPicks.mock.calls.at(-1)[0].query).toMatchObject({
+    scope: 'Source',
+    sourceId: 'snes',
+    limit: 24,
+  });
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Undo change to G00001',
+    }),
+  );
+  expect(
+    screen.queryByRole('button', {
+      name: 'Review changes',
+    }),
+  ).toBeNull();
+  expect(api.applyGameSelection).not.toHaveBeenCalled();
+  expect(api.getLibrary).not.toHaveBeenCalled();
+});
 it('goes straight from Live to a bounded catalog and reviews only edits across filters and pages', async () => {
   api.listLibraryPicks.mockImplementation(({ query }) => {
     if (query.scope === 'Picked')

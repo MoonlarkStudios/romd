@@ -267,15 +267,27 @@ export function Collections() {
                   </div>
                 </Link>
                 {canManageUsers && !collection.isSystem && (
-                  <Button
-                    component={Link}
-                    size="compact-sm"
-                    variant="light"
-                    aria-label={`Add games to ${collection.name}`}
-                    to={`/collections/${collection.id}?${collectionTab(params, 'picks')}&from=directory`}
-                  >
-                    Add games
-                  </Button>
+                  <Group gap="xs">
+                    <Button
+                      component={Link}
+                      {...workspaceActionProps}
+                      size="compact-sm"
+                      variant="subtle"
+                      aria-label={`Manage selection for ${collection.name}`}
+                      to={`/collections/${collection.id}?${collectionTab(params, 'selection')}`}
+                    >
+                      Selection
+                    </Button>
+                    <Button
+                      component={Link}
+                      size="compact-sm"
+                      variant="light"
+                      aria-label={`Add games to ${collection.name}`}
+                      to={`/collections/${collection.id}?${collectionTab(params, 'picks')}&from=directory`}
+                    >
+                      Add games
+                    </Button>
+                  </Group>
                 )}
                 {canManageUsers && (
                   <div className={classes.placements}>

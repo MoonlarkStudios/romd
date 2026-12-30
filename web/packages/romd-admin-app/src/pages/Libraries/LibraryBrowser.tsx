@@ -52,6 +52,7 @@ import {
   GameSearch,
   GameSystemFilter,
 } from '../Catalog/GameBrowserControls';
+import { GameExplanation } from './GameExplanation';
 import workspace from './Libraries.module.css';
 import classes from './LibraryBrowser.module.css';
 import { libraryDirectory, previewPath } from './libraryNavigation';
@@ -590,6 +591,19 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
           </Button>
           <Button
             component={Link}
+            to={tab('sources')}
+            state={{
+              ...location.state,
+              selectionOrigin: data?.name,
+            }}
+            id="open-sources"
+            onClick={(e) => rememberCatalogPosition(returnTo, e)}
+            variant="light"
+          >
+            Sources
+          </Button>
+          <Button
+            component={Link}
             to={tab('games')}
             state={location.state}
             onClick={(e) => rememberCatalogPosition(returnTo, e)}
@@ -660,6 +674,11 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
                         ? 'At least one eligible release is complete in this library.'
                         : 'No eligible release is complete in this library. Check the required files.'}
                     </Text>
+                    <GameExplanation
+                      targetId={libraryId}
+                      gameId={selected.id}
+                      name={selected.name}
+                    />
                     <Text
                       fw={650}
                       size="xs"
