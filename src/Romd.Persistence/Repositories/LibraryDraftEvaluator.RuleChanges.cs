@@ -32,8 +32,14 @@ public sealed partial class LibraryDraftEvaluator
         if (input.Add.Intersect(picked).Any() || input.Add.Intersect(blocked).Any() ||
             input.Remove.Except(picked).Any() || input.Skip.Except(automatic).Any() ||
             input.Pin.Except(automatic).Any() || input.Restore.Except(prior.Skipped).Any() ||
+            input.Release.Except(picked).Any() || input.Release.Intersect(automatic).Any() ||
+            input.Exclude.Intersect(destination.Excluded).Any() || input.ClearExclusion.Except(destination.Excluded).Any() ||
             input.Sync && prior.Filters.Count == 0)
             return SelectionInput.Changed();
+
+        if (input.IsCollection && input.Release.Length > 0 && await context.CollectionItems.AnyAsync(i =>
+                i.CollectionId == input.TargetId && input.Release.Contains(i.TitleId) && i.Note != null, ct))
+            return Error.Conflict("Selection.HasNote", "Remove the item note in Build before releasing a handpick.");
 
         var matches = new HashSet<int>();
         var followed = new HashSet<int>();
@@ -94,7 +100,12 @@ public sealed partial class LibraryDraftEvaluator
         {
             removals.UnionWith(automatic.Except(current).Except(input.Pin));
         }
-        var selected = additions.Union(removals).Union(input.Pin).Union(input.Restore).ToArray();
+        // An unpinned match stays at its current position. Other handpicks leave
+        // the collection. A library can still include a released pick via a source.
+        if (input.IsCollection)
+            removals.UnionWith(input.Release.Except(current).Union(input.Release.Intersect(skips)));
+        var selected = additions.Union(removals).Union(input.Pin).Union(input.Restore)
+            .Union(input.Release).Union(input.Exclude).Union(input.ClearExclusion).ToArray();
         if (input.Review && selected.Length == 0 && prior.Filters.SequenceEqual(filters) && skips.SetEquals(prior.Skipped))
             return Error.Validation("Selection.Empty", "Select games or a new rule to review.");
 
@@ -109,8 +120,14 @@ public sealed partial class LibraryDraftEvaluator
             actions[id] = "Pin";
         foreach (int id in input.Restore)
             actions[id] = "Restore";
+        foreach (int id in input.Release)
+            actions[id] = current.Contains(id) && !skips.Contains(id) ? "Unpin" : "RemovePick";
+        foreach (int id in input.Exclude)
+            actions[id] = picked.Contains(id) ? "ExcludePick" : "Exclude";
+        foreach (int id in input.ClearExclusion)
+            actions[id] = "ClearExclusion";
         var write = new SelectionWrite(additions.Order().ToArray(), removals.Order().ToArray(),
-            followed.Order().ToArray(), input.Pin, rules);
+            followed.Order().ToArray(), input.Pin, rules, input.Release, input.Exclude, input.ClearExclusion);
         return new ResolvedChanges(write, matches, additions, removals, selected, actions, skips.Except(prior.Skipped).Count);
     }
 }

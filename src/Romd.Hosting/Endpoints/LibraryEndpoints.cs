@@ -228,16 +228,20 @@ public static class LibraryEndpoints
         IQueryHandler<ListLibraryPicksQuery, LibraryPickPage> handler, CancellationToken ct,
         LibraryPickScope scope = LibraryPickScope.Available, [StringLength(200)] string? query = null,
         SystemKeyParameter? systemKey = null, [StringLength(200, MinimumLength = 1)] string? genre = null,
-        bool localFilesOnly = false, string? cursor = null, [Range(1, 100)] int limit = 24) =>
-        (await handler.HandleAsync(new(libraryId, scope, query, systemKey?.SystemId, genre, localFilesOnly, cursor, limit), ct))
+        bool localFilesOnly = false, string? cursor = null, [Range(1, 100)] int limit = 24,
+        [StringLength(32, MinimumLength = 32)] string? ruleKey = null, Sqid? sourceId = null, Sqid? titleId = null) =>
+        (await handler.HandleAsync(new(libraryId, scope, query, systemKey?.SystemId, genre, localFilesOnly,
+            cursor, limit, false, ruleKey, sourceId, titleId), ct))
             .Match(page => Results.Ok(page).WithETag(context, page.Revision), ToLibraryProblem);
 
     private static async Task<IResult> ListCollectionPicks(Sqid collectionId,
         IQueryHandler<ListLibraryPicksQuery, LibraryPickPage> handler, CancellationToken ct,
         LibraryPickScope scope = LibraryPickScope.Available, [StringLength(200)] string? query = null,
         SystemKeyParameter? systemKey = null, [StringLength(200, MinimumLength = 1)] string? genre = null,
-        bool localFilesOnly = false, string? cursor = null, [Range(1, 100)] int limit = 24) =>
-        (await handler.HandleAsync(new(collectionId, scope, query, systemKey?.SystemId, genre, localFilesOnly, cursor, limit, true), ct))
+        bool localFilesOnly = false, string? cursor = null, [Range(1, 100)] int limit = 24,
+        [StringLength(32, MinimumLength = 32)] string? ruleKey = null, Sqid? titleId = null) =>
+        (await handler.HandleAsync(new(collectionId, scope, query, systemKey?.SystemId, genre, localFilesOnly,
+            cursor, limit, true, ruleKey, null, titleId), ct))
             .Match(Results.Ok, ToLibraryProblem);
 
     private static async Task<IResult> UpdatePicks(Sqid libraryId, HttpContext context, UpdateLibraryPicksRequest request,

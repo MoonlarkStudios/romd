@@ -1468,6 +1468,22 @@
               "format": "int32",
               "default": 24
             }
+          },
+          {
+            "name": "ruleKey",
+            "in": "query",
+            "schema": {
+              "maxLength": 32,
+              "minLength": 32,
+              "type": "string"
+            }
+          },
+          {
+            "name": "titleId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3795,6 +3811,29 @@
               "type": "integer",
               "format": "int32",
               "default": 24
+            }
+          },
+          {
+            "name": "ruleKey",
+            "in": "query",
+            "schema": {
+              "maxLength": 32,
+              "minLength": 32,
+              "type": "string"
+            }
+          },
+          {
+            "name": "sourceId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "titleId",
+            "in": "query",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -23382,6 +23421,60 @@
           }
         }
       },
+      "GameProvenance": {
+        "required": [
+          "selected",
+          "ruleKeys",
+          "hasNote",
+          "collections",
+          "libraryInputs",
+          "matchesBuilder",
+          "draftReason",
+          "limits"
+        ],
+        "type": "object",
+        "properties": {
+          "selected": {
+            "type": "boolean"
+          },
+          "ruleKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "hasNote": {
+            "type": "boolean"
+          },
+          "collections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SelectionOrigin"
+            }
+          },
+          "libraryInputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "matchesBuilder": {
+            "type": "boolean"
+          },
+          "draftReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "limits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "GameRuleEdit": {
         "required": [
           "skip",
@@ -23417,6 +23510,33 @@
               "null",
               "string"
             ]
+          },
+          "release": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "exclude": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "clearExclusion": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -26432,6 +26552,16 @@
           "isSkipped": {
             "type": "boolean",
             "default": false
+          },
+          "selection": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/GameProvenance"
+              }
+            ]
           }
         }
       },
@@ -26509,6 +26639,16 @@
           "pendingRemoveCount": {
             "type": "integer",
             "format": "int32"
+          },
+          "summary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SelectionSummary"
+              }
+            ]
           }
         }
       },
@@ -26518,7 +26658,15 @@
           "Picked",
           "All",
           "Automatic",
-          "Skipped"
+          "Skipped",
+          "Selected",
+          "Handpicked",
+          "Exceptions",
+          "Excluded",
+          "Rule",
+          "Source",
+          "Updates",
+          "Inspect"
         ]
       },
       "LibraryPickSummary": {
@@ -31256,6 +31404,96 @@
           "matchCount": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "SelectionOrigin": {
+        "required": [
+          "collectionId",
+          "handpicked",
+          "rules"
+        ],
+        "type": "object",
+        "properties": {
+          "collectionId": {
+            "type": "string"
+          },
+          "handpicked": {
+            "type": "boolean"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SelectionSource": {
+        "required": [
+          "id",
+          "name",
+          "role",
+          "count",
+          "isSystem"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "isSystem": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SelectionSummary": {
+        "required": [
+          "selectedCount",
+          "handpickedCount",
+          "excludedCount",
+          "collections",
+          "ratings"
+        ],
+        "type": "object",
+        "properties": {
+          "selectedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "handpickedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "excludedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "collections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SelectionSource"
+            }
+          },
+          "ratings": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ContentRatingPolicy"
+              }
+            ]
           }
         }
       },

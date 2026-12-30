@@ -16,7 +16,7 @@ public sealed record SelectionFilter(string MatchKey, string? Query, int? System
 
 public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetId, string Revision, SelectionFilter[] Filters,
     int[] Add, int[] Remove, int[] Except, int[] Skip, int[] Restore, int[] Pin, bool Sync, string? StopKey,
-    bool Review, int[] Visible, int? AudienceId, string? Outcome, string? Cursor)
+    int[] Release, int[] Exclude, int[] ClearExclusion, bool Review, int[] Visible, int? AudienceId, string? Outcome, string? Cursor)
 {
     public static Error Changed() => Error.Conflict("Selection.Changed",
         "The selection or audience changed. Review again before saving.");
@@ -49,8 +49,17 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
         var edit = selection.Rules ?? new GameRuleEdit([], [], []);
         if (!Decode(edit.Skip, 1000, out var skip) || !Decode(edit.Restore, 1000, out var restore) ||
             !Decode(edit.Pin, 1000, out var pin) || edit.StopKey is not null and not { Length: 32 } ||
-            skip.Intersect(pin).Any() || edit.Sync && selection.Target != GameSelectionTarget.Collection)
+            !Decode(edit.Release ?? [], 1000, out var release) || !Decode(edit.Exclude ?? [], 1000, out var exclude) ||
+            !Decode(edit.ClearExclusion ?? [], 1000, out var clear) ||
+            selection.Target == GameSelectionTarget.Collection && (exclude.Length != 0 || clear.Length != 0) ||
+            edit.Sync && selection.Target != GameSelectionTarget.Collection)
             return Error.Validation("Selection.InvalidRules", "Check the changes to saved rules.");
+
+        var choices = new[] { skip, pin, restore, release, exclude, clear, remove, add };
+        if (choices.SelectMany(ids => ids).Distinct().Count() != choices.Sum(ids => ids.Length) ||
+            (release.Length + exclude.Length + clear.Length > 0 &&
+                (selection.Filters.Count > 0 || edit.Sync || edit.StopKey is not null || except.Length > 0)))
+            return Error.Validation("Selection.ConflictingChoices", "Choose one action per game and review updates separately.");
 
         int? audience = null;
         if (request.AudienceId is not null)
@@ -75,16 +84,18 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
         }
         return new SelectionInput(actorId, selection.Target == GameSelectionTarget.Collection, id, selection.Revision,
             filters.ToArray(), add, remove, except, skip, restore, pin, edit.Sync, edit.StopKey,
-            request.Review, visible, audience, request.Outcome, request.Cursor);
+            release, exclude, clear, request.Review, visible, audience, request.Outcome, request.Cursor);
     }
 }
 
-public sealed record SelectionWrite(int[] Add, int[] Remove, int[] Automatic, int[] Pin, CatalogRuleSet Rules)
+public sealed record SelectionWrite(int[] Add, int[] Remove, int[] Automatic, int[] Pin, CatalogRuleSet Rules,
+    int[] Release, int[] Exclude, int[] ClearExclusion)
 {
     public LibraryConfiguration Apply(LibraryConfiguration saved) => saved with
     {
         CatalogRules = Rules,
-        IncludeTitleIds = [.. saved.IncludeTitleIds.Except(Remove), .. Add.Except(Automatic), .. Pin]
+        ExcludeTitleIds = [.. saved.ExcludeTitleIds.Except(ClearExclusion), .. Exclude],
+        IncludeTitleIds = [.. saved.IncludeTitleIds.Except(Remove).Except(Release).Except(Exclude), .. Add.Except(Automatic), .. Pin]
     };
 }
 

@@ -93,6 +93,60 @@ public sealed partial class EssentialsLibraryEndpointsTests
 
         var pin = await Edit(new([], [], [IdCoder.Encode(1)]));
         await Apply(pin, await Review(pin));
+        // Management counts raw matches separately from unique members and editorial skips.
+        var selected = await Page("?scope=Selected&limit=1");
+        var summary = selected.Summary.ShouldNotBeNull();
+        summary.SelectedCount.ShouldBe(collection ? shelf.Titles.Count + 2 : 3);
+        summary.HandpickedCount.ShouldBe(summary.SelectedCount - 1);
+        selected.Titles.Items.Count.ShouldBe(1);
+        selected.Rules.Single().MatchCount.ShouldBe(3);
+        string ruleQuery = $"?scope=Rule&ruleKey={selected.Rules.Single().Key}";
+        var matches = await Page(ruleQuery);
+        matches.MatchCount.ShouldBe(3);
+        matches.Titles.Items.Single(t => t.IsSkipped).Selection.ShouldNotBeNull().Selected.ShouldBeFalse();
+        using var invalid = await admin.GetAsync(picks + ruleQuery + $"&cursor={selected.Titles.NextCursor}");
+        invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var handpicked = await Page("?scope=Handpicked");
+        handpicked.MatchCount.ShouldBe(summary.HandpickedCount);
+        handpicked.Titles.Items.Single(t => t.Id == IdCoder.Encode(1)).Selection!.RuleKeys.Count.ShouldBe(1);
+        var release = await Edit(new([], [], [], Release: [IdCoder.Encode(1)]));
+        var unpin = await Review(release);
+        unpin.RemoveCount.ShouldBe(0);
+        unpin.Items.Items.Single().RuleAction.ShouldBe("Unpin");
+        await Apply(release, unpin);
+        (await Page("?scope=Selected")).AutomaticCount.ShouldBe(2);
+        await Apply(release, unpin, HttpStatusCode.Conflict);
+        pin = await Edit(new([], [], [IdCoder.Encode(1)]));
+        await Apply(pin, await Review(pin));
+        if (collection)
+        {
+            var note = handpicked.Titles.Items.Single(t => t.Id == IdCoder.Encode(8));
+            note.Selection!.HasNote.ShouldBeTrue();
+            var dropNote = await Edit(new([], [], [], Release: [note.Id]));
+            using var refused = await admin.PostAsJsonAsync(PreviewSelection, new PreviewGameSelectionRequest(dropNote, true), json);
+            refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+            var source = (await admin.GetFromJsonAsync<LibraryPickPage>(
+                $"{path}/picks?scope=Source&sourceId={id}", json)).ShouldNotBeNull();
+            source.Summary!.Collections.Single().Id.ShouldBe(id);
+            source.MatchCount.ShouldBe(summary.SelectedCount);
+            var why = (await admin.GetFromJsonAsync<LibraryPickPage>(
+                $"{path}/picks?scope=Inspect&titleId={IdCoder.Encode(1)}", json)).ShouldNotBeNull();
+            var origin = why.Titles.Items.Single().Selection!.Collections.Single();
+            origin.Handpicked.ShouldBeTrue();
+            origin.Rules.Count.ShouldBe(1);
+            var local = new GameSelection(GameSelectionTarget.Library, library.Id, source.Revision, [], [], [], [],
+                new([], [], [], Exclude: [IdCoder.Encode(1)]));
+            var hide = await Review(local);
+            hide.Audiences.Single().DraftLosses.ShouldBe(1);
+            await Apply(local, hide);
+            (await Page("?scope=Selected")).MatchCount.ShouldBe(summary.SelectedCount);
+            var excluded = (await admin.GetFromJsonAsync<LibraryPickPage>($"{path}/picks?scope=Excluded", json)).ShouldNotBeNull();
+            excluded.Titles.Items.Single().Selection!.DraftReason.ShouldBe("ManualExclude");
+            var clear = local with { Revision = excluded.Revision, Rules = new([], [], [], ClearExclusion: [IdCoder.Encode(1)]) };
+            var restored = await Review(clear);
+            restored.Audiences.Single().DraftGains.ShouldBe(1);
+            await Apply(clear, restored);
+        }
         await MatchAsync(2, 4, 6, 36);
         var updated = await Page("?scope=Automatic");
         updated.SkippedCount.ShouldBe(1);
@@ -101,6 +155,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
             updated.Titles.Items.Single().Id.ShouldBe(IdCoder.Encode(3));
             updated.PendingAddCount.ShouldBe(1);
             updated.PendingRemoveCount.ShouldBe(1);
+            (await Page("?scope=Updates")).MatchCount.ShouldBe(2);
             var sync = await Edit(new([], [], [], Sync: true));
             var impact = await Review(sync);
             impact.AddCount.ShouldBe(1);
@@ -157,5 +212,10 @@ public sealed partial class EssentialsLibraryEndpointsTests
         await Apply(stop, stopPreview);
         (await Page()).Rules.ShouldBeEmpty();
         (await Page("?scope=Picked")).Titles.Items.ShouldContain(t => t.Id == IdCoder.Encode(1));
+        var dormant = await Page("?scope=Exceptions");
+        dormant.Titles.Items.Single().Selection!.RuleKeys.ShouldBeEmpty();
+        var removePick = await Edit(new([], [], [], Release: [IdCoder.Encode(1)]));
+        await Apply(removePick, await Review(removePick));
+        (await Page("?scope=Selected")).Titles.Items.ShouldNotContain(t => t.Id == IdCoder.Encode(1));
     }
 }

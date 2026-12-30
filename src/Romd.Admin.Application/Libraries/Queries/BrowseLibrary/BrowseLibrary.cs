@@ -18,7 +18,8 @@ public sealed record CountLibraryTitlesQuery(LibraryBrowseFilters Filters) : IQu
 
 public sealed record ListLibraryPicksQuery(int LibraryId, LibraryPickScope Scope = LibraryPickScope.Available,
     string? Query = null, int? SystemId = null, string? Genre = null, bool LocalFilesOnly = false,
-    string? Cursor = null, int Limit = 24, bool IsCollection = false) : IQuery<LibraryPickPage>;
+    string? Cursor = null, int Limit = 24, bool IsCollection = false,
+    string? RuleKey = null, int? SourceId = null, int? TitleId = null) : IQuery<LibraryPickPage>;
 
 public interface ILibraryBrowser
 {

@@ -194,6 +194,17 @@ browse versions, filters and addable count. Existing picks and explicit
 exclusions are ineligible for bulk addition. The picker sends filters plus
 manual changes and exceptions. Only page-sized game details reach the browser.
 
+The same snapshot read supports **Sources** and **Selection**. The
+`Selected`, `Handpicked`, `Exceptions`, `Excluded`, `Rule`, `Source`, `Updates`
+and `Inspect` scopes separate saved choices from picker availability. A
+rule key, source collection ID or single title ID belongs to its specific
+scope and cursor. These views report raw rule counts before skips. The
+ordinary picker retains its effective counts. Sources resolve the distinct
+editorial set before audience checks. Simple unions need IDs only. Advanced
+library inputs use the existing Draft evaluator. Page details compare owned
+Draft membership with published ownership. Only an explicit title inspection
+expands the matching rules inside direct collection inputs.
+
 With `keepUpdated`, the server persists the system ID, genre and local file
 condition. Title searches remain one-time. Each destination unions up to
 32 filters and records skipped title IDs across those filters. Pinning a
@@ -220,8 +231,11 @@ Admin `POST /api/game-selections/batch-apply` re-evaluates the review under
 the destination collection or source locks and the library graph guard.
 The receipt binds the actor, destination, captured selection, ordered title
 IDs, audience revisions, publication generations and per-game outcomes. A
-changed observation returns 409. A library save changes individual picks
-and rules, invalidates dependents and emits the library update through the
+changed observation returns 409. Only an explicit reviewed `release` can
+remove a manual collection pick here. Matching picks resume following rules
+in place, and notes prevent release. A library `exclude` replaces a local
+pick and overrides all sources. A `clearExclusion` removes only that block.
+A library save updates choices and rules, invalidates dependents and emits the library update through the
 outbox. A collection update applies reviewed removals, pins and an ordered
 insert under the item mutation lock. Rule changes rotate the membership
 revision even if no items move. Both writes commit atomically and neither

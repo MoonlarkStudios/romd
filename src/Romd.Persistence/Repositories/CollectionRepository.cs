@@ -243,7 +243,8 @@ public sealed partial class CollectionRepository(
     }
 
     // Called under the same row lock as single-item edits. Only rule-owned
-    // items may leave during reconciliation. A manual pick or note pins a game.
+    // items may leave during reconciliation. Releasing a manual pick requires
+    // an explicit reviewed choice. A note always protects the game.
     public async Task<Guid> AppendStagedAsync(int collectionId, SelectionWrite write, Guid actorId, DateTimeOffset now, CancellationToken ct)
     {
         if (context.Database.CurrentTransaction is null)
@@ -252,6 +253,13 @@ public sealed partial class CollectionRepository(
         if (write.Pin.Length > 0)
             await items.Where(i => write.Pin.Contains(i.TitleId)).ExecuteUpdateAsync(
                 setters => setters.SetProperty(i => i.FollowsRule, false), ct);
+        if (write.Release.Length > 0)
+        {
+            int released = await items.Where(i => !i.FollowsRule && i.Note == null && write.Release.Contains(i.TitleId))
+                .ExecuteUpdateAsync(setters => setters.SetProperty(i => i.FollowsRule, true), ct);
+            if (released != write.Release.Length)
+                throw new InvalidOperationException("Reviewed handpicks changed under the item lock.");
+        }
         if (write.Remove.Length > 0)
         {
             int removed = await items.Where(i => i.FollowsRule && i.Note == null && write.Remove.Contains(i.TitleId))

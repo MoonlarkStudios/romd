@@ -89,7 +89,10 @@ public sealed partial class LibraryDraftEvaluator
 
     public async Task<ErrorOr<LibraryPickPage>> ListPicksAsync(ListLibraryPicksQuery query, CancellationToken ct)
     {
-        if (!Enum.IsDefined(query.Scope) || query.Limit is < 1 or > 100)
+        if (!Enum.IsDefined(query.Scope) || query.Limit is < 1 or > 100 ||
+            (query.Scope == LibraryPickScope.Rule) != (query.RuleKey is not null) ||
+            (query.Scope == LibraryPickScope.Source) != query.SourceId.HasValue ||
+            (query.Scope == LibraryPickScope.Inspect) != query.TitleId.HasValue)
             return Error.Validation("Libraries.InvalidFilter", "Choose a valid selection and page size.");
 
         var result = await DestinationAsync(query.LibraryId, query.IsCollection, ct);
@@ -98,7 +101,7 @@ public sealed partial class LibraryDraftEvaluator
         var destination = result.Value;
         var config = destination.Library?.Configuration;
         string fingerprint = KeysetCursor.Fingerprint("library.picks.v2", query.IsCollection, query.LibraryId, query.Scope,
-            query.SystemId, query.Genre, query.Query, query.LocalFilesOnly);
+            query.SystemId, query.Genre, query.Query, query.LocalFilesOnly, query.RuleKey, query.SourceId, query.TitleId);
         var cursor = KeysetCursor.Decode<BrowsePosition>(query.Cursor, fingerprint,
             p => p.Id > 0 && p.Observation is { Length: 32 });
         if (cursor.IsError)
@@ -112,6 +115,16 @@ public sealed partial class LibraryDraftEvaluator
         var skipped = destination.Rules.Skipped.ToArray();
         var titles = FilteredTitles(query.Query, query.SystemId, query.Genre, query.LocalFilesOnly);
         var available = titles.Where(t => !picked.Contains(t.Id) && !excluded.Contains(t.Id));
+        SelectionIndex? index = null;
+        if (query.Scope >= LibraryPickScope.Selected)
+        {
+            var selection = await IndexSelectionAsync(query, destination, ct);
+            if (selection.IsError)
+                return selection.Errors;
+            index = selection.Value;
+            var scope = index.ScopeIds;
+            titles = titles.Where(t => scope.Contains(t.Id));
+        }
         titles = query.Scope switch
         {
             LibraryPickScope.Available => available,
@@ -148,6 +161,7 @@ public sealed partial class LibraryDraftEvaluator
                 t.Id,
                 t.Name,
                 t.PlatformId,
+                t.Genre,
                 t.ReleaseDate,
                 t.HasLocalPayload,
                 Tracked = context.TrackedTitles.Any(s => s.TitleId == t.Id),
@@ -159,6 +173,8 @@ public sealed partial class LibraryDraftEvaluator
         var picks = picked.ToHashSet();
         var exclusions = destination.Excluded.ToHashSet();
         var following = automatic.ToHashSet();
+        var reasons = index is null || ids.Length == 0 ? null :
+            await ExplainPageAsync(query, destination, index.Plan, ids, details[ids[0]].Genre, ct);
         var page = new Page<LibraryPickGame>
         {
             Items = ids.Select(id =>
@@ -167,20 +183,21 @@ public sealed partial class LibraryDraftEvaluator
                 var cover = artwork[id].Select(ArtworkContractMapping.ToContract).FirstOrDefault(a => a.Role == "Poster");
                 return new LibraryPickGame(IdCoder.Encode(id), t.Name, systems[t.PlatformId].ToContract(), t.ReleaseDate,
                     cover?.Url, t.HasLocalPayload, t.Tracked, t.Live, picks.Contains(id), exclusions.Contains(id),
-                    following.Contains(id), destination.Rules.Skipped.Contains(id));
+                    following.Contains(id), destination.Rules.Skipped.Contains(id), reasons?.GetValueOrDefault(id));
             }).ToArray(),
             HasNextPage = more,
             NextCursor = more ? KeysetCursor.Encode(new BrowsePosition(ids[^1], observation), fingerprint) : null
         };
         var rules = destination.Matches.Select(pair => new SavedGameRule(PickDestination.RuleKey(pair.Key),
             pair.Key.PlatformId is int platformId ? systems[platformId].ToContract() : null, pair.Key.Genre,
-            pair.Key.LocalFilesOnly, pair.Value.Count(id => !destination.Rules.Skipped.Contains(id) && !exclusions.Contains(id)))).ToArray();
+            pair.Key.LocalFilesOnly, index is not null ? pair.Value.Length :
+            pair.Value.Count(id => !destination.Rules.Skipped.Contains(id) && !exclusions.Contains(id)))).ToArray();
         var current = destination.CurrentMatches();
         return new LibraryPickPage(destination.Name, destination.Revision,
             config is null ? LibraryTitleSelectionMode.IncludeOnly : (LibraryTitleSelectionMode)config.TitleSelectionMode,
             config?.IncludeUntrackedTitles ?? true, config?.ShowMissingGames ?? true,
             picked.Length, page, count, remaining, matchKey, rules, automatic.Length, skipped.Length,
             query.IsCollection ? current.Count(id => !picks.Contains(id)) : 0,
-            query.IsCollection ? following.Count(id => !current.Contains(id)) : 0);
+            query.IsCollection ? following.Count(id => !current.Contains(id)) : 0, index?.Summary);
     }
 }

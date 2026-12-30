@@ -854,12 +854,26 @@ export type FacetItem = {
     count: number;
 };
 
+export type GameProvenance = {
+    selected: boolean;
+    ruleKeys: Array<string>;
+    hasNote: boolean;
+    collections: Array<SelectionOrigin>;
+    libraryInputs: Array<string>;
+    matchesBuilder: boolean;
+    draftReason: null | string;
+    limits: Array<string>;
+};
+
 export type GameRuleEdit = {
     skip: Array<string>;
     restore: Array<string>;
     pin: Array<string>;
     sync?: boolean;
     stopKey?: null | string;
+    release?: null | Array<string>;
+    exclude?: null | Array<string>;
+    clearExclusion?: null | Array<string>;
 };
 
 export type GameSelection = {
@@ -1540,6 +1554,7 @@ export type LibraryPickGame = {
     isExcluded: boolean;
     isAutomatic?: boolean;
     isSkipped?: boolean;
+    selection?: null | GameProvenance;
 };
 
 export type LibraryPickPage = {
@@ -1558,9 +1573,10 @@ export type LibraryPickPage = {
     skippedCount: number;
     pendingAddCount: number;
     pendingRemoveCount: number;
+    summary?: null | SelectionSummary;
 };
 
-export type LibraryPickScope = 'Available' | 'Picked' | 'All' | 'Automatic' | 'Skipped';
+export type LibraryPickScope = 'Available' | 'Picked' | 'All' | 'Automatic' | 'Skipped' | 'Selected' | 'Handpicked' | 'Exceptions' | 'Excluded' | 'Rule' | 'Source' | 'Updates' | 'Inspect';
 
 export type LibraryPickSummary = {
     revision: string;
@@ -2673,6 +2689,28 @@ export type SavedGameRule = {
     genre: null | string;
     localFilesOnly: boolean;
     matchCount: number;
+};
+
+export type SelectionOrigin = {
+    collectionId: string;
+    handpicked: boolean;
+    rules: Array<string>;
+};
+
+export type SelectionSource = {
+    id: string;
+    name: string;
+    role: string;
+    count: number;
+    isSystem: boolean;
+};
+
+export type SelectionSummary = {
+    selectedCount: number;
+    handpickedCount: number;
+    excludedCount: number;
+    collections: Array<SelectionSource>;
+    ratings: null | ContentRatingPolicy;
 };
 
 export type ServerBuild = {
@@ -4034,6 +4072,8 @@ export type ListCollectionPicksData = {
         localFilesOnly?: boolean;
         cursor?: string;
         limit?: number;
+        ruleKey?: string;
+        titleId?: string;
     };
     url: '/api/collections/{collectionId}/picks';
 };
@@ -5269,6 +5309,9 @@ export type ListLibraryPicksData = {
         localFilesOnly?: boolean;
         cursor?: string;
         limit?: number;
+        ruleKey?: string;
+        sourceId?: string;
+        titleId?: string;
     };
     url: '/api/libraries/{libraryId}/picks';
 };

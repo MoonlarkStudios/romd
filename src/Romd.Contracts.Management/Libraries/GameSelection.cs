@@ -10,7 +10,8 @@ public sealed record GameSelectionFilter(string MatchKey, string? Query, string?
     bool KeepUpdated = false);
 
 public sealed record GameRuleEdit(IReadOnlyList<string> Skip, IReadOnlyList<string> Restore,
-    IReadOnlyList<string> Pin, bool Sync = false, string? StopKey = null);
+    IReadOnlyList<string> Pin, bool Sync = false, string? StopKey = null,
+    IReadOnlyList<string>? Release = null, IReadOnlyList<string>? Exclude = null, IReadOnlyList<string>? ClearExclusion = null);
 
 public sealed record GameSelection(GameSelectionTarget Target, string TargetId, string Revision,
     IReadOnlyList<GameSelectionFilter> Filters, IReadOnlyList<string> Add, IReadOnlyList<string> Remove,
