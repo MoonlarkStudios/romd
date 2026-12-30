@@ -109,7 +109,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
         if (await FindMissingIdAsync(
                 context.Platforms.AsNoTracking().Select(platform => platform.Id),
-                configuration.AllowedPlatformIds.Concat(configuration.MatchingPlatformIds).Distinct().ToArray(),
+                configuration.AllowedPlatformIds.Concat(configuration.MatchingPlatformIds)
+                    .Concat(configuration.CatalogRules.Filters.Select(f => f.PlatformId).OfType<int>()).Distinct().ToArray(),
                 ct) is int missingPlatformId)
         {
             return $"Allowed platform ID {missingPlatformId} does not exist.";

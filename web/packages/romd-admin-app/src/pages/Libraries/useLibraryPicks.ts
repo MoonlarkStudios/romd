@@ -10,6 +10,7 @@ import {
   listLibraryPicks,
   type PreviewGameSelectionRequest,
   previewGameSelection,
+  type SavedGameRule,
 } from '@romd/admin-api-client';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -38,11 +39,15 @@ const initial: PickFilters = {
 type Capture = {
   filter: GameSelectionFilter;
   label: string;
+  count: number;
 };
 type ExceptionGame = Pick<LibraryPickGame, 'id' | 'name' | 'system' | 'coverUrl'>;
 type Basket = {
   revision: string;
   captures: Capture[];
+  pins: Map<string, ExceptionGame>;
+  sync?: boolean;
+  stop?: SavedGameRule;
   manual: Map<string, LibraryPickGame>;
   exceptions: Map<string, ExceptionGame>;
 };
@@ -123,11 +128,20 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
   const busy = waiting || result.isFetching || result.isPlaceholderData;
   const games = busy || result.isError ? [] : (page?.titles.items ?? []);
   const changes = Array.from(basket?.manual.values() ?? []);
-  const added = changes.filter((g) => !g.isPicked);
-  const removed = changes.filter((g) => g.isPicked);
+  const added = changes.filter((g) => !g.isPicked && !g.isAutomatic && !g.isSkipped);
+  const removed = changes.filter((g) => g.isPicked && !g.isAutomatic);
+  const skip = changes.filter((g) => g.isAutomatic).map((g) => g.id);
+  const restoreSaved = changes.filter((g) => g.isSkipped).map((g) => g.id);
+  const pins = Array.from(basket?.pins.keys() ?? []);
   const captures = basket?.captures ?? [];
   const exceptions = Array.from(basket?.exceptions.values() ?? []);
-  const bulk = captures.length > 0;
+  const sync = !!basket?.sync;
+  const stop = basket?.stop;
+  const updating = sync || !!stop;
+  const edits = !!(updating || pins.length || skip.length || restoreSaved.length);
+  const following = captures.filter((c) => c.filter.keepUpdated);
+  const rules = page?.rules ?? [];
+  const bulk = captures.length > 0 || edits;
   const selection: GameSelection | undefined = basket
     ? {
         target: collection ? 'Collection' : 'Library',
@@ -137,6 +151,17 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
         add: added.map((g) => g.id),
         remove: removed.map((g) => g.id),
         except: exceptions.map((g) => g.id),
+        ...(edits
+          ? {
+              rules: {
+                skip,
+                restore: restoreSaved,
+                pin: pins,
+                sync,
+                stopKey: stop?.key,
+              },
+            }
+          : {}),
       }
     : undefined;
   const visibleIds = games.map((g) => g.id);
@@ -194,9 +219,13 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
       setBasket(undefined);
       setPages([]);
       setSaved(
-        collection
-          ? `Collection saved · ${data.pickedCount.toLocaleString()} games`
-          : `Draft saved · ${data.pickedCount.toLocaleString()} handpicked`,
+        following.length || edits
+          ? collection
+            ? 'Collection saved · Rules updated'
+            : 'Draft saved · Rules updated'
+          : collection
+            ? `Collection saved · ${data.pickedCount.toLocaleString()} games`
+            : `Draft saved · ${data.pickedCount.toLocaleString()} handpicked`,
       );
       if (collection)
         void cache.invalidateQueries({
@@ -236,18 +265,20 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
   const staged = (game: LibraryPickGame) =>
     !!(
       basket?.manual.has(game.id) ||
+      basket?.pins.has(game.id) ||
       (matches.data?.visibleMatches.includes(game.id) && !basket?.exceptions.has(game.id))
     );
   function update(
     manual: Basket['manual'],
     exceptions: Basket['exceptions'],
     nextCaptures = captures,
+    nextPins = new Map(basket?.pins),
   ) {
     const revision = basket?.revision ?? page?.revision;
     if (
       !revision ||
       save.isPending ||
-      manual.size > pickLimit ||
+      manual.size + nextPins.size > pickLimit ||
       exceptions.size > pickLimit ||
       stale
     )
@@ -255,31 +286,63 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
     setSaved(undefined);
     save.reset();
     setBasket(
-      manual.size || nextCaptures.length
+      manual.size || nextCaptures.length || nextPins.size || updating
         ? {
             revision,
             manual,
             exceptions,
             captures: nextCaptures,
+            pins: nextPins,
+            sync,
+            stop,
           }
         : undefined,
     );
+  }
+  function beginRuleReview(stopRule?: SavedGameRule) {
+    if (!page || busy || basket || save.isPending) return;
+    setSaved(undefined);
+    save.reset();
+    setBasket({
+      revision: page.revision,
+      captures: [],
+      manual: new Map(),
+      exceptions: new Map(),
+      pins: new Map(),
+      sync: !stopRule,
+      stop: stopRule,
+    });
+  }
+  function pin(game: ExceptionGame) {
+    const next = new Map(basket?.pins);
+    if (next.has(game.id)) next.delete(game.id);
+    else next.set(game.id, game);
+    const manual = new Map(basket?.manual);
+    manual.delete(game.id);
+    update(manual, new Map(basket?.exceptions), captures, next);
   }
   function stage(items: LibraryPickGame[], undo = false) {
     if (!page || busy || checking || matches.isError) return;
     const manual = new Map(basket?.manual);
     const except = new Map(basket?.exceptions);
+    const nextPins = new Map(basket?.pins);
     for (const game of items) {
-      if ((game.isExcluded && !game.isPicked) || (collection && game.isPicked)) continue;
+      if (
+        (game.isExcluded && !game.isPicked && !game.isSkipped) ||
+        (collection && game.isPicked && !game.isAutomatic)
+      )
+        continue;
+      nextPins.delete(game.id);
       const matched = matches.data?.visibleMatches.includes(game.id);
       manual.delete(game.id);
       except.delete(game.id);
       if (undo && matched) except.set(game.id, game);
       if (!undo && !matched) manual.set(game.id, game);
     }
-    update(manual, except);
+    update(manual, except, captures, nextPins);
   }
   function undo(item: GameSelectionItem) {
+    if (item.ruleAction === 'Leaving' || item.ruleAction === 'Pin') return pin(item);
     const manual = new Map(basket?.manual);
     manual.delete(item.id);
     const except = new Map(basket?.exceptions);
@@ -292,16 +355,59 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
     update(new Map(basket?.manual), except);
   }
   const captured = captures.some((c) => c.filter.matchKey === page?.matchKey);
-  function addAll(label: string) {
-    if (!page?.availableCount || captured || busy || captures.length >= 32) return;
+  const existingRule = (f: GameSelectionFilter) =>
+    !f.query &&
+    rules.some(
+      (r) =>
+        (r.system?.key ?? null) === f.systemKey &&
+        (r.genre ?? null) === f.genre &&
+        r.localFilesOnly === f.localFilesOnly,
+    );
+  const filterInput = {
+    query: search || null,
+    systemKey: systemKey ?? null,
+    genre: genre ?? null,
+    localFilesOnly,
+  };
+  const currentFollowed = existingRule({
+    matchKey: '',
+    ...filterInput,
+  });
+  function setKeepUpdated(matchKey: string, keepUpdated: boolean) {
+    const next = captures.map((c) =>
+      c.filter.matchKey === matchKey
+        ? {
+            ...c,
+            filter: {
+              ...c.filter,
+              keepUpdated,
+            },
+          }
+        : c,
+    );
+    update(new Map(basket?.manual), new Map(basket?.exceptions), next);
+  }
+  function addAll(label: string, keepUpdated = false) {
+    if (
+      !page ||
+      (!page.availableCount && !keepUpdated) ||
+      captured ||
+      updating ||
+      busy ||
+      captures.length >= 32
+    )
+      return;
     const capture = {
       label,
+      count: page.availableCount,
       filter: {
         matchKey: page.matchKey,
-        query: search || null,
-        systemKey: systemKey ?? null,
-        genre: genre ?? null,
-        localFilesOnly,
+        ...filterInput,
+        ...(keepUpdated
+          ? {
+              keepUpdated: true,
+            }
+          : {}),
       },
     };
     update(new Map(basket?.manual), new Map(basket?.exceptions), [
@@ -309,7 +415,9 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
       capture,
     ]);
   }
-  const eligible = games.filter((g) => !g.isPicked && !g.isExcluded);
+  const eligible = games.filter(
+    (g) => !g.isPicked && !g.isExcluded && !g.isAutomatic && !g.isSkipped,
+  );
   const remaining = eligible.filter((g) => !staged(g));
   const reset = () => {
     setBasket(undefined);
@@ -328,6 +436,20 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
     busy,
     games,
     changes,
+    rules,
+    skip,
+    pins,
+    restoreSaved,
+    following,
+    currentFollowed,
+    existingRule,
+    edits,
+    updating,
+    stop,
+    sync,
+    beginRuleReview,
+    setKeepUpdated,
+    pin,
     staged,
     stage,
     reset,
@@ -348,7 +470,7 @@ export function useLibraryPicks(targetId: string, origin: URLSearchParams, colle
         ? matches.data.addCount - exceptions.length
         : undefined
       : added.length,
-    removeCount: removed.length,
+    removeCount: matches.data?.removeCount ?? removed.length,
     matchError: matches.error,
     retryMatches: matches.refetch,
     error: result.error,

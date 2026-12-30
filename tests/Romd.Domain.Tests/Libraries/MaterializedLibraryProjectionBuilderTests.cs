@@ -7,6 +7,43 @@ namespace Romd.Domain.Tests.Libraries;
 
 public sealed class MaterializedLibraryProjectionBuilderTests
 {
+    [Theory]
+    [InlineData(LibraryTitleSelectionMode.IncludeOnly)]
+    [InlineData(LibraryTitleSelectionMode.Builder)]
+    public void OngoingFilters_UniteOverlappingMatchesAndRespectAudienceLimits(LibraryTitleSelectionMode mode)
+    {
+        var title = NewTitle(100, NewCandidate(1, 1, true, true)) with
+        {
+            PlatformId = 7,
+            CatalogGenre = "Racing",
+            Genre = "Puzzle",
+            HasLocalPayload = true
+        };
+        var rules = new CatalogRuleSet([new(7, null, false), new(null, "Racing", true)], []);
+        var config = new LibraryConfiguration { TitleSelectionMode = mode, CatalogRules = rules };
+        config.RequiresPublicationReview().ShouldBeTrue();
+        config.HasOpenSelection().ShouldBeTrue();
+        config.CanBoundSelection().ShouldBeFalse();
+        MaterializedLibraryProjectionBuilder.Build(9, [title], config).Titles.Count.ShouldBe(1);
+        rules.Includes(title with { PlatformId = 8 }).ShouldBeTrue();
+        rules.Includes(title with { PlatformId = 8, HasLocalPayload = false }).ShouldBeFalse();
+        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(title, config with { AllowedGenres = ["Racing"] })
+            .ShouldBe("Genre");
+        var skipped = config with { CatalogRules = rules with { Skipped = [100] } };
+        MaterializedLibraryProjectionBuilder.IsSelected(title, skipped).ShouldBeFalse();
+        var pin = skipped with { IncludeTitleIds = [100] };
+        MaterializedLibraryProjectionBuilder.IsSelected(title, pin).ShouldBeTrue();
+        foreach (var policy in new[] { config, pin })
+        {
+            MaterializedLibraryProjectionBuilder.GetTitleBlockReason(title with { IsTracked = false }, policy)
+                .ShouldBe("Untracked");
+            MaterializedLibraryProjectionBuilder.GetTitleBlockReason(title with { ContentRatings = [] }, policy)
+                .ShouldBe("UnknownRatingNeedsReview");
+        }
+        LibraryConfigurationValidator.Validate(config with { TitleSelectionMode = LibraryTitleSelectionMode.Rules })
+            .ShouldNotBeNull();
+    }
+
     [Fact]
     public void Builder_CombinesGroupsAndAppliesAllLimitsToIndividualAdditions()
     {

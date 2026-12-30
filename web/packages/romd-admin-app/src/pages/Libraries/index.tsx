@@ -265,6 +265,8 @@ export function Libraries() {
                             ? ' included collection'
                             : ' included collections')
                         : 'Selected by rules'}
+                    {!!library.catalogRuleCount &&
+                      ` · ${library.catalogRuleCount} ongoing ${library.catalogRuleCount === 1 ? 'filter' : 'filters'}`}
                   </Text>
                 </div>
                 <Text

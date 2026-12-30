@@ -179,6 +179,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         // Parameterized collection row lock serializes item mutations before membership is read.
         Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "LockForAppendStagedAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "AppendStagedAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "CompactOrderAsync", "ExecuteSqlInterpolatedAsync"),
         // Lock mode depends on which titles need protection against FK inserts.
         Sql(Persistence + "Repositories/TitleRepository.cs", "TitleRepository", "LockMergeSnapshotAsync", "SqlQuery", 2),
         // Merge and lifecycle apply lock links and entries against BIOS unlinks and new DAT game references.

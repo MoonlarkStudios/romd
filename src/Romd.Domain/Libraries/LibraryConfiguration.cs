@@ -102,6 +102,7 @@ public sealed record LibraryConfiguration
         init => _inputs = value is null ? null! : Array.AsReadOnly(value.ToArray());
     }
 
+    public CatalogRuleSet CatalogRules { get; init; } = CatalogRuleSet.Empty;
     public bool IncludeMatchingGames { get; init; }
     public IReadOnlyList<int> MatchingPlatformIds
     {
@@ -124,11 +125,14 @@ public sealed record LibraryConfiguration
             yield return input;
     }
 
+    public bool RequiresPublicationReview() => TitleSelectionMode == LibraryTitleSelectionMode.Builder ||
+        CatalogRules.Filters.Count > 0;
+
     public bool CanBoundSelection() => TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
-        !IncludeMatchingGames && !LibraryInputs.Any(i => i.Role == LibraryInputRole.Include && i.Mode == LibrarySourceMode.LiveRules);
+        CatalogRules.Filters.Count == 0 && !IncludeMatchingGames && !LibraryInputs.Any(i => i.Role == LibraryInputRole.Include && i.Mode == LibrarySourceMode.LiveRules);
 
     public bool HasOpenSelection() => TitleSelectionMode == LibraryTitleSelectionMode.Rules ||
-        IncludeMatchingGames || LibraryInputs.Any(input => input.Role == LibraryInputRole.Include);
+        CatalogRules.Filters.Count > 0 || IncludeMatchingGames || LibraryInputs.Any(input => input.Role == LibraryInputRole.Include);
 
     // Scope
     public int? SourceLibraryId { get; init; }
@@ -254,6 +258,12 @@ public static class LibraryConfigurationValidator
                 !Enum.IsDefined(i.Mode) || !Enum.IsDefined(i.Role)) ||
             config.Inputs().GroupBy(i => (i.LibraryId, i.Mode)).Any(group => group.Count() > 1))
             return "Choose distinct library inputs with valid modes and roles.";
+
+        if (config.CatalogRules is null || !config.CatalogRules.IsValid())
+            return "Choose valid catalog rules.";
+
+        if (config.TitleSelectionMode == LibraryTitleSelectionMode.Rules && config.CatalogRules.Filters.Count > 0)
+            return "Use the library builder to combine ongoing filters with other rules.";
 
         if (!config.IncludeMatchingGames && (config.MatchingPlatformIds.Count > 0 || config.MatchingGenres.Count > 0) ||
             config.MatchingPlatformIds.Any(id => id <= 0) || config.MatchingGenres.Any(string.IsNullOrWhiteSpace))

@@ -184,7 +184,7 @@ public static class MaterializedLibraryProjectionBuilder
             return "ManualExclude";
 
         if (config.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly &&
-            !config.IncludeTitleIds.Contains(title.TitleId))
+            !config.IncludeTitleIds.Contains(title.TitleId) && !config.CatalogRules.Includes(title))
         {
             return "NotInIncludeList";
         }
@@ -223,7 +223,7 @@ public static class MaterializedLibraryProjectionBuilder
     }
 
     public static bool MatchesRule(TitleCandidates title, LibraryConfiguration config) =>
-        config.IncludeMatchingGames &&
+        config.CatalogRules.Includes(title) || config.IncludeMatchingGames &&
         (config.MatchingPlatformIds.Count == 0 || config.MatchingPlatformIds.Contains(title.PlatformId)) &&
         (config.MatchingGenres.Count == 0 || title.Genre is not null &&
             config.MatchingGenres.Contains(title.Genre, StringComparer.OrdinalIgnoreCase));

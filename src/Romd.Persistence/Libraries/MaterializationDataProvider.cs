@@ -78,7 +78,7 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
             var selected = LibrarySourcePlan.ExplicitTitles(context, config);
             titlesQuery = titlesQuery.Where(t => selected.Contains(t.Id));
         }
-        else if (config.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly)
+        else if (config.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly && !config.HasOpenSelection())
         {
             var titleIds = config.IncludeTitleIds.ToList();
             titlesQuery = titlesQuery.Where(t => titleIds.Contains(t.Id));
@@ -156,6 +156,7 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                     title.Id,
                     title.PlatformId,
                     title.Genre,
+                    title.HasLocalPayload,
                     game.Id,
                     releaseSource != null ? (int?)releaseSource.CatalogReleaseId : null,
                     game.DatFileId,
@@ -187,6 +188,8 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
         var memberships = await LibrarySourcePlan.ReadMembershipsAsync(context, plan.CollectionInputs(config),
             candidateTitleIds.ToArray(), ct);
         var members = await plan.ReadPublishedMembersAsync(context, candidateTitleIds.ToArray(), ct);
+        var genres = await LibrarySourcePlan.ReadRuleGenresAsync(context, plan.UsesCatalogGenre(config),
+            candidateTitleIds.ToArray(), ct);
         var titles = candidateRows
             .GroupBy(r => r.TitleId)
             .Select(g =>
@@ -212,7 +215,11 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
                     ratingsLookup.GetValueOrDefault(first.TitleId) ?? [],
                     candidates,
                     first.IsTracked)
-                { CollectionIds = memberships.GetValueOrDefault(first.TitleId) ?? [] };
+                {
+                    HasLocalPayload = first.HasLocalPayload,
+                    CatalogGenre = genres.GetValueOrDefault(first.TitleId),
+                    CollectionIds = memberships.GetValueOrDefault(first.TitleId) ?? []
+                };
                 return plan.Apply(facts with { PublishedLibraryIds = members.GetValueOrDefault(first.TitleId) ?? [] });
             })
             .ToList();
@@ -228,6 +235,7 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
         int TitleId,
         int PlatformId,
         string? Genre,
+        bool HasLocalPayload,
         int DatGameId,
         int? CatalogReleaseId,
         int DatFileId,

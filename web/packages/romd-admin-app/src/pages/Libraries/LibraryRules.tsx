@@ -207,6 +207,13 @@ export function LibraryRules({
                 </Button>
               )}
             </Group>
+            {!!library.catalogRuleCount && (
+              <Text size="sm">
+                {library.catalogRuleCount} ongoing{' '}
+                {library.catalogRuleCount === 1 ? 'filter' : 'filters'} · Manage filters and
+                exceptions in Add games.
+              </Text>
+            )}
             {dirty && onAddGames && (
               <Text
                 size="xs"
@@ -226,7 +233,7 @@ export function LibraryRules({
                     before saving.
                   </Alert>
                 )}
-                {savedMode === 'IncludeOnly' && (
+                {savedMode === 'IncludeOnly' && !library.catalogRuleCount && (
                   <HandpickConversion
                     form={form}
                     library={library}
@@ -378,7 +385,8 @@ export function LibraryRules({
                     size="sm"
                     fw={600}
                   >
-                    {form.includeTitleIds.length.toLocaleString()} selected
+                    {form.includeTitleIds.length.toLocaleString()}{' '}
+                    {library.catalogRuleCount ? 'handpicked' : 'selected'}
                   </Text>
                   <Button
                     variant="light"

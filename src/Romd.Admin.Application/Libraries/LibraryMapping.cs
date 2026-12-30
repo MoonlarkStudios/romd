@@ -26,6 +26,7 @@ public static class LibraryMapping
         {
             Id = IdCoder.Encode(library.Id),
             Name = library.Name,
+            CatalogRuleCount = library.HasValidConfiguration ? library.Configuration.CatalogRules.Filters.Count : 0,
             Configuration = library.HasValidConfiguration ? ToContract(library.Configuration, systemKeys) : null,
             ConfigurationState = library.ConfigurationState.ToString(),
             ConfigurationError = library.ConfigurationError,

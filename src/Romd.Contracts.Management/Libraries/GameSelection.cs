@@ -5,12 +5,16 @@ namespace Romd.Contracts.Management.Libraries;
 
 public enum GameSelectionTarget { Library, Collection }
 
-/// <summary>One-time capture of the addable games in a filtered catalog, independent of the displayed page.</summary>
-public sealed record GameSelectionFilter(string MatchKey, string? Query, string? SystemKey, string? Genre, bool LocalFilesOnly);
+/// <summary>Reviewed capture of the addable games in a filtered catalog, independent of the displayed page.</summary>
+public sealed record GameSelectionFilter(string MatchKey, string? Query, string? SystemKey, string? Genre, bool LocalFilesOnly,
+    bool KeepUpdated = false);
+
+public sealed record GameRuleEdit(IReadOnlyList<string> Skip, IReadOnlyList<string> Restore,
+    IReadOnlyList<string> Pin, bool Sync = false, string? StopKey = null);
 
 public sealed record GameSelection(GameSelectionTarget Target, string TargetId, string Revision,
     IReadOnlyList<GameSelectionFilter> Filters, IReadOnlyList<string> Add, IReadOnlyList<string> Remove,
-    IReadOnlyList<string> Except);
+    IReadOnlyList<string> Except, GameRuleEdit? Rules = null);
 
 public sealed record PreviewGameSelectionRequest(GameSelection Selection, bool Review,
     IReadOnlyList<string>? VisibleIds = null, string? AudienceId = null, string? Outcome = null, string? Cursor = null);
@@ -21,11 +25,11 @@ public sealed record GameSelectionOutcome(string Reason, int Count);
 
 public sealed record GameSelectionAudience(string Id, string Name, bool IsShelf, int ShelfAdditions, bool IsSource,
     int DraftGains, int DraftLosses, int GainsVsLive, int LossesVsLive, IReadOnlyList<GameSelectionOutcome> Outcomes,
-    ContentRatingPolicy? Ratings);
+    ContentRatingPolicy? Ratings, int ShelfRemovals = 0);
 
 public sealed record GameSelectionItem(string Id, string Name, SystemSummary System, string? CoverUrl,
-    bool Removing, bool Matched, string? Reason);
+    bool Removing, bool Matched, string? Reason, string? RuleAction = null);
 
 public sealed record GameSelectionPreview(int AddCount, int RemoveCount, int ExceptionCount,
     IReadOnlyList<string> VisibleMatches, IReadOnlyList<GameSelectionAudience> Audiences,
-    Page<GameSelectionItem> Items, string? ReviewKey);
+    Page<GameSelectionItem> Items, string? ReviewKey, int SavedSkips = 0, int PinCount = 0, int RestoreCount = 0);

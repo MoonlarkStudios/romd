@@ -43,7 +43,7 @@ public sealed class LibraryMaterializationService(
         logger.LogInformation("Materializing library '{Name}' (ID: {Id})", library.Name, library.Id);
 
         // A rotated revision never returns, so a stale review settles even when the claim timed out.
-        if (job is { ReviewedRevision: null } && library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder ||
+        if (job is { ReviewedRevision: null } && library.Configuration.RequiresPublicationReview() ||
             job?.ReviewedRevision is { } reviewed && library.MaterializationRevision != reviewed)
             return await SettleAsync(library, job, PublicationOutcome.InputsChanged, null, MaterializationResult.Deferred(), ct);
         if (claim.IsError)

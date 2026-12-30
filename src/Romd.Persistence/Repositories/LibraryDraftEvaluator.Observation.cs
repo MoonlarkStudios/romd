@@ -47,7 +47,7 @@ public sealed partial class LibraryDraftEvaluator
                 var systems = explicitSelection
                     ? await libraries.GetSelectedPlatformIdsAsync(config, ct)
                     : config.AllowedPlatformIds;
-                if ((!explicitSelection && systems.Count == 0) || systems.Any(dirty.Contains))
+                if ((!explicitSelection && (systems.Count == 0 || config.TitleSelectionMode == SelectionMode.IncludeOnly)) || systems.Any(dirty.Contains))
                     return Error.Conflict("Libraries.CatalogUpdating", "A system used by this library is updating. Try again when it finishes.");
             }
         }

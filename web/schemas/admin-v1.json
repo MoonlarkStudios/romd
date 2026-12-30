@@ -23382,6 +23382,44 @@
           }
         }
       },
+      "GameRuleEdit": {
+        "required": [
+          "skip",
+          "restore",
+          "pin"
+        ],
+        "type": "object",
+        "properties": {
+          "skip": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "restore": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pin": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sync": {
+            "type": "boolean",
+            "default": false
+          },
+          "stopKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "GameSelection": {
         "required": [
           "target",
@@ -23426,6 +23464,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "rules": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/GameRuleEdit"
+              }
+            ]
           }
         }
       },
@@ -23492,6 +23540,11 @@
                 "$ref": "#/components/schemas/ContentRatingPolicy"
               }
             ]
+          },
+          "shelfRemovals": {
+            "type": "integer",
+            "format": "int32",
+            "default": 0
           }
         }
       },
@@ -23528,6 +23581,10 @@
           },
           "localFilesOnly": {
             "type": "boolean"
+          },
+          "keepUpdated": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -23565,6 +23622,12 @@
             "type": "boolean"
           },
           "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "ruleAction": {
             "type": [
               "null",
               "string"
@@ -23632,6 +23695,21 @@
               "null",
               "string"
             ]
+          },
+          "savedSkips": {
+            "type": "integer",
+            "format": "int32",
+            "default": 0
+          },
+          "pinCount": {
+            "type": "integer",
+            "format": "int32",
+            "default": 0
+          },
+          "restoreCount": {
+            "type": "integer",
+            "format": "int32",
+            "default": 0
           }
         }
       },
@@ -25462,6 +25540,10 @@
               }
             ]
           },
+          "catalogRuleCount": {
+            "type": "integer",
+            "format": "int32"
+          },
           "configurationState": {
             "type": "string"
           },
@@ -26342,6 +26424,14 @@
           },
           "isExcluded": {
             "type": "boolean"
+          },
+          "isAutomatic": {
+            "type": "boolean",
+            "default": false
+          },
+          "isSkipped": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -26356,7 +26446,12 @@
           "titles",
           "matchCount",
           "availableCount",
-          "matchKey"
+          "matchKey",
+          "rules",
+          "automaticCount",
+          "skippedCount",
+          "pendingAddCount",
+          "pendingRemoveCount"
         ],
         "type": "object",
         "properties": {
@@ -26392,6 +26487,28 @@
           },
           "matchKey": {
             "type": "string"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedGameRule"
+            }
+          },
+          "automaticCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "skippedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pendingAddCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pendingRemoveCount": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -26399,7 +26516,9 @@
         "enum": [
           "Available",
           "Picked",
-          "All"
+          "All",
+          "Automatic",
+          "Skipped"
         ]
       },
       "LibraryPickSummary": {
@@ -31099,6 +31218,44 @@
           },
           "artwork": {
             "$ref": "#/components/schemas/ResolvedArtwork"
+          }
+        }
+      },
+      "SavedGameRule": {
+        "required": [
+          "key",
+          "system",
+          "genre",
+          "localFilesOnly",
+          "matchCount"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "system": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SystemSummary"
+              }
+            ]
+          },
+          "genre": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "localFilesOnly": {
+            "type": "boolean"
+          },
+          "matchCount": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },

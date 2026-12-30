@@ -1,4 +1,6 @@
 using ErrorOr;
+using System.Text.Json;
+using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
 using Romd.Application.Common.Pagination;
 using Romd.Application.Common.Validation;
 using Romd.Application.Common.Systems;
@@ -240,39 +242,94 @@ public sealed partial class CollectionRepository(
         return locked.Count > 0;
     }
 
-    // Caller holds the same row lock as single-item writes. Append in reviewed order,
-    // retaining IDs, notes and positions on every existing item.
-    public async Task<Guid> AppendStagedAsync(int collectionId, int[] titleIds, Guid actorId, DateTimeOffset now, CancellationToken ct)
+    // Called under the same row lock as single-item edits. Only rule-owned
+    // items may leave during reconciliation. A manual pick or note pins a game.
+    public async Task<Guid> AppendStagedAsync(int collectionId, SelectionWrite write, Guid actorId, DateTimeOffset now, CancellationToken ct)
     {
         if (context.Database.CurrentTransaction is null)
-            throw new InvalidOperationException("Appending games requires an active transaction.");
-        long timestamp = now.ToUnixTimeMilliseconds();
-        await context.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO romd."CollectionItems" ("CollectionId", "TitleId", "SortOrder", "AddedAt", "CreatedAt", "CreatedByUserId")
-            SELECT {collectionId}, item.title, last_item.position + item.ordinality::integer, {timestamp}, {timestamp}, {actorId}
-            FROM unnest({titleIds}) WITH ORDINALITY AS item(title, ordinality)
-            CROSS JOIN (SELECT COALESCE(MAX("SortOrder"), -1) AS position FROM romd."CollectionItems"
-                        WHERE "CollectionId" = {collectionId}) AS last_item
-            ORDER BY item.ordinality
-            """, ct);
-        return await context.Collections.Where(c => c.Id == collectionId).Select(c => c.MembershipRevision).SingleAsync(ct);
+            throw new InvalidOperationException("Changing a selection requires an active transaction.");
+        var items = context.CollectionItems.Where(i => i.CollectionId == collectionId);
+        if (write.Pin.Length > 0)
+            await items.Where(i => write.Pin.Contains(i.TitleId)).ExecuteUpdateAsync(
+                setters => setters.SetProperty(i => i.FollowsRule, false), ct);
+        if (write.Remove.Length > 0)
+        {
+            int removed = await items.Where(i => i.FollowsRule && i.Note == null && write.Remove.Contains(i.TitleId))
+                .ExecuteDeleteAsync(ct);
+            if (removed != write.Remove.Length)
+                throw new InvalidOperationException("Reviewed collection membership changed under the item lock.");
+            await CompactOrderAsync(collectionId, ct);
+        }
+        if (write.Add.Length > 0)
+        {
+            long timestamp = now.ToUnixTimeMilliseconds();
+            var automatic = write.Automatic.ToHashSet();
+            var flags = write.Add.Select(automatic.Contains).ToArray();
+            await context.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO romd."CollectionItems" ("CollectionId", "TitleId", "SortOrder", "AddedAt", "CreatedAt", "CreatedByUserId", "FollowsRule")
+                SELECT {collectionId}, item.title, last_item.position + item.ordinality::integer, {timestamp}, {timestamp}, {actorId},
+                       item.automatic
+                FROM unnest({write.Add}, {flags}) WITH ORDINALITY AS item(title, automatic, ordinality)
+                CROSS JOIN (SELECT COALESCE(MAX("SortOrder"), -1) AS position FROM romd."CollectionItems"
+                            WHERE "CollectionId" = {collectionId}) AS last_item
+                ORDER BY item.ordinality
+                """, ct);
+        }
+
+        // Rule-only edits also invalidate another curator's outstanding review.
+        var revision = Guid.NewGuid();
+        string? json = write.Rules.Filters.Count == 0 && write.Rules.Skipped.Count == 0
+            ? null : JsonSerializer.Serialize(write.Rules);
+        await context.Collections.Where(c => c.Id == collectionId).ExecuteUpdateAsync(setters => setters
+            .SetProperty(c => c.CatalogRulesJson, json).SetProperty(c => c.MembershipRevision, revision), ct);
+        return revision;
     }
 
-    public async Task AddItemStagedAsync(CollectionItem item, CancellationToken ct = default) =>
+    private Task CompactOrderAsync(int collectionId, CancellationToken ct) =>
+        context.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE romd."CollectionItems" i SET "SortOrder" = ranked.position
+            FROM (SELECT "Id", (row_number() OVER (ORDER BY "SortOrder", "Id") - 1)::integer AS position
+                  FROM romd."CollectionItems" WHERE "CollectionId" = {collectionId}) ranked
+            WHERE i."Id" = ranked."Id" AND i."SortOrder" <> ranked.position
+            """, ct);
+
+    private async Task SetRuleExceptionAsync(int collectionId, int titleId, bool skip, CancellationToken ct)
+    {
+        var row = await context.Collections.AsTracking()
+            .SingleOrDefaultAsync(c => c.Id == collectionId && c.CatalogRulesJson != null, ct);
+        if (row is null)
+            return;
+        var rules = CollectionEntity.ReadRules(row.CatalogRulesJson);
+        var skipped = skip ? rules.Skipped.Add(titleId) : rules.Skipped.Remove(titleId);
+        if (skipped != rules.Skipped)
+            row.CatalogRulesJson = JsonSerializer.Serialize(rules with { Skipped = skipped });
+    }
+
+    public async Task AddItemStagedAsync(CollectionItem item, CancellationToken ct = default)
+    {
+        await SetRuleExceptionAsync(item.CollectionId, item.TitleId, false, ct);
         await context.CollectionItems.AddAsync(CollectionItemEntity.FromDomain(item), ct);
+    }
 
     public async Task RemoveItemStagedAsync(int collectionId, int titleId, CancellationToken ct = default)
     {
         var entity = await FindItemForUpdateAsync(collectionId, titleId, ct);
-        if (entity is not null)
-            context.CollectionItems.Remove(entity);
+        if (entity is null)
+            return;
+        if (entity.FollowsRule)
+            await SetRuleExceptionAsync(collectionId, titleId, true, ct);
+        context.CollectionItems.Remove(entity);
     }
 
     public async Task UpdateItemNoteStagedAsync(CollectionItem item, CancellationToken ct = default)
     {
         var entity = await FindItemForUpdateAsync(item.CollectionId, item.TitleId, ct);
         if (entity is not null)
+        {
             entity.Note = item.Note;
+            if (item.Note is not null)
+                entity.FollowsRule = false;
+        }
     }
 
     public async Task ApplyItemOrderStagedAsync(

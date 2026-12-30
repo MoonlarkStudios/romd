@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text.Json;
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -10,10 +11,12 @@ using Romd.Admin.Application.Collections.Commands.RemoveTitle;
 using Romd.Admin.Application.Collections.Commands.ReorderItems;
 using Romd.Admin.Application.Collections.Commands.UpdateCollection;
 using Romd.Admin.Application.Collections.Commands.UpdateItemNote;
+using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
 using Romd.Application.Common.Ids;
 using Romd.Consumer.Application.Browse;
 using Romd.Contracts.Management.Collections;
 using Romd.Domain.Collections;
+using Romd.Domain.Libraries;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Romd.Persistence.ReferenceData;
@@ -37,6 +40,46 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
     private const int CollectionId = 30;
     private static readonly DateTimeOffset AddedAt = new(2026, 9, 1, 12, 0, 0, TimeSpan.Zero);
     private readonly PostgreSqlTestDatabase _database = PostgreSqlTestDatabase.Create();
+
+    [Fact]
+    public async Task BuildEdits_PinAnnotatedGamesAndRememberAutomaticRemovalsUntilReadded()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        await SeedAsync();
+        await using (var db = _database.CreateContext())
+        {
+            var rules = new CatalogRuleSet([new(10, null, false)], []);
+            var json = JsonSerializer.Serialize(rules);
+            await db.Collections.ExecuteUpdateAsync(set => set.SetProperty(c => c.CatalogRulesJson, json)
+                .SetProperty(c => c.IsSystem, false), ct);
+            await db.CollectionItems.ExecuteUpdateAsync(set => set.SetProperty(i => i.FollowsRule, true)
+                .SetProperty(i => i.Note, (string?)null), ct);
+        }
+
+        var (note, remove) = await InterleaveAsync(
+            (context, repository, token) => NoteHandler(context, repository)
+                .HandleAsync(new UpdateCollectionItemNoteCommand(CollectionId, 21, "Keep this one"), token),
+            (context, repository, token) => RemoveHandler(context, repository)
+                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 20), token),
+            ct);
+
+        note.IsError.ShouldBeFalse();
+        remove.IsError.ShouldBeFalse();
+        var after = await LoadAsync(ct);
+        after.Items.Single().Note.ShouldBe("Keep this one");
+        after.Items.Single().FollowsRule.ShouldBeFalse();
+        JsonSerializer.Deserialize<CatalogRuleSet>(after.CatalogRulesJson!)!.Skipped.ShouldBe([20]);
+
+        await using var context = _database.CreateContext();
+        var readded = await AddHandler(context, Repository(context))
+            .HandleAsync(new AddTitleToCollectionCommand(CollectionId, 20, null), ct);
+        readded.IsError.ShouldBeFalse();
+        var restored = await LoadAsync(ct);
+        restored.Items.Count.ShouldBe(2);
+        restored.Items.ShouldAllBe(item => !item.FollowsRule);
+        JsonSerializer.Deserialize<CatalogRuleSet>(restored.CatalogRulesJson!)!.Skipped.ShouldBeEmpty();
+    }
 
     [Fact]
     public async Task AddTitle_ConcurrentAddFromStaleSnapshot_PreservesBothAdditions()
@@ -596,8 +639,8 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         public Task<bool> LockForAppendStagedAsync(int collectionId, CancellationToken ct) =>
             inner.LockForAppendStagedAsync(collectionId, ct);
 
-        public Task<Guid> AppendStagedAsync(int collectionId, int[] titleIds, Guid actorId, DateTimeOffset now, CancellationToken ct) =>
-            inner.AppendStagedAsync(collectionId, titleIds, actorId, now, ct);
+        public Task<Guid> AppendStagedAsync(int collectionId, SelectionWrite write, Guid actorId, DateTimeOffset now, CancellationToken ct) =>
+            inner.AppendStagedAsync(collectionId, write, actorId, now, ct);
 
         public async Task<Collection?> LockForItemMutationStagedAsync(int collectionId, CancellationToken ct = default)
         {

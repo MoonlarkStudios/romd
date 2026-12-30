@@ -67,15 +67,19 @@ the existing selection directly.
   add a second system. Overlaps count once. A saved handpick or individual
   exclusion cannot be added again. A Live game supplied by another source
   can still be handpicked.
-- Choose a highlighted game to skip it. Open **skipped** in the bottom bar
-  to restore a game. Skipping here applies to this edit only. Choose a saved
-  handpick to remove that individual selection. It may still qualify through
-  a rule or collection.
+- **Add once** is the default for each filter. Choose **Keep updated** to
+  follow that system, genre or local file filter instead. Title and alias
+  searches are one-time choices. Clear the search to follow the remaining
+  filters. If all matches are already picked, use **Follow future matches**.
+- Choose a highlighted game to skip it. Use **skipped** in the bottom bar
+  to undo that choice. Skips on one-time matches last for this edit. A skip
+  on an ongoing match stays in effect across this library's ongoing filters.
+  Individual picks and other sources can still supply that game.
 - **Review changes** compares the selected titles against the saved draft
   and Live. Inspect a result such as **Above rating limit** to see those
   games and undo individual edits. The review shows the audience's rating
   settings. A hidden pick stays selected and can qualify later.
-- **Save to draft** saves one snapshot. Future matches are separate choices.
+- **Save to draft** saves the selections and any ongoing filters together.
   You can combine up to 32 filters, 1,000 manual edits and 1,000 skipped
   matches per save. The manual limit does not cap games captured by a filter.
   If the review changes, review again. If the saved selection or captured
@@ -84,6 +88,20 @@ the existing selection directly.
 A pick alone does not guarantee access. **Preview draft** shows how tracking,
 ratings, file policy and other limits affect the audience. Saving picks leaves
 the published games and shelves unchanged.
+
+### Manage ongoing filters
+
+In **Add games**, **Keeping updated** lists saved filters. A game must match
+all conditions in a filter. Matching any one filter is enough to join the
+draft. A game leaves when it stops matching unless another source or
+individual pick keeps it. **Automatic** shows games from ongoing filters.
+Select a game to skip it or use **Pin** to keep it as a handpick. **Skipped**
+lets you restore exceptions, including after you stop following a filter.
+Review the changes before saving. Publish separately to update Live.
+
+Handpicked libraries and the library builder can follow filters. For a
+library still using the original rules editor, switch to the builder and
+save before following filters. Existing individual picks stay pinned.
 
 ## Combine collections
 
@@ -117,7 +135,8 @@ draft. Review removals before publication.
 
 Existing rules and handpicks retain their behavior until you choose **Use
 library builder** and save. For an existing handpicked library, individual
-additions stay in place. Select collections and choose **Compare handpicks**.
+additions and ongoing filters stay in place. If the library has no ongoing
+filters, select collections and choose **Compare handpicks**.
 **Keep exact selection** follows shared games, keeps only unmatched picks
 as individual additions and excludes extras. It preserves the original
 selection at conversion time. Future collection edits can change the draft.

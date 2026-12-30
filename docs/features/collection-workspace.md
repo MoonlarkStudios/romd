@@ -18,13 +18,31 @@ availability. Add a page, choose **Add all … matching**, combine filters,
 or skip and restore individual games. **In collection** shows existing games.
 Use **Build** to remove or reorder them.
 
-**Review changes** shows the additions in title order. Review each affected
-library before choosing **Add to collection**. A shelf can gain games immediately
-where the audience already has Live access. A game source can change draft
-access, including losses in a library that excludes the collection. Select
-an outcome to inspect the games behind it. If review fails, retry before
-saving. The whole batch appends once, preserving existing positions and notes.
-No library is published and future matches are not added automatically.
+**Add once** adds today's matches. Choose **Keep updated** to remember a
+system, genre or local file filter. For example, select all SNES games and
+skip a title. That skip applies to all ongoing filters in this collection.
+Other collections and libraries keep their own choices. Use **Skipped** to
+restore it. Individual additions stay pinned.
+
+**Review changes** shows the impact on each library. A Live shelf can gain
+or lose games immediately where the audience already has access. A game
+source can change draft access, including losses in a library that excludes
+the collection. Choose an outcome to inspect the games behind it. Choose
+**Add to collection** for a one-time batch or **Save collection** for rule
+changes. New games append in title order. Existing order and notes stay
+intact. Publishing a library is a separate step.
+
+### Review future matches
+
+Open **Add games** again. **Keeping updated** shows the filters and counts.
+Choose **Select updates** to review arrivals and departures together. You
+can skip an addition or pin a departing game to keep it. Nothing changes on
+shared shelves until you save. **Stop following** also offers a review.
+A game covered by another filter stays in place.
+
+In **Automatic**, select a game to skip it or pin it individually. Adding
+a note in **Build** pins an automatic game. Removing an automatic game in
+**Build** records a skip. Adding it back clears the skip.
 
 ## Build the collection
 

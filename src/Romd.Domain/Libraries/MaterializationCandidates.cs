@@ -13,6 +13,8 @@ public sealed record TitleCandidates(
     IReadOnlyList<GameCandidate> Candidates,
     bool IsTracked)
 {
+    public bool HasLocalPayload { get; init; }
+    public string? CatalogGenre { get; init; }
     public IReadOnlyList<int> CollectionIds { get; init; } = [];
     public IReadOnlyList<LibraryInput> MatchedInputs { get; init; } = [];
     public IReadOnlyList<int> PublishedLibraryIds { get; init; } = [];

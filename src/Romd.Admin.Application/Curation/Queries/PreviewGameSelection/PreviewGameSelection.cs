@@ -7,13 +7,16 @@ using Romd.Application.Common.Ids;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Application.Common.Security;
 using Romd.Contracts.Management.Libraries;
+using Romd.Domain.Libraries;
+using LibraryConfiguration = Romd.Domain.Libraries.LibraryConfiguration;
 
 namespace Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
 
-public sealed record SelectionFilter(string MatchKey, string? Query, int? SystemId, string? Genre, bool LocalFilesOnly);
+public sealed record SelectionFilter(string MatchKey, string? Query, int? SystemId, string? Genre, bool LocalFilesOnly, bool KeepUpdated);
 
 public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetId, string Revision, SelectionFilter[] Filters,
-    int[] Add, int[] Remove, int[] Except, bool Review, int[] Visible, int? AudienceId, string? Outcome, string? Cursor)
+    int[] Add, int[] Remove, int[] Except, int[] Skip, int[] Restore, int[] Pin, bool Sync, string? StopKey,
+    bool Review, int[] Visible, int? AudienceId, string? Outcome, string? Cursor)
 {
     public static Error Changed() => Error.Conflict("Selection.Changed",
         "The selection or audience changed. Review again before saving.");
@@ -43,6 +46,12 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
             request.Outcome is { Length: > 100 } || request.Outcome is not null && request.AudienceId is null)
             return Error.Validation("Selection.Invalid", "Check the destination, selected games and exceptions.");
 
+        var edit = selection.Rules ?? new GameRuleEdit([], [], []);
+        if (!Decode(edit.Skip, 1000, out var skip) || !Decode(edit.Restore, 1000, out var restore) ||
+            !Decode(edit.Pin, 1000, out var pin) || edit.StopKey is not null and not { Length: 32 } ||
+            skip.Intersect(pin).Any() || edit.Sync && selection.Target != GameSelectionTarget.Collection)
+            return Error.Validation("Selection.InvalidRules", "Check the changes to saved rules.");
+
         int? audience = null;
         if (request.AudienceId is not null)
         {
@@ -57,17 +66,29 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
             if (f is null || f.MatchKey is not { Length: 32 } || f.Query is { Length: > 200 } ||
                 f.Genre is { Length: 0 or > 200 } || f.SystemKey is { Length: 0 or > 200 })
                 return Error.Validation("Selection.InvalidFilter", "Choose a valid catalog filter.");
+            if (f.KeepUpdated && (!string.IsNullOrWhiteSpace(f.Query) || f.Genre is not null && string.IsNullOrWhiteSpace(f.Genre)))
+                return Error.Validation("Selection.Search", "Clear title search before creating a rule.");
             int? system = f.SystemKey is null ? null : await catalog.ResolveSystemIdAsync(f.SystemKey, ct);
             if (f.SystemKey is not null && system is null)
                 return Error.Validation("Selection.InvalidSystem", "Choose a known system.");
-            filters.Add(new(f.MatchKey, f.Query, system, f.Genre, f.LocalFilesOnly));
+            filters.Add(new(f.MatchKey, f.Query, system, f.Genre, f.LocalFilesOnly, f.KeepUpdated));
         }
         return new SelectionInput(actorId, selection.Target == GameSelectionTarget.Collection, id, selection.Revision,
-            filters.ToArray(), add, remove, except, request.Review, visible, audience, request.Outcome, request.Cursor);
+            filters.ToArray(), add, remove, except, skip, restore, pin, edit.Sync, edit.StopKey,
+            request.Review, visible, audience, request.Outcome, request.Cursor);
     }
 }
 
-public sealed record SelectionPlan(GameSelectionPreview Preview, int[] Add, int[] Remove);
+public sealed record SelectionWrite(int[] Add, int[] Remove, int[] Automatic, int[] Pin, CatalogRuleSet Rules)
+{
+    public LibraryConfiguration Apply(LibraryConfiguration saved) => saved with
+    {
+        CatalogRules = Rules,
+        IncludeTitleIds = [.. saved.IncludeTitleIds.Except(Remove), .. Add.Except(Automatic), .. Pin]
+    };
+}
+
+public sealed record SelectionPlan(GameSelectionPreview Preview, SelectionWrite Write);
 
 public sealed record PreviewGameSelectionQuery(PreviewGameSelectionRequest Request) : IQuery<GameSelectionPreview>;
 

@@ -108,7 +108,9 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                     return PicksChanged();
 
                 var previous = library.Configuration;
-                var configuration = command.Configuration ?? previous;
+                // Catalog rules are edited only by the reviewed picker. A settings
+                // edit must preserve the current server-owned filters and exceptions.
+                var configuration = (command.Configuration ?? previous) with { CatalogRules = previous.CatalogRules };
                 if (configuration.Inputs().Any() && !await libraryRepository.CanUseInputsAsync(command.LibraryId, configuration, token))
                     return LibraryErrors.SourceUnavailable();
 

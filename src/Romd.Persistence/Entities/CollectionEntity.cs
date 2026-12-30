@@ -1,12 +1,15 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Romd.Domain.Collections;
+using Romd.Domain.Libraries;
+using System.Text.Json;
 using Romd.Persistence.Configuration;
 
 namespace Romd.Persistence.Entities;
 
 public sealed class CollectionEntity : EntityBase, IEditableEntity
 {
+    public string? CatalogRulesJson { get; set; }
     public Guid MembershipRevision { get; set; }
     public string Name { get; set; } = null!;
     public string? Description { get; set; }
@@ -59,6 +62,14 @@ public sealed class CollectionEntity : EntityBase, IEditableEntity
             .WithOne()
             .HasForeignKey(i => i.CollectionId)
             .OnDelete(DeleteBehavior.Cascade);
+    }
+
+    internal static CatalogRuleSet ReadRules(string? json)
+    {
+        if (json is null)
+            return CatalogRuleSet.Empty;
+        var rules = JsonSerializer.Deserialize<CatalogRuleSet>(json);
+        return rules is not null && rules.IsValid() ? rules : throw new InvalidDataException("Invalid collection rules.");
     }
 
     public Collection ToDomain() =>

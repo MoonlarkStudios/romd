@@ -199,7 +199,12 @@ collection therefore serialize, and each decides from committed state. The
 callback then stages one purpose-specific write: insert one item, delete one
 item and compact the remaining order, set one note, or apply an ordering. None
 of these writes deletes or recreates items absent from a snapshot, and none
-writes collection details. Concurrent semantics:
+writes collection details. Removing an automatic item saves a rule exception,
+adding a skipped item clears its exception and saving a note pins the item.
+The [reviewed selection](library-publication.md#reviewed-catalog-selections)
+batch takes the same lock and removes only automatic items without notes.
+
+Concurrent operations have these outcomes.
 
 | Overlap | Outcome |
 | --- | --- |
@@ -209,7 +214,7 @@ writes collection details. Concurrent semantics:
 | Remove of an already-removed title | `Collections.TitleNotInCollection` (404); nothing is written. |
 | Note on a removed title | `Collections.TitleNotInCollection` (404); nothing is written. |
 | Reorder whose title set differs from current membership | Rejected with `Collections.ReorderMismatch` (400) and nothing is written. Orderings are not merged; the client reloads and reorders. |
-| Note and reorder | Both persist: a note write changes only `Note`, an ordering only `SortOrder`. |
+| Note and reorder | Both persist. A note pins the item and updates `Note`. Ordering changes only `SortOrder`. |
 | Item mutation and details edit | Both persist. The row lock serializes them, and neither writes the other's columns. |
 
 Item IDs, `AddedAt` and unrelated notes are preserved. Business errors,

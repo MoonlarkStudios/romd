@@ -289,6 +289,129 @@ function mockEssentialsFixture(stage: EssentialsStage, id = 'B') {
 }
 
 describe('Collections', () => {
+  it('reviews a saved filter against shelves and drafts and pins a departing game', async () => {
+    const system = {
+      key: 'snes',
+      name: 'SNES',
+      compactLabel: 'SNES',
+    };
+    const item = {
+      id: 'star',
+      name: 'Star',
+      system,
+      isPicked: true,
+      isAutomatic: true,
+    };
+    vi.mocked(listCollectionPicks).mockResolvedValue({
+      data: {
+        name: 'Essential RPGs',
+        revision: 'membership',
+        pickedCount: 3,
+        automaticCount: 2,
+        matchKey: 'capture',
+        matchCount: 0,
+        availableCount: 0,
+        pendingAddCount: 2,
+        pendingRemoveCount: 1,
+        rules: [
+          {
+            system,
+            key: 'rule',
+            localFilesOnly: false,
+            matchCount: 3,
+          },
+        ],
+        titles: finalPage([]),
+      },
+    } as never);
+    vi.mocked(previewGameSelection).mockImplementation(async ({ body }) => {
+      const pinned = body.selection.rules?.pin.includes('star');
+      const losses = pinned ? 0 : 1;
+      return {
+        data: {
+          visibleMatches: [],
+          addCount: 2,
+          removeCount: losses,
+          reviewKey: pinned ? 'pinned' : 'current',
+          items: finalPage([
+            {
+              ...item,
+              removing: !pinned,
+              ruleAction: pinned ? 'Pin' : 'Leaving',
+            },
+          ]),
+          audiences: [
+            {
+              id: 'family',
+              name: 'Household',
+              isShelf: true,
+              isSource: true,
+              shelfAdditions: 1,
+              shelfRemovals: losses,
+              draftGains: 2,
+              draftLosses: losses,
+              gainsVsLive: 2,
+              lossesVsLive: losses,
+              outcomes: [
+                {
+                  reason: 'Eligible',
+                  count: 3,
+                },
+              ],
+            },
+          ],
+        },
+      } as never;
+    });
+    vi.mocked(applyGameSelection).mockResolvedValue({
+      data: {
+        pickedCount: 5,
+      },
+    } as never);
+    renderCollection('/collections/rpgs?tab=picks');
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Select updates (+2 / −1)',
+      }),
+    );
+    await screen.findByText('2 to add · 1 to remove');
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Review changes',
+      }),
+    );
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText('Live shelf +1 / −1 now')).toBeVisible();
+    expect(dialog.getByText(/Draft access · .*−1/)).toBeVisible();
+    fireEvent.click(
+      dialog.getByRole('button', {
+        name: 'Pin Star',
+      }),
+    );
+    expect(await dialog.findByText('Live shelf +1 now')).toBeVisible();
+    expect(dialog.getByText(/Pinned games stay/)).toBeVisible();
+    fireEvent.click(
+      dialog.getByRole('button', {
+        name: 'Save collection',
+      }),
+    );
+    await screen.findByText(/Collection saved · Rules updated/);
+    expect(vi.mocked(applyGameSelection).mock.calls[0][0].body).toMatchObject({
+      reviewKey: 'pinned',
+      selection: {
+        target: 'Collection',
+        targetId: 'rpgs',
+        rules: {
+          pin: [
+            'star',
+          ],
+          sync: true,
+        },
+      },
+    });
+    expect(mockGetCollectionDetail).not.toHaveBeenCalled();
+  });
+
   it('opens bulk picks without loading every item and reviews shelf gains separately from draft losses', async () => {
     const item = {
       id: 'star',

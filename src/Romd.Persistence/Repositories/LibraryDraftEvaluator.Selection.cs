@@ -30,37 +30,23 @@ public sealed partial class LibraryDraftEvaluator
             return SelectionInput.Changed();
         var versions = await BrowseVersionsAsync(ct);
         var observation = KeysetCursor.Fingerprint(destination.Revision, versions);
-        var picked = destination.Picked;
-        var excluded = destination.Excluded;
-        var matches = new HashSet<int>();
-        foreach (var filter in input.Filters)
-        {
-            var ids = await FilteredTitles(filter.Query, filter.SystemId, filter.Genre, filter.LocalFilesOnly)
-                .Where(t => !picked.Contains(t.Id) && !excluded.Contains(t.Id))
-                .Select(t => t.Id).ToArrayAsync(ct);
-            if (CaptureKey(input.TargetId, input.IsCollection, observation, filter.Query, filter.SystemId,
-                    filter.Genre, filter.LocalFilesOnly, ids.Length) != filter.MatchKey)
-                return Error.Conflict("Selection.FilterChanged", "Catalog matches changed. Clear the selection and choose the filters again.");
-            matches.UnionWith(ids);
-        }
-
-        if (input.Add.Intersect(picked).Any() || input.Add.Intersect(excluded).Any() ||
-            input.Remove.Except(picked).Any() || input.Except.Except(matches).Any())
-            return SelectionInput.Changed();
-        var visible = input.Visible.Where(matches.Contains).Select(IdCoder.Encode).ToArray();
-        var additions = matches.Union(input.Add).Except(input.Except).ToHashSet();
-        var selected = additions.Concat(input.Remove).ToArray();
+        var resolution = await ResolveChangesAsync(input, destination, observation, ct);
+        if (resolution.IsError)
+            return resolution.Errors;
+        var changes = resolution.Value;
+        var write = changes.Write;
+        int[] selected = changes.Selected;
+        var visible = input.Visible.Where(changes.Matches.Contains).Select(IdCoder.Encode).ToArray();
         if (!input.Review)
-            return new SelectionPlan(new(additions.Count, input.Remove.Length, input.Except.Length, visible, [],
-                new Page<GameSelectionItem> { Items = [], HasNextPage = false }, null), [], []);
+            return new SelectionPlan(new(write.Add.Length, write.Remove.Length, input.Except.Length, visible, [],
+                new Page<GameSelectionItem> { Items = [], HasNextPage = false }, null, changes.SavedSkips,
+                input.Pin.Length, input.Restore.Length), write);
 
-        if (selected.Length == 0)
-            return Error.Validation("Selection.Empty", "Select games to review.");
         var ordered = await context.Titles.Where(t => selected.Contains(t.Id))
             .OrderBy(t => t.Name).ThenBy(t => t.Id).Select(t => t.Id).ToArrayAsync(ct);
         if (ordered.Length != selected.Length)
             return SelectionInput.Changed();
-        var add = ordered.Where(additions.Contains).ToArray();
+        write = write with { Add = ordered.Where(changes.Additions.Contains).ToArray() };
         var audiences = new List<GameSelectionAudience>();
         var signatures = new List<string>();
         Dictionary<int, string>? reasons = null;
@@ -73,7 +59,7 @@ public sealed partial class LibraryDraftEvaluator
         }
         foreach (var (library, shelf, source) in targets)
         {
-            var impact = await SelectionImpactAsync(library, input, ordered, add, shelf, source, ct);
+            var impact = await SelectionImpactAsync(library, input, ordered, write, shelf, source, ct);
             if (impact.IsError)
                 return impact.Errors;
             audiences.Add(impact.Value.Audience);
@@ -86,9 +72,10 @@ public sealed partial class LibraryDraftEvaluator
             return SelectionInput.Changed();
 
         // Recompute this receipt at apply, including per-game outcomes, not just aggregate counts.
-        var key = KeysetCursor.Fingerprint("review.v1", input.ActorId, input.TargetId, input.IsCollection,
-            observation, destination.Name, picked, excluded, input.Filters, input.Add, input.Remove, input.Except,
-            ordered, signatures);
+        var key = KeysetCursor.Fingerprint("review.v2", input.ActorId, input.TargetId, input.IsCollection,
+            observation, destination.Name, destination.Picked, destination.Excluded, destination.Automatic,
+            input.Filters, input.Add, input.Remove, input.Except, input.Skip, input.Pin, input.Restore,
+            input.StopKey, input.Sync, write, ordered, signatures);
         var fingerprint = KeysetCursor.Fingerprint(key, input.AudienceId, input.Outcome);
         var cursor = KeysetCursor.Decode<IntegerPosition>(input.Cursor, fingerprint, p => p.IsValid);
         if (cursor.IsError)
@@ -113,12 +100,13 @@ public sealed partial class LibraryDraftEvaluator
         {
             Items = pageIds.Select(id => new GameSelectionItem(IdCoder.Encode(id), rows[id].Name,
                 systems[rows[id].PlatformId].ToContract(), covers.GetValueOrDefault(id),
-                !additions.Contains(id), matches.Contains(id), reasons?.GetValueOrDefault(id))).ToArray(),
+                changes.Removals.Contains(id), changes.Matches.Contains(id), reasons?.GetValueOrDefault(id),
+                changes.Actions.GetValueOrDefault(id))).ToArray(),
             HasNextPage = more,
             NextCursor = more ? KeysetCursor.Encode(new IntegerPosition(pageIds[^1]), fingerprint) : null
         };
-        return new SelectionPlan(new(add.Length, input.Remove.Length, input.Except.Length, visible, audiences, page, key),
-            add, input.Remove);
+        return new SelectionPlan(new(write.Add.Length, write.Remove.Length, input.Except.Length, visible, audiences,
+            page, key, changes.SavedSkips, input.Pin.Length, input.Restore.Length), write);
     }
 
     private async Task<List<(Library Library, bool Shelf, bool Source)>> AffectedAudiencesAsync(
@@ -152,40 +140,44 @@ public sealed partial class LibraryDraftEvaluator
     private sealed record SelectionImpact(GameSelectionAudience Audience, Dictionary<int, string> Reasons, string Signature);
 
     private async Task<ErrorOr<SelectionImpact>> SelectionImpactAsync(Library library, SelectionInput input,
-        int[] selected, int[] add, bool shelf, bool source, CancellationToken ct)
+        int[] selected, SelectionWrite write, bool shelf, bool source, CancellationToken ct)
     {
         if (!library.HasValidConfiguration)
             return Error.Conflict("Selection.InvalidAudience", $"Repair the settings for {library.Name} before saving.");
         var live = (await PublishedTitles(library).Where(t => selected.Contains(t.TitleId))
             .Select(t => t.TitleId).ToArrayAsync(ct)).ToHashSet();
+        var entering = write.Add.ToHashSet();
+        var leaving = write.Remove.ToHashSet();
+        int shelfAdditions = shelf ? live.Count(entering.Contains) : 0;
+        int shelfRemovals = shelf ? live.Count(leaving.Contains) : 0;
         if (!source)
         {
-            // A placement never grants access. Its immediate effect depends only on
-            // published owned titles, even if the saved draft has since changed.
-            var placement = selected.ToDictionary(id => id, id => live.Contains(id) ? "OnShelf" : "OutsideLive");
-            var summary = new GameSelectionAudience(IdCoder.Encode(library.Id), library.Name, true, live.Count, false,
-                0, 0, 0, 0, OutcomeGroups(placement), null);
+            var placement = selected.ToDictionary(id => id, id =>
+                !live.Contains(id) ? "OutsideLive" : leaving.Contains(id) ? "LeavingShelf" :
+                entering.Contains(id) ? "OnShelf" : "UnchangedShelf");
+            var summary = new GameSelectionAudience(IdCoder.Encode(library.Id), library.Name, true, shelfAdditions, false,
+                0, 0, 0, 0, OutcomeGroups(placement), null, shelfRemovals);
             return new SelectionImpact(summary, placement,
                 KeysetCursor.Fingerprint(summary, library.MaterializationGeneration, live.Order()));
         }
         var saved = library.Configuration;
-        var proposed = input.IsCollection ? saved : saved with
-        {
-            IncludeTitleIds = [.. saved.IncludeTitleIds.Except(input.Remove), .. add]
-        };
+        var proposed = input.IsCollection ? saved : write.Apply(saved);
         var plan = await LibrarySourcePlan.ResolveAsync(context, library.Id, saved, ct);
         if (plan is null)
             return LibraryErrors.SourceUnavailable();
-        var change = input.IsCollection ? new CollectionChange(input.TargetId, add, true) : null;
+        // A reviewed refresh can both add and remove. Apply the delta per title.
+        var include = new CollectionChange(input.TargetId, write.Add, true);
+        var exclude = new CollectionChange(input.TargetId, write.Remove, false);
         var reasons = new Dictionary<int, string>();
         int gains = 0, losses = 0, gainsVsLive = 0, lossesVsLive = 0;
         var before = new HashSet<int>();
-        await foreach (var batch in ReadPreviewBatchesAsync(saved, proposed, plan, plan, false, change, ct, selected))
+        await foreach (var batch in ReadPreviewBatchesAsync(saved, proposed, plan, plan, false, null, ct, selected))
         {
             var games = await dataProvider.GetPreviewGamesAsync(batch.Select(r => r.Id).ToArray(), ct);
             var facts = batch.Select(t => t.Metadata with { Candidates = games.GetValueOrDefault(t.Id) ?? [] }).ToArray();
             var current = facts.Select(t => plan.Apply(t)).ToArray();
-            var next = change is null ? current : facts.Select(t => plan.Apply(ChangeMembership(t, change))).ToArray();
+            var next = !input.IsCollection ? current : facts.Select(t => plan.Apply(ChangeMembership(t,
+                entering.Contains(t.TitleId) ? include : leaving.Contains(t.TitleId) ? exclude : null))).ToArray();
             before.UnionWith(MaterializedLibraryProjectionBuilder.Build(library.Id, current, saved)
                 .Titles.Where(t => t.IsOwned).Select(t => t.TitleId));
             var after = MaterializedLibraryProjectionBuilder.Build(library.Id, next, proposed)
@@ -210,8 +202,8 @@ public sealed partial class LibraryDraftEvaluator
         if (reasons.Count != selected.Length)
             return SelectionInput.Changed();
         var audience = new GameSelectionAudience(IdCoder.Encode(library.Id), library.Name, shelf,
-            shelf ? live.Count : 0, source, gains, losses, gainsVsLive, lossesVsLive, OutcomeGroups(reasons),
-            saved.ContentRatingPolicy.ToContract());
+            shelfAdditions, source, gains, losses, gainsVsLive, lossesVsLive, OutcomeGroups(reasons),
+            saved.ContentRatingPolicy.ToContract(), shelfRemovals);
         var signature = KeysetCursor.Fingerprint(audience, library.MaterializationRevision, library.MaterializationGeneration,
             plan.Inputs, live.Order(), before.Order(), reasons.OrderBy(r => r.Key));
         return new SelectionImpact(audience, reasons, signature);

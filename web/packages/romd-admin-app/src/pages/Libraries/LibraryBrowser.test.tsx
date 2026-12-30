@@ -115,6 +115,9 @@ beforeEach(() => {
           addCount: count,
           removeCount: selection.remove.length,
           exceptionCount: selection.except.length,
+          savedSkips: selection.filters.some((f: { keepUpdated?: boolean }) => f.keepUpdated)
+            ? selection.except.length
+            : 0,
           visibleMatches: visibleIds,
           reviewKey: review ? 'checked' : null,
           items: {
@@ -548,6 +551,104 @@ it('goes straight from Live to a bounded catalog and reviews only edits across f
   expect(api.getLibrary).not.toHaveBeenCalled();
   expect(api.previewLibraryConfiguration).not.toHaveBeenCalled();
   expect(api.getTitle).not.toHaveBeenCalled();
+});
+
+it('turns an all-matching selection into an ongoing filter without losing a skip or bypassing ratings', async () => {
+  api.listLibraryPicks.mockResolvedValue(
+    picks([
+      'Solar',
+      'Moon',
+    ]),
+  );
+  api.applyGameSelection.mockResolvedValue({
+    data: {
+      pickedCount: 30000,
+    },
+  });
+  open('&tab=picks&systemKey=snes');
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Add all 1,842 matching',
+    }),
+  );
+  await screen.findByText('1,842 to add');
+  expect(
+    screen.getByRole('radio', {
+      name: 'Add once',
+    }),
+  ).toBeChecked();
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: /Undo Solar/,
+    }),
+  );
+  fireEvent.click(screen.getByText('Keep updated'));
+  await screen.findByText('1,841 to add');
+  expect(screen.getByText(/Future matches join Draft/)).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Review changes',
+    }),
+  );
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(await dialog.findByText(/1 skipped across ongoing filters/)).toBeVisible();
+  expect(
+    dialog.getByRole('button', {
+      name: /Above rating limit/,
+    }),
+  ).toBeVisible();
+  fireEvent.click(
+    dialog.getByRole('button', {
+      name: 'Save to draft',
+    }),
+  );
+  await screen.findByText(/Draft saved · Rules updated/);
+  expect(api.applyGameSelection.mock.calls[0][0].body).toMatchObject({
+    reviewKey: 'checked',
+    selection: {
+      filters: [
+        {
+          systemKey: 'snes',
+          keepUpdated: true,
+        },
+      ],
+      except: [
+        'Solar',
+      ],
+      add: [],
+      remove: [],
+    },
+  });
+});
+
+it('can follow a filtered system with no new games yet', async () => {
+  const empty = picks([], true);
+  empty.data.matchCount = 0;
+  api.listLibraryPicks.mockResolvedValue(empty);
+  open('&tab=picks&systemKey=snes');
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Follow future matches',
+    }),
+  );
+  expect(
+    screen.getByRole('radio', {
+      name: 'Keep updated',
+    }),
+  ).toBeChecked();
+  expect(
+    screen.getByRole('radio', {
+      name: 'Add once',
+    }),
+  ).toBeDisabled();
+  await waitFor(() =>
+    expect(api.previewGameSelection.mock.calls.at(-1)?.[0].body.selection.filters).toMatchObject([
+      {
+        systemKey: 'snes',
+        keepUpdated: true,
+      },
+    ]),
+  );
 });
 
 it('captures a whole system, skips and restores games and saves only the reviewed filter and exceptions', async () => {

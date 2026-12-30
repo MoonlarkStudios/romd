@@ -854,6 +854,14 @@ export type FacetItem = {
     count: number;
 };
 
+export type GameRuleEdit = {
+    skip: Array<string>;
+    restore: Array<string>;
+    pin: Array<string>;
+    sync?: boolean;
+    stopKey?: null | string;
+};
+
 export type GameSelection = {
     target: GameSelectionTarget;
     targetId: string;
@@ -862,6 +870,7 @@ export type GameSelection = {
     add: Array<string>;
     remove: Array<string>;
     except: Array<string>;
+    rules?: null | GameRuleEdit;
 };
 
 export type GameSelectionAudience = {
@@ -876,6 +885,7 @@ export type GameSelectionAudience = {
     lossesVsLive: number;
     outcomes: Array<GameSelectionOutcome>;
     ratings: null | ContentRatingPolicy;
+    shelfRemovals?: number;
 };
 
 export type GameSelectionFilter = {
@@ -884,6 +894,7 @@ export type GameSelectionFilter = {
     systemKey: null | string;
     genre: null | string;
     localFilesOnly: boolean;
+    keepUpdated?: boolean;
 };
 
 export type GameSelectionItem = {
@@ -894,6 +905,7 @@ export type GameSelectionItem = {
     removing: boolean;
     matched: boolean;
     reason: null | string;
+    ruleAction?: null | string;
 };
 
 export type GameSelectionOutcome = {
@@ -909,6 +921,9 @@ export type GameSelectionPreview = {
     audiences: Array<GameSelectionAudience>;
     items: PageOfGameSelectionItem;
     reviewKey: null | string;
+    savedSkips?: number;
+    pinCount?: number;
+    restoreCount?: number;
 };
 
 export type GameSelectionTarget = 'Library' | 'Collection';
@@ -1320,6 +1335,7 @@ export type Library = {
     name: string;
     collectionIds?: null | Array<string>;
     configuration?: null | LibraryConfiguration;
+    catalogRuleCount?: number;
     configurationState: string;
     configurationError?: null | string;
     starterSetupComplete?: null | boolean;
@@ -1522,6 +1538,8 @@ export type LibraryPickGame = {
     isLive: boolean;
     isPicked: boolean;
     isExcluded: boolean;
+    isAutomatic?: boolean;
+    isSkipped?: boolean;
 };
 
 export type LibraryPickPage = {
@@ -1535,9 +1553,14 @@ export type LibraryPickPage = {
     matchCount: number;
     availableCount: number;
     matchKey: string;
+    rules: Array<SavedGameRule>;
+    automaticCount: number;
+    skippedCount: number;
+    pendingAddCount: number;
+    pendingRemoveCount: number;
 };
 
-export type LibraryPickScope = 'Available' | 'Picked' | 'All';
+export type LibraryPickScope = 'Available' | 'Picked' | 'All' | 'Automatic' | 'Skipped';
 
 export type LibraryPickSummary = {
     revision: string;
@@ -2642,6 +2665,14 @@ export type SavedArtwork = {
     sourcePageUrl: null | string;
     mediaIds: Array<string>;
     artwork: ResolvedArtwork;
+};
+
+export type SavedGameRule = {
+    key: string;
+    system: null | SystemSummary;
+    genre: null | string;
+    localFilesOnly: boolean;
+    matchCount: number;
 };
 
 export type ServerBuild = {

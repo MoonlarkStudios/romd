@@ -10,6 +10,7 @@ public sealed class CollectionItemEntity : EntityBase, ICreatableEntity
     public int CollectionId { get; set; }
     public int TitleId { get; set; }
     public int SortOrder { get; set; }
+    public bool FollowsRule { get; set; }
     public string? Note { get; set; }
     public DateTimeOffset AddedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -19,6 +20,7 @@ public sealed class CollectionItemEntity : EntityBase, ICreatableEntity
     {
         builder.ConfigureEntity("CollectionItems");
 
+        builder.Property(i => i.FollowsRule).HasDefaultValue(false);
         builder.Property(i => i.Note)
             .HasMaxLength(500);
 

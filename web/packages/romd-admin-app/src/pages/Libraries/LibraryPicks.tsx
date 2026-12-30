@@ -22,6 +22,7 @@ import {
   IconChevronRight,
   IconDeviceGamepad2,
   IconMinus,
+  IconPin,
   IconPlus,
 } from '@tabler/icons-react';
 import { useEffect, useRef } from 'react';
@@ -36,6 +37,7 @@ import { ChangeTray } from './GameSelectionReview';
 import workspace from './Libraries.module.css';
 import classes from './LibraryPicks.module.css';
 import { previewPath } from './libraryNavigation';
+import { RuleChoices, SavedRules } from './SelectionRules';
 import {
   type LibraryPicksState,
   pickLimit,
@@ -132,135 +134,179 @@ function facts(game: LibraryPickGame) {
 
 function GameTile({ browser, game }: { browser: LibraryPicksState; game: LibraryPickGame }) {
   const changed = browser.staged(game);
-  const member = browser.collection && game.isPicked;
+  const member = browser.collection && game.isPicked && !game.isAutomatic;
+  const pinned = browser.pins.includes(game.id);
   const skipped = browser.exceptions.some((x) => x.id === game.id);
-  const blocked = game.isExcluded && !game.isPicked;
+  const blocked = game.isExcluded && !game.isPicked && !game.isSkipped;
   const action = member
     ? 'In collection'
     : skipped
       ? 'Restore'
       : changed
         ? 'Undo'
-        : blocked
-          ? 'Excluded'
-          : game.isPicked
-            ? 'Remove'
-            : 'Add';
-  const Icon = changed
-    ? game.isPicked
+        : game.isAutomatic
+          ? 'Skip'
+          : game.isSkipped
+            ? 'Restore to rules'
+            : blocked
+              ? 'Excluded'
+              : game.isPicked
+                ? 'Remove'
+                : 'Add';
+  const removing = changed && !pinned && (game.isAutomatic || game.isPicked);
+  const Icon = pinned
+    ? IconPin
+    : removing
       ? IconMinus
-      : IconCheck
-    : game.isPicked
-      ? IconCheck
-      : IconPlus;
-  const state = changed ? (game.isPicked ? 'remove' : 'add') : game.isPicked ? 'picked' : undefined;
+      : changed || game.isPicked || game.isAutomatic
+        ? IconCheck
+        : IconPlus;
+  const state = changed
+    ? removing
+      ? 'remove'
+      : 'add'
+    : game.isAutomatic
+      ? 'automatic'
+      : game.isPicked
+        ? 'picked'
+        : undefined;
   const status = member
     ? 'In collection'
     : skipped
       ? 'Skipped'
-      : changed
-        ? game.isPicked
-          ? 'Removing'
-          : 'Adding'
-        : blocked
-          ? 'Excluded'
-          : game.isPicked
-            ? 'Picked'
-            : game.isLive
-              ? 'Live'
-              : undefined;
+      : pinned
+        ? 'Pinning'
+        : changed
+          ? game.isAutomatic
+            ? 'Skipping'
+            : game.isSkipped
+              ? 'Restoring'
+              : removing
+                ? 'Removing'
+                : 'Adding'
+          : game.isAutomatic
+            ? 'Automatic'
+            : game.isSkipped
+              ? 'Skipped'
+              : blocked
+                ? 'Excluded'
+                : game.isPicked
+                  ? 'Picked'
+                  : game.isLive
+                    ? 'Live'
+                    : undefined;
+  const locked =
+    browser.checking ||
+    !!browser.matchError ||
+    browser.save.isPending ||
+    browser.stale ||
+    browser.updating;
   return (
-    <UnstyledButton
-      className={classes.game}
-      data-state={state}
-      aria-pressed={changed}
-      aria-label={`${action} ${game.name}, ${facts(game)}`}
-      title={blocked ? 'Excluded by game access' : `${action} ${game.name}`}
-      disabled={
-        blocked ||
-        member ||
-        browser.checking ||
-        !!browser.matchError ||
-        browser.save.isPending ||
-        browser.stale ||
-        (!changed && !skipped && browser.changes.length >= pickLimit) ||
-        (changed && browser.exceptions.length >= pickLimit && !game.isPicked)
-      }
-      onClick={() =>
-        browser.stage(
-          [
-            game,
-          ],
-          changed,
-        )
-      }
-    >
-      <span className={classes.frame}>
-        <span className={classes.art}>
-          {game.coverUrl ? (
-            <GameCover
-              className={classes.cover}
-              url={game.coverUrl}
-            />
-          ) : (
-            <span className={classes.placeholder}>
-              <IconDeviceGamepad2
-                size={30}
-                stroke={1.4}
+    <div className={classes.cell}>
+      <UnstyledButton
+        className={classes.game}
+        data-state={state}
+        aria-pressed={changed}
+        aria-label={`${action} ${game.name}, ${facts(game)}`}
+        title={blocked ? 'Excluded by game access' : `${action} ${game.name}`}
+        disabled={
+          blocked ||
+          member ||
+          locked ||
+          (!changed && !skipped && browser.changes.length >= pickLimit) ||
+          (changed && browser.exceptions.length >= pickLimit && !game.isPicked)
+        }
+        onClick={() =>
+          browser.stage(
+            [
+              game,
+            ],
+            changed,
+          )
+        }
+      >
+        <span className={classes.frame}>
+          <span className={classes.art}>
+            {game.coverUrl ? (
+              <GameCover
+                className={classes.cover}
+                url={game.coverUrl}
               />
-              <span>{game.name}</span>
-            </span>
-          )}
-        </span>
-        {status && <span className={classes.status}>{status}</span>}
-        {!blocked && !member && (
-          <span className={classes.indicator}>
-            {state === 'picked' && (
-              <IconMinus
-                className={classes.minus}
+            ) : (
+              <span className={classes.placeholder}>
+                <IconDeviceGamepad2
+                  size={30}
+                  stroke={1.4}
+                />
+                <span>{game.name}</span>
+              </span>
+            )}
+          </span>
+          {status && <span className={classes.status}>{status}</span>}
+          {!blocked && !member && (
+            <span className={classes.indicator}>
+              {state === 'picked' && (
+                <IconMinus
+                  className={classes.minus}
+                  size={17}
+                  stroke={2.5}
+                />
+              )}
+              <Icon
+                className={classes.check}
                 size={17}
                 stroke={2.5}
               />
-            )}
-            <Icon
-              className={classes.check}
-              size={17}
-              stroke={2.5}
-            />
-          </span>
-        )}
-      </span>
-      <span className={classes.description}>
-        <Text
-          component="span"
-          size="sm"
-          fw={650}
-          lineClamp={2}
+            </span>
+          )}
+        </span>
+        <span className={classes.description}>
+          <Text
+            component="span"
+            size="sm"
+            fw={650}
+            lineClamp={2}
+          >
+            {game.name}
+          </Text>
+          <Text
+            component="span"
+            size="xs"
+            c="dimmed"
+            lineClamp={1}
+          >
+            {facts(game)}
+          </Text>
+          <Text
+            component="span"
+            size="xs"
+            c="dimmed"
+          >
+            {[
+              !game.isTracked && 'Untracked',
+              !game.hasLocalFiles && !game.isLive && 'No local files',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </Text>
+        </span>
+      </UnstyledButton>
+      {game.isAutomatic && (
+        <ActionIcon
+          className={classes.pin}
+          variant="default"
+          disabled={
+            locked || (!pinned && browser.changes.length + browser.pins.length >= pickLimit)
+          }
+          aria-label={`${pinned ? 'Undo pin' : 'Pin'} ${game.name}`}
+          title={pinned ? 'Undo pin' : 'Keep even if it stops matching'}
+          aria-pressed={pinned}
+          onClick={() => browser.pin(game)}
         >
-          {game.name}
-        </Text>
-        <Text
-          component="span"
-          size="xs"
-          c="dimmed"
-          lineClamp={1}
-        >
-          {facts(game)}
-        </Text>
-        <Text
-          component="span"
-          size="xs"
-          c="dimmed"
-        >
-          {[
-            !game.isTracked && 'Untracked',
-            !game.hasLocalFiles && !game.isLive && 'No local files',
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </Text>
-      </span>
-    </UnstyledButton>
+          <IconPin size={16} />
+        </ActionIcon>
+      )}
+    </div>
   );
 }
 
@@ -284,7 +330,11 @@ function PickerResults({
   const currentSystem = systems.data?.find((s) => s.key === filters.systemKey);
   const label =
     [
-      currentSystem?.shortName || currentSystem?.name || filters.systemKey,
+      filters.systemKey &&
+        (games[0]?.system.compactLabel ||
+          currentSystem?.shortName ||
+          currentSystem?.name ||
+          filters.systemKey.toUpperCase()),
       filters.genre,
       filters.search.trim() && `“${filters.search.trim()}”`,
       filters.localFilesOnly && 'Local files',
@@ -335,6 +385,7 @@ function PickerResults({
   );
   return (
     <>
+      <SavedRules browser={browser} />
       <Group
         justify="space-between"
         gap="xs"
@@ -363,6 +414,30 @@ function PickerResults({
               {s.value === 'Picked' && page && <span>{page.pickedCount.toLocaleString()}</span>}
             </UnstyledButton>
           ))}
+          {(browser.rules.length > 0 || filters.scope === 'Automatic') && (
+            <UnstyledButton
+              aria-pressed={filters.scope === 'Automatic'}
+              onClick={() =>
+                filter({
+                  scope: 'Automatic',
+                })
+              }
+            >
+              Automatic <span>{page?.automaticCount?.toLocaleString()}</span>
+            </UnstyledButton>
+          )}
+          {(!!page?.skippedCount || filters.scope === 'Skipped') && (
+            <UnstyledButton
+              aria-pressed={filters.scope === 'Skipped'}
+              onClick={() =>
+                filter({
+                  scope: 'Skipped',
+                })
+              }
+            >
+              Skipped <span>{page?.skippedCount?.toLocaleString()}</span>
+            </UnstyledButton>
+          )}
         </Group>
         {filtered && (
           <Button
@@ -376,26 +451,7 @@ function PickerResults({
         )}
       </Group>
       <PickerFilters browser={browser} />
-      {browser.bulk && (
-        <div className={classes.captures}>
-          <IconCheck size={17} />
-          <div>
-            <Text
-              fw={650}
-              size="sm"
-            >
-              {browser.captures.map((c) => c.label).join(' + ')}
-            </Text>
-            <Text
-              size="xs"
-              c="dimmed"
-            >
-              One-time selection · Choose a highlighted game to skip it or change filters to add
-              more.
-            </Text>
-          </div>
-        </div>
-      )}
+      <RuleChoices browser={browser} />
       <div
         className={classes.toolbar}
         ref={controls}
@@ -405,7 +461,27 @@ function PickerResults({
             view={view}
             setView={setView}
           />
-          {!busy && page && page.availableCount > 0 && (
+          {!busy &&
+            page &&
+            !browser.updating &&
+            !page.availableCount &&
+            !browser.captured &&
+            filters.scope === 'Available' &&
+            filtered &&
+            !filters.search.trim() &&
+            !browser.currentFollowed &&
+            page.selectionMode !== 'Rules' &&
+            browser.rules.length + browser.following.length < 32 && (
+              <Button
+                size="compact-sm"
+                variant="light"
+                disabled={browser.stale || browser.checking || !!browser.matchError}
+                onClick={() => browser.addAll(label, true)}
+              >
+                Follow future matches
+              </Button>
+            )}
+          {!busy && page && !browser.updating && page.availableCount > 0 && (
             <Button
               size="compact-sm"
               variant={browser.captured ? 'light' : 'filled'}
@@ -421,10 +497,12 @@ function PickerResults({
             >
               {browser.captured
                 ? 'Matches selected'
-                : `Add all ${page.availableCount.toLocaleString()} matching`}
+                : browser.collection && browser.currentFollowed
+                  ? `Pin all ${page.availableCount.toLocaleString()} matching`
+                  : `Add all ${page.availableCount.toLocaleString()} matching`}
             </Button>
           )}
-          {eligible.length > 0 && (
+          {!browser.updating && eligible.length > 0 && (
             <Button
               size="compact-sm"
               variant="light"
@@ -522,13 +600,17 @@ function PickerResults({
           >
             {filtered
               ? 'No games match these filters'
-              : filters.scope === 'Picked'
-                ? browser.collection
-                  ? 'No games in this collection yet'
-                  : 'No handpicked games yet'
-                : filters.scope === 'Available'
-                  ? 'No games left to pick'
-                  : 'Your catalog is empty'}
+              : filters.scope === 'Skipped'
+                ? 'No games skipped'
+                : filters.scope === 'Automatic'
+                  ? 'No automatic games yet'
+                  : filters.scope === 'Picked'
+                    ? browser.collection
+                      ? 'No games in this collection yet'
+                      : 'No handpicked games yet'
+                    : filters.scope === 'Available'
+                      ? 'No games left to pick'
+                      : 'Your catalog is empty'}
           </Title>
           {filtered ? (
             <Button
@@ -657,7 +739,7 @@ export function LibraryPicks({
         c="dimmed"
       >
         {collection ? (
-          'Add games to the end of this collection. Review the effect on shared shelves and libraries before saving.'
+          'Choose games or keep a filter updated. Review changes to shared shelves and library drafts before saving.'
         ) : (
           <>
             {page?.selectionMode === 'Rules'

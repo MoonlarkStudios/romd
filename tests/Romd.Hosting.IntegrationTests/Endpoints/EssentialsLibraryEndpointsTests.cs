@@ -35,6 +35,16 @@ namespace Romd.Hosting.IntegrationTests.Endpoints;
 
 public sealed partial class EssentialsLibraryEndpointsTests
 {
+    private static void ConfigureCurationWorker(IServiceCollection services)
+    {
+        services.AddRomdWorkerCurationServices().AddRomdJobExecution();
+        services.AddRomdNotifications();
+        services.AddScoped<JobRunner<MaterializationJob>>();
+        services.RemoveAll<IHostedService>();
+        services.RemoveAll<IMaterializationJobEnqueuer>();
+        services.AddSingleton(Substitute.For<IMaterializationJobEnqueuer>());
+    }
+
     [Fact]
     public async Task Builder_MissingEditIdsAndNullSelectionArrays_ReturnFieldErrors()
     {
@@ -66,15 +76,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
     {
         await using var fixture = await DeliveryFixture.CreateAsync();
         await using var factory = fixture.CreateAdminHost();
-        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.AddRomdWorkerCurationServices().AddRomdJobExecution();
-            services.AddRomdNotifications();
-            services.AddScoped<JobRunner<MaterializationJob>>();
-            services.RemoveAll<IHostedService>();
-            services.RemoveAll<IMaterializationJobEnqueuer>();
-            services.AddSingleton(Substitute.For<IMaterializationJobEnqueuer>());
-        }));
+        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(ConfigureCurationWorker));
         var adminId = Guid.NewGuid();
         await SeedAsync(fixture, adminId);
         using var admin = host.CreateClient().WithTestUser(adminId, "curator@localhost", [RomdRoleType.Admin]);
@@ -105,15 +107,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
     {
         await using var fixture = await DeliveryFixture.CreateAsync();
         await using var factory = fixture.CreateAdminHost();
-        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.AddRomdWorkerCurationServices().AddRomdJobExecution();
-            services.AddRomdNotifications();
-            services.AddScoped<JobRunner<MaterializationJob>>();
-            services.RemoveAll<IHostedService>();
-            services.RemoveAll<IMaterializationJobEnqueuer>();
-            services.AddSingleton(Substitute.For<IMaterializationJobEnqueuer>());
-        }));
+        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(ConfigureCurationWorker));
         var adminId = Guid.NewGuid();
         var releases = await SeedAsync(fixture, adminId);
         using var admin = host.CreateClient().WithTestUser(adminId, "curator@localhost", [RomdRoleType.Admin]);

@@ -189,11 +189,24 @@ and pick count. Publication remains a separate operation.
 ## Reviewed catalog selections
 
 Admin `GET /api/collections/{collectionId}/picks` and the library picker
-return the filtered count, addable count and a capture key for the one-time
-filter. The key binds the destination, membership or draft revision, catalog
+return the filtered count, addable count and a capture key for each filter. The key binds the destination, membership or draft revision, catalog
 browse versions, filters and addable count. Existing picks and explicit
 exclusions are ineligible for bulk addition. The picker sends filters plus
 manual changes and exceptions. Only page-sized game details reach the browser.
+
+With `keepUpdated`, the server persists the system ID, genre and local file
+condition. Title searches remain one-time. Each destination unions up to
+32 filters and records skipped title IDs across those filters. Pinning a
+game makes it an individual selection. Skips do not override other sources.
+Stopping a filter retains pins and skips. The browser can request automatic
+and skipped titles separately.
+
+Library configuration stores these filters separately from handpicks.
+Draft evaluation and publication read current matches. Filter matching
+uses catalog presentation for genre, while audience policy still uses
+authoritative metadata. Libraries with ongoing filters require a reviewed
+revision to publish. Collections store reviewed membership. New matches and
+departures are pending until a curator reviews and applies an update.
 
 Admin `POST /api/game-selections/preview` resolves the union within one read
 snapshot. While browsing it returns counts and the intersection with the
@@ -207,10 +220,11 @@ Admin `POST /api/game-selections/batch-apply` re-evaluates the review under
 the destination collection or source locks and the library graph guard.
 The receipt binds the actor, destination, captured selection, ordered title
 IDs, audience revisions, publication generations and per-game outcomes. A
-changed observation returns 409. A library save changes individual picks,
-invalidates dependents and emits the library update through the outbox. A
-collection append uses one ordered insert under the item mutation lock and
-the existing membership triggers. Both writes commit atomically and neither
+changed observation returns 409. A library save changes individual picks
+and rules, invalidates dependents and emits the library update through the
+outbox. A collection update applies reviewed removals, pins and an ordered
+insert under the item mutation lock. Rule changes rotate the membership
+revision even if no items move. Both writes commit atomically and neither
 publishes a library. A retry after a committed write encounters the changed
 revision. Reload and check the saved membership if the response was lost.
 

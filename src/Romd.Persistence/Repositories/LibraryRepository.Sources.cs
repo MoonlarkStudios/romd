@@ -48,6 +48,7 @@ public sealed partial class LibraryRepository
     {
         if (previous.TitleSelectionMode != LibraryTitleSelectionMode.IncludeOnly ||
             proposed.TitleSelectionMode != LibraryTitleSelectionMode.Builder || proposed.IncludeMatchingGames ||
+            previous.CatalogRules.Filters.Count > 0 ||
             proposed.LibraryInputs.Count > 0 || proposed.RequiredCollectionIds.Count > 0 || proposed.ExcludedCollectionIds.Count > 0)
             return false;
         var members = await context.CollectionItems.Where(i => proposed.SourceCollectionIds.Contains(i.CollectionId))

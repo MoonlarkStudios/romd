@@ -15,6 +15,8 @@ import type { GameSelectionAudience, GameSelectionItem } from '@romd/admin-api-c
 import {
   IconChevronLeft,
   IconChevronRight,
+  IconPin,
+  IconRefresh,
   IconRotateClockwise2,
   IconX,
 } from '@tabler/icons-react';
@@ -23,11 +25,14 @@ import { useState } from 'react';
 import { GameCover } from '../../components/GameCover';
 import classes from './LibraryPicks.module.css';
 import { exclusionReasons } from './libraryEvaluation';
+import { ruleLabel } from './SelectionRules';
 import { type LibraryPicksState, pickLimit, previewSelection } from './useLibraryPicks';
 
 const labels: Record<string, string> = {
   ...exclusionReasons,
   OnShelf: 'Will appear on shelf',
+  LeavingShelf: 'Will leave shelf',
+  UnchangedShelf: 'Already on shelf',
   OutsideLive: 'Hidden from this shelf',
   NewlyIncluded: 'New in draft',
   AlreadyIncluded: 'Already in draft',
@@ -43,8 +48,15 @@ const labels: Record<string, string> = {
 function summary(browser: LibraryPicksState, addCount = browser.addCount) {
   const { removeCount } = browser;
   if (addCount === undefined) return browser.matchError ? 'Check selection' : 'Counting games…';
-  if (!addCount && !removeCount) return 'No games selected';
+  if (!addCount && !removeCount && !browser.pins.length) {
+    if (browser.stop) return 'Stop following';
+    if (browser.sync && browser.exceptions.length) return 'Save exceptions';
+    if (browser.following.length) return 'Follow future matches';
+    if (browser.restoreSaved.length) return 'Restore to rules';
+    return 'No games selected';
+  }
   return [
+    browser.pins.length > 0 && `${browser.pins.length.toLocaleString()} to pin`,
     addCount > 0 && `${addCount.toLocaleString()} to add`,
     removeCount > 0 && `${removeCount.toLocaleString()} to remove`,
   ]
@@ -96,7 +108,7 @@ function Impact({
             c={audience.isShelf ? 'teal' : 'dimmed'}
           >
             {audience.isShelf
-              ? `Live shelf +${audience.shelfAdditions.toLocaleString()} now`
+              ? `Live shelf +${audience.shelfAdditions.toLocaleString()}${audience.shelfRemovals ? ` / −${audience.shelfRemovals.toLocaleString()}` : ''} now`
               : 'No Live shelf'}
           </Text>
         )}
@@ -168,6 +180,8 @@ function Impact({
               <span data-kind={o.reason}>{o.count.toLocaleString()}</span>
               {![
                 'OnShelf',
+                'LeavingShelf',
+                'UnchangedShelf',
                 'OutsideLive',
                 'NewlyIncluded',
                 'AlreadyIncluded',
@@ -217,7 +231,10 @@ function Review({ browser, close }: { browser: LibraryPicksState; close: () => v
   const key = data?.reviewKey;
   const saving = save.isPending;
   const page = data?.items;
-  const total = (data?.addCount ?? 0) + (data?.removeCount ?? 0);
+  const total =
+    data?.audiences[0]?.outcomes.reduce((sum, o) => sum + o.count, 0) ??
+    (data?.addCount ?? 0) + (data?.removeCount ?? 0) + browser.pins.length;
+  const rulesChanged = browser.following.length > 0 || browser.edits;
   const audience = data?.audiences.find((a) => a.id === drill.audienceId);
   const count = audience?.outcomes.find((o) => o.reason === drill.outcome)?.count ?? total;
   const filter = (next: Drill) => {
@@ -226,7 +243,14 @@ function Review({ browser, close }: { browser: LibraryPicksState; close: () => v
   };
   function undo(item: GameSelectionItem) {
     filter({});
-    if (total === 1) close();
+    if (
+      total === 1 &&
+      !browser.sync &&
+      !browser.stop &&
+      !browser.following.length &&
+      item.ruleAction !== 'Leaving'
+    )
+      close();
     browser.undo(item);
   }
   function retry() {
@@ -260,9 +284,58 @@ function Review({ browser, close }: { browser: LibraryPicksState; close: () => v
         c="dimmed"
       >
         {collection
-          ? 'Games append in title order. Existing order and notes stay intact. Live shelves update immediately for games people already have access to. Draft changes require publication.'
-          : 'Hidden additions stay in your picks. Live access stays the same until you publish.'}
+          ? 'New games append in title order. Shelves update now for games already accessible. Access changes need publication.'
+          : 'Audience limits still apply. Live access stays the same until you publish.'}
       </Text>
+      {rulesChanged && (
+        <div className={classes.ruleReview}>
+          <Group gap={6}>
+            <IconRefresh size={16} />
+            <Text
+              size="sm"
+              fw={650}
+            >
+              {browser.stop
+                ? `Stop following ${ruleLabel(browser.stop)}`
+                : browser.sync
+                  ? 'Update from saved filters'
+                  : browser.following.length
+                    ? 'Keep updated'
+                    : 'Rule exceptions'}
+            </Text>
+          </Group>
+          {browser.following.map((c) => (
+            <Text
+              key={c.filter.matchKey}
+              size="sm"
+            >
+              {c.label}
+            </Text>
+          ))}
+          {browser.following.length > 0 && (
+            <Text size="xs">
+              {collection
+                ? 'Review future additions and removals here before saving.'
+                : 'Future matches join Draft automatically. Games that stop matching leave unless another source keeps them.'}
+            </Text>
+          )}
+          {browser.stop && (
+            <Text size="xs">
+              Only games supplied by this filter alone will leave. Pin a game below to keep it.
+            </Text>
+          )}
+          {!!data?.savedSkips && (
+            <Text size="xs">
+              {data.savedSkips.toLocaleString()} skipped across ongoing filters. Restore anytime in
+              Skipped.
+            </Text>
+          )}
+          {!!browser.pins.length && (
+            <Text size="xs">Pinned games stay even if they stop matching.</Text>
+          )}
+          {data && !total && <Text size="xs">No current games will change.</Text>}
+        </div>
+      )}
       {preview.isFetching && (
         <Stack gap="xs">
           <Text
@@ -305,7 +378,9 @@ function Review({ browser, close }: { browser: LibraryPicksState; close: () => v
             >
               {drill.outcome
                 ? `${audience?.name} · ${labels[drill.outcome] ?? drill.outcome}`
-                : 'Selected games'}
+                : total
+                  ? 'Selected games'
+                  : 'No game changes'}
             </Text>
             {drill.outcome && (
               <Button
@@ -343,19 +418,48 @@ function Review({ browser, close }: { browser: LibraryPicksState; close: () => v
                   color={item.removing ? 'orange' : 'teal'}
                   variant="light"
                 >
-                  {item.removing ? 'Remove' : 'Add'}
+                  {item.ruleAction === 'Pin'
+                    ? 'Pin'
+                    : item.ruleAction === 'Restore'
+                      ? 'Restore'
+                      : item.ruleAction === 'Skip'
+                        ? 'Skip'
+                        : item.removing
+                          ? 'Remove'
+                          : item.ruleAction === 'Automatic'
+                            ? 'Follow'
+                            : 'Add'}
                 </Badge>
-                <Tooltip label={item.matched ? 'Skip this game' : 'Undo'}>
+                <Tooltip
+                  label={
+                    item.ruleAction === 'Leaving'
+                      ? 'Keep as a pinned game'
+                      : item.matched
+                        ? 'Skip this game'
+                        : 'Undo'
+                  }
+                >
                   <ActionIcon
                     variant="subtle"
                     color="gray"
                     disabled={
-                      saving || stale || (item.matched && browser.exceptions.length >= pickLimit)
+                      saving ||
+                      stale ||
+                      (item.matched && browser.exceptions.length >= pickLimit) ||
+                      (item.ruleAction === 'Leaving' && browser.pins.length >= pickLimit)
                     }
-                    aria-label={`Undo change to ${item.name}`}
+                    aria-label={
+                      item.ruleAction === 'Leaving'
+                        ? `Pin ${item.name}`
+                        : `Undo change to ${item.name}`
+                    }
                     onClick={() => undo(item)}
                   >
-                    <IconRotateClockwise2 size={16} />
+                    {item.ruleAction === 'Leaving' ? (
+                      <IconPin size={16} />
+                    ) : (
+                      <IconRotateClockwise2 size={16} />
+                    )}
                   </ActionIcon>
                 </Tooltip>
               </li>
@@ -434,7 +538,11 @@ function Review({ browser, close }: { browser: LibraryPicksState; close: () => v
             disabled={!key || preview.isFetching}
             onClick={() => key && save.mutate(key)}
           >
-            {collection ? 'Add to collection' : 'Save to draft'}
+            {collection
+              ? rulesChanged
+                ? 'Save collection'
+                : 'Add to collection'
+              : 'Save to draft'}
           </Button>
         )}
       </Group>
@@ -491,7 +599,9 @@ export function ChangeTray({
               lineClamp={1}
               className={classes.trayHint}
             >
-              {captures.length ? captures.map((c) => c.label).join(' + ') : libraryName}
+              {captures.length
+                ? captures.map((c) => (c.filter.keepUpdated ? '↻ ' : '') + c.label).join(' + ')
+                : libraryName}
             </Text>
             {exceptions.length > 0 && (
               <Button
@@ -534,7 +644,13 @@ export function ChangeTray({
                 !page ||
                 browser.checking ||
                 !!browser.matchError ||
-                (!browser.addCount && !browser.removeCount)
+                (!browser.addCount &&
+                  !browser.removeCount &&
+                  !browser.following.length &&
+                  !browser.pins.length &&
+                  !browser.stop &&
+                  !browser.restoreSaved.length &&
+                  !(browser.sync && exceptions.length))
               }
               onClick={() => setReview(true)}
             >
@@ -568,7 +684,9 @@ export function ChangeTray({
             size="sm"
             c="dimmed"
           >
-            These games will be left out of this selection only.
+            {browser.following.length || browser.sync
+              ? 'Skipped rule matches stay out of ongoing filters. You can restore them later.'
+              : 'These games will be left out of this selection only.'}
           </Text>
           {exceptions.slice(start, start + 8).map((g) => (
             <Group

@@ -57,7 +57,7 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
 
             if (input.IsCollection)
             {
-                var revision = await collections.AppendStagedAsync(id, plan.Add, audit.ActorId, clock.GetUtcNow(), token);
+                var revision = await collections.AppendStagedAsync(id, plan.Write, audit.ActorId, clock.GetUtcNow(), token);
                 return new LibraryPickSummary(revision.ToString(), await collections.CountItemsAsync(id, token));
             }
 
@@ -72,10 +72,7 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
     private async Task<ErrorOr<LibraryPickSummary>> SavePicksAsync(Library library, SelectionPlan plan, CancellationToken ct)
     {
         var previous = library.Configuration;
-        var configuration = previous with
-        {
-            IncludeTitleIds = [.. previous.IncludeTitleIds.Except(plan.Remove), .. plan.Add]
-        };
+        var configuration = plan.Write.Apply(previous);
         if (LibraryConfigurationValidator.Validate(configuration) is not null ||
             await libraries.ValidateConfigurationReferencesAsync(configuration, ct, library.Id) is not null)
             return LibraryErrors.InvalidConfiguration();

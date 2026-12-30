@@ -9,6 +9,7 @@ public sealed record Library
     /// <summary>Attached collection IDs, populated by the library list query.</summary>
     public IReadOnlyList<string>? CollectionIds { get; init; }
     public LibraryConfiguration? Configuration { get; init; }
+    public int CatalogRuleCount { get; init; }
     public required string ConfigurationState { get; init; }
     public string? ConfigurationError { get; init; }
     /// <summary>Whether the bootstrap library has ever been published. Null for other libraries.</summary>

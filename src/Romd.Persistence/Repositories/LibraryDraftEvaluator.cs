@@ -76,8 +76,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         // An unsaved source selection is not yet covered by child revision invalidation.
         var saved = library.Configuration;
         // An impact preview isolates one prospective shared edit against current saved policies.
-        if (change is not null)
-            configuration = saved;
+        configuration = change is not null ? saved : configuration with { CatalogRules = saved.CatalogRules };
         var savedSource = await LibrarySourcePlan.ResolveAsync(context, libraryId, saved, ct);
         var draftSource = saved.SourceLibraryId == configuration.SourceLibraryId && saved.SourceMode == configuration.SourceMode &&
             saved.LibraryInputs.SequenceEqual(configuration.LibraryInputs)
@@ -276,6 +275,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                     title.Name,
                     title.PlatformId,
                     title.Genre,
+                    title.HasLocalPayload,
                     // Probe the unique index instead of hashing all tracked titles per batch.
                     IsTracked = context.TrackedTitles.Where(tracked => tracked.TitleId == title.Id)
                         .Select(tracked => (int?)tracked.TitleId).FirstOrDefault() != null,
@@ -298,6 +298,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             var keys = metadata.Select(t => t.Id).ToArray();
             var memberships = await LibrarySourcePlan.ReadMembershipsAsync(context, inputs, keys, ct);
             var published = await proposed.ReadPublishedMembersAsync(context, keys, ct, baseline);
+            var genres = await LibrarySourcePlan.ReadRuleGenresAsync(context,
+                proposed.UsesCatalogGenre(draft) || baseline?.UsesCatalogGenre(saved) == true, keys, ct);
             // Close the metadata reader before issuing game queries on the same snapshot.
             // Only prepare policy decisions and candidates for one bounded batch at a time.
             for (int offset = 0; offset < metadata.Count; offset += titleBatchSize)
@@ -309,6 +311,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                     var title = metadata[offset + i];
                     var facts = new TitleCandidates(title.Id, title.PlatformId, title.Genre, title.Ratings, [], title.IsTracked)
                     {
+                        HasLocalPayload = title.HasLocalPayload,
+                        CatalogGenre = genres.GetValueOrDefault(title.Id),
                         CollectionIds = memberships.GetValueOrDefault(title.Id) ?? [],
                         PublishedLibraryIds = published.GetValueOrDefault(title.Id) ?? []
                     };

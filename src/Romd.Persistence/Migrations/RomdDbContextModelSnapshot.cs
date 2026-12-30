@@ -1310,6 +1310,9 @@ namespace Romd.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("CatalogRulesJson")
+                        .HasColumnType("text");
+
                     b.Property<int?>("CoverMediaId")
                         .HasColumnType("integer");
 
@@ -1384,6 +1387,11 @@ namespace Romd.Persistence.Migrations
 
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("FollowsRule")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("Note")
                         .HasMaxLength(500)

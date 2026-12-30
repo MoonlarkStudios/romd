@@ -70,7 +70,9 @@ internal static class TrackingLibraryInvalidation
                               SELECT 1 FROM romd."Titles" title
                               WHERE title."Id" IN (SELECT "TitleId" FROM changed WHERE "MembershipChanged")
                                 AND NOT COALESCE(reason.tracking_config->'ExcludeTitleIds', '[]'::jsonb) @> jsonb_build_array(title."Id")
-                                AND CASE WHEN reason.tracking_config->'TitleSelectionMode' = '1'::jsonb
+                                AND CASE WHEN jsonb_array_length(COALESCE(reason.tracking_config->'CatalogRules'->'Filters', '[]'::jsonb)) > 0
+                                    THEN true
+                                    WHEN reason.tracking_config->'TitleSelectionMode' = '1'::jsonb
                                     THEN COALESCE(reason.tracking_config->'IncludeTitleIds', '[]'::jsonb) @> jsonb_build_array(title."Id")
                                     WHEN reason.tracking_config->'TitleSelectionMode' = '2'::jsonb
                                         AND NOT COALESCE(reason.tracking_config->'IncludeMatchingGames' = 'true'::jsonb, false)

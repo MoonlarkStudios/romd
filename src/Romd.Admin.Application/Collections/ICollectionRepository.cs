@@ -1,6 +1,7 @@
 using ErrorOr;
 using Romd.Application.Common.Pagination;
 using Romd.Domain.Collections;
+using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
 
 namespace Romd.Admin.Application.Collections;
 
@@ -43,7 +44,7 @@ public interface ICollectionRepository
     Task<Collection?> LockForItemMutationStagedAsync(int collectionId, CancellationToken ct = default);
 
     Task<bool> LockForAppendStagedAsync(int collectionId, CancellationToken ct);
-    Task<Guid> AppendStagedAsync(int collectionId, int[] titleIds, Guid actorId, DateTimeOffset now, CancellationToken ct);
+    Task<Guid> AppendStagedAsync(int collectionId, SelectionWrite write, Guid actorId, DateTimeOffset now, CancellationToken ct);
 
     /// <summary>Stages insertion of one new item. Never touches other items or collection details.</summary>
     Task AddItemStagedAsync(CollectionItem item, CancellationToken ct = default);

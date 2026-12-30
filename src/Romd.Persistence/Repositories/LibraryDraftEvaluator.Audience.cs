@@ -31,9 +31,9 @@ public sealed partial class LibraryDraftEvaluator
             var selected = LibrarySourcePlan.ExplicitTitles(context, config);
             titles = titles.Where(t => selected.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
         }
-        else if (config.TitleSelectionMode == SelectionMode.IncludeOnly)
+        else if (config.TitleSelectionMode == SelectionMode.IncludeOnly && !config.HasOpenSelection())
             titles = titles.Where(t => config.IncludeTitleIds.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
-        else if (config.AllowedPlatformIds.Count > 0)
+        else if (config.TitleSelectionMode != SelectionMode.IncludeOnly && config.AllowedPlatformIds.Count > 0)
             titles = titles.Where(t => config.AllowedPlatformIds.Contains(t.PlatformId) || published.Any(p => p.TitleId == t.Id));
 
         return source.Restrict(context, titles, config, published.Select(p => p.TitleId));
@@ -76,6 +76,7 @@ public sealed partial class LibraryDraftEvaluator
                     x.Title.Name,
                     x.Title.PlatformId,
                     x.Title.Genre,
+                    x.Title.HasLocalPayload,
                     x.Order,
                     Published = published.Any(p => p.TitleId == x.Title.Id),
                     // Probe the unique index rather than rebuilding a hash of all tracked titles per batch.
@@ -96,8 +97,11 @@ public sealed partial class LibraryDraftEvaluator
             var ids = rows.Select(t => t.Id).ToArray();
             var memberships = await LibrarySourcePlan.ReadMembershipsAsync(context, source.CollectionInputs(config), ids, ct);
             var snapshot = await source.ReadPublishedMembersAsync(context, ids, ct);
+            var genres = await LibrarySourcePlan.ReadRuleGenresAsync(context, source.UsesCatalogGenre(config), ids, ct);
             var batch = rows.Select(r => new TitleCandidates(r.Id, r.PlatformId, r.Genre, r.Ratings, [], r.Tracked)
             {
+                HasLocalPayload = r.HasLocalPayload,
+                CatalogGenre = genres.GetValueOrDefault(r.Id),
                 CollectionIds = memberships.GetValueOrDefault(r.Id) ?? [],
                 PublishedLibraryIds = snapshot.GetValueOrDefault(r.Id) ?? []
             }).ToArray();

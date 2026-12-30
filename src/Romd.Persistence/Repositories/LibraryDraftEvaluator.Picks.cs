@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Collections;
 using Romd.Admin.Application.Libraries;
 using Romd.Persistence.Entities;
+using CatalogFilter = Romd.Domain.Libraries.CatalogFilter;
+using CatalogRuleSet = Romd.Domain.Libraries.CatalogRuleSet;
 using DomainLibrary = Romd.Domain.Libraries.Library;
 using Romd.Admin.Application.Libraries.Queries.BrowseLibrary;
 using Romd.Application.Common.Artwork;
@@ -19,21 +21,40 @@ namespace Romd.Persistence.Repositories;
 
 public sealed partial class LibraryDraftEvaluator
 {
-    private sealed record PickDestination(string Name, string Revision, int[] Picked, int[] Excluded, DomainLibrary? Library);
+    private sealed record PickDestination(string Name, string Revision, int[] Picked, int[] Excluded,
+        DomainLibrary? Library, CatalogRuleSet Rules, Dictionary<CatalogFilter, int[]> Matches, int[] Automatic)
+    {
+        public int[] Blocked => [.. Excluded, .. Rules.Skipped, .. Automatic];
+        public static string RuleKey(CatalogFilter filter) => KeysetCursor.Fingerprint("catalog-rule.v1", filter);
+        public HashSet<int> CurrentMatches() => Matches.Values.SelectMany(ids => ids).Except(Rules.Skipped).ToHashSet();
+    }
+
+    private async Task<Dictionary<CatalogFilter, int[]>> ResolveFiltersAsync(CatalogRuleSet rules, CancellationToken ct)
+    {
+        var resolved = new Dictionary<CatalogFilter, int[]>();
+        foreach (var filter in rules.Filters)
+            resolved.Add(filter, await FilteredTitles(null, filter.PlatformId, filter.Genre, filter.LocalFilesOnly)
+                .Select(t => t.Id).ToArrayAsync(ct));
+        return resolved;
+    }
 
     private async Task<ErrorOr<PickDestination>> DestinationAsync(int id, bool collection, CancellationToken ct)
     {
         if (collection)
         {
             var row = await context.Collections.Where(c => c.Id == id)
-                .Select(c => new { c.Name, c.IsSystem, c.MembershipRevision }).SingleOrDefaultAsync(ct);
+                .Select(c => new { c.Name, c.IsSystem, c.MembershipRevision, c.CatalogRulesJson }).SingleOrDefaultAsync(ct);
             if (row is null)
                 return CollectionErrors.NotFound();
             if (row.IsSystem)
                 return Error.Conflict("Collections.ReadOnly", "System collections are read-only.");
+            var rules = CollectionEntity.ReadRules(row.CatalogRulesJson);
             var members = await context.CollectionItems.Where(i => i.CollectionId == id)
-                .OrderBy(i => i.SortOrder).ThenBy(i => i.Id).Select(i => i.TitleId).ToArrayAsync(ct);
-            return new PickDestination(row.Name, row.MembershipRevision.ToString(), members, [], null);
+                .OrderBy(i => i.SortOrder).ThenBy(i => i.Id)
+                .Select(i => new { i.TitleId, i.FollowsRule }).ToArrayAsync(ct);
+            return new PickDestination(row.Name, row.MembershipRevision.ToString(),
+                members.Select(i => i.TitleId).ToArray(), [], null, rules, await ResolveFiltersAsync(rules, ct),
+                members.Where(i => i.FollowsRule).Select(i => i.TitleId).ToArray());
         }
 
         var library = await libraries.GetByIdAsync(id, ct);
@@ -41,8 +62,13 @@ public sealed partial class LibraryDraftEvaluator
             return LibraryErrors.NotFound();
         if (!library.HasValidConfiguration)
             return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before editing games.");
+        var config = library.Configuration;
+        var matches = await ResolveFiltersAsync(config.CatalogRules, ct);
+        var automatic = matches.Values.SelectMany(ids => ids).Except(config.CatalogRules.Skipped)
+            .Except(config.IncludeTitleIds).Except(config.ExcludeTitleIds).Order().ToArray();
         return new PickDestination(library.Name, library.MaterializationRevision.ToString(),
-            library.Configuration.IncludeTitleIds.Distinct().ToArray(), library.Configuration.ExcludeTitleIds.ToArray(), library);
+            config.IncludeTitleIds.Distinct().ToArray(), config.ExcludeTitleIds.ToArray(), library,
+            config.CatalogRules, matches, automatic);
     }
 
     private IQueryable<TitleEntity> FilteredTitles(string? query, int? systemId, string? genre, bool localFilesOnly)
@@ -81,12 +107,16 @@ public sealed partial class LibraryDraftEvaluator
         var versions = await BrowseVersionsAsync(ct);
         string observation = KeysetCursor.Fingerprint(destination.Revision, versions);
         var picked = destination.Picked;
-        var excluded = destination.Excluded;
+        var excluded = destination.Blocked;
+        var automatic = destination.Automatic;
+        var skipped = destination.Rules.Skipped.ToArray();
         var titles = FilteredTitles(query.Query, query.SystemId, query.Genre, query.LocalFilesOnly);
         var available = titles.Where(t => !picked.Contains(t.Id) && !excluded.Contains(t.Id));
         titles = query.Scope switch
         {
             LibraryPickScope.Available => available,
+            LibraryPickScope.Automatic => titles.Where(t => automatic.Contains(t.Id)),
+            LibraryPickScope.Skipped => titles.Where(t => skipped.Contains(t.Id)),
             LibraryPickScope.Picked => titles.Where(t => picked.Contains(t.Id)),
             _ => titles
         };
@@ -123,10 +153,12 @@ public sealed partial class LibraryDraftEvaluator
                 Tracked = context.TrackedTitles.Any(s => s.TitleId == t.Id),
                 Live = !query.IsCollection && context.MaterializedLibraryTitles.Any(m => m.LibraryId == query.LibraryId && m.TitleId == t.Id && m.IsOwned)
             }).ToDictionaryAsync(t => t.Id, ct);
-        var systems = await new SystemSummaryReader(context).ReadAsync(details.Values.Select(t => t.PlatformId), ct);
+        var systems = await new SystemSummaryReader(context).ReadAsync(details.Values.Select(t => t.PlatformId)
+            .Concat(destination.Rules.Filters.Select(f => f.PlatformId).OfType<int>()), ct);
         var artwork = await new ArtworkReader(context).ResolveAsync(ids, ct);
         var picks = picked.ToHashSet();
-        var exclusions = excluded.ToHashSet();
+        var exclusions = destination.Excluded.ToHashSet();
+        var following = automatic.ToHashSet();
         var page = new Page<LibraryPickGame>
         {
             Items = ids.Select(id =>
@@ -134,14 +166,21 @@ public sealed partial class LibraryDraftEvaluator
                 var t = details[id];
                 var cover = artwork[id].Select(ArtworkContractMapping.ToContract).FirstOrDefault(a => a.Role == "Poster");
                 return new LibraryPickGame(IdCoder.Encode(id), t.Name, systems[t.PlatformId].ToContract(), t.ReleaseDate,
-                    cover?.Url, t.HasLocalPayload, t.Tracked, t.Live, picks.Contains(id), exclusions.Contains(id));
+                    cover?.Url, t.HasLocalPayload, t.Tracked, t.Live, picks.Contains(id), exclusions.Contains(id),
+                    following.Contains(id), destination.Rules.Skipped.Contains(id));
             }).ToArray(),
             HasNextPage = more,
             NextCursor = more ? KeysetCursor.Encode(new BrowsePosition(ids[^1], observation), fingerprint) : null
         };
+        var rules = destination.Matches.Select(pair => new SavedGameRule(PickDestination.RuleKey(pair.Key),
+            pair.Key.PlatformId is int platformId ? systems[platformId].ToContract() : null, pair.Key.Genre,
+            pair.Key.LocalFilesOnly, pair.Value.Count(id => !destination.Rules.Skipped.Contains(id) && !exclusions.Contains(id)))).ToArray();
+        var current = destination.CurrentMatches();
         return new LibraryPickPage(destination.Name, destination.Revision,
             config is null ? LibraryTitleSelectionMode.IncludeOnly : (LibraryTitleSelectionMode)config.TitleSelectionMode,
             config?.IncludeUntrackedTitles ?? true, config?.ShowMissingGames ?? true,
-            picked.Length, page, count, remaining, matchKey);
+            picked.Length, page, count, remaining, matchKey, rules, automatic.Length, skipped.Length,
+            query.IsCollection ? current.Count(id => !picks.Contains(id)) : 0,
+            query.IsCollection ? following.Count(id => !current.Contains(id)) : 0);
     }
 }
