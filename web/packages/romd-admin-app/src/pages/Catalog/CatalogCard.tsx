@@ -4,7 +4,12 @@ import { ArtworkFrame } from '../../components/ArtworkFrame';
 import { titleSectionPath } from '../../components/Title/titleSections';
 import classes from './Catalog.module.css';
 import { CatalogEnrichmentStatus } from './CatalogEnrichmentStatus';
-import { CatalogAvailability, CatalogPreviewButton, type CatalogRowProps } from './CatalogRow';
+import {
+  CatalogAvailability,
+  CatalogPreviewButton,
+  type CatalogRowProps,
+  GameShelves,
+} from './CatalogRow';
 import { CatalogTrackingAction } from './CatalogTrackingAction';
 
 export const CatalogCard = memo(function CatalogCard({
@@ -15,7 +20,7 @@ export const CatalogCard = memo(function CatalogCard({
   onToggleSelected,
   showPreview = false,
   previewed = false,
-  systemName = title.systemKey,
+  systemName = 'systemKey' in title ? title.systemKey : title.platformName,
 }: CatalogRowProps) {
   const poster = title.artwork?.find((item) => item.role === 'Poster');
   return (
@@ -62,9 +67,13 @@ export const CatalogCard = memo(function CatalogCard({
         align="start"
       >
         <CatalogAvailability title={title} />
-        <CatalogEnrichmentStatus title={title} />
+        {'platformName' in title ? (
+          <GameShelves title={title} />
+        ) : (
+          <CatalogEnrichmentStatus title={title} />
+        )}
       </Group>
-      {selectable && (
+      {'systemKey' in title && selectable && (
         <Group
           justify="space-between"
           mt="xs"

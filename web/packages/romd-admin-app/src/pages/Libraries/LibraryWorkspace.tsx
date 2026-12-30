@@ -27,6 +27,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import {
   Link,
+  Navigate,
   useLocation,
   useNavigate,
   useNavigationType,
@@ -60,6 +61,7 @@ import { archiveFormatLabel } from '../../utils/archiveFormats';
 import { DraftHealth } from './DraftHealth';
 import { previewGameFacts } from './GameVisibility';
 import classes from './Libraries.module.css';
+import { LibraryBrowser } from './LibraryBrowser';
 import { LibraryCollections } from './LibraryCollections';
 import { LibraryDiagnostics } from './LibraryDiagnostics';
 import { LibraryGames } from './LibraryGames';
@@ -80,12 +82,34 @@ const tabs = [
 
 export function LibraryWorkspace() {
   const { libraryId = '' } = useParams();
+  const [params] = useSearchParams();
+  const { state } = useLocation();
+  const direct = !params.has('inspect') && !params.has('review');
+  if (!params.has('tab') && direct && params.get('status') !== 'invalid') {
+    const next = new URLSearchParams(params);
+    next.set('tab', 'browse');
+    return (
+      <Navigate
+        replace
+        to={`?${next}`}
+        state={state}
+      />
+    );
+  }
+  const browse = direct && params.get('tab') === 'browse';
   return (
     <DraftGuardProvider>
-      <LibraryWorkspaceContent
-        key={libraryId}
-        libraryId={libraryId}
-      />
+      {browse ? (
+        <LibraryBrowser
+          key={libraryId}
+          libraryId={libraryId}
+        />
+      ) : (
+        <LibraryWorkspaceContent
+          key={libraryId}
+          libraryId={libraryId}
+        />
+      )}
     </DraftGuardProvider>
   );
 }
@@ -174,7 +198,10 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
   const setReviewing = (open: boolean) => {
     const next = new URLSearchParams(params);
     if (open) next.set('review', 'publication');
-    else next.delete('review');
+    else {
+      next.delete('review');
+      if (!next.has('tab')) next.set('tab', 'overview');
+    }
     setParams(next, {
       state,
       replace: true,
@@ -520,6 +547,9 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
         }}
       >
         <Tabs.List>
+          {library.lastMaterializedAt && !inspect && (
+            <Tabs.Tab value="browse">Browse games</Tabs.Tab>
+          )}
           {tabs.map((tab) => (
             <Tabs.Tab
               key={tab}

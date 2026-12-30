@@ -3,26 +3,15 @@ import {
   Alert,
   Button,
   Checkbox,
-  CloseButton,
   Group,
-  Loader,
   Select,
   Stack,
   Text,
-  TextInput,
   Title,
   Tooltip,
 } from '@mantine/core';
 import { useElementSize, useLocalStorage } from '@mantine/hooks';
-import {
-  IconBookmark,
-  IconBookmarkOff,
-  IconLayoutGrid,
-  IconList,
-  IconSearch,
-  IconSparkles,
-  IconX,
-} from '@tabler/icons-react';
+import { IconBookmark, IconBookmarkOff, IconSparkles, IconX } from '@tabler/icons-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { EnrichmentLauncher } from '../../components/Enrichment/EnrichmentLauncher';
@@ -42,6 +31,7 @@ import { CatalogInspector, catalogInspectorId } from './CatalogInspector';
 import { CatalogLinkedTitle } from './CatalogLinkedTitle';
 import { UntrackConfirmation } from './CatalogTrackingAction';
 import { useRestoreCatalogPosition } from './catalogNavigation';
+import { GameLayoutControl, GameSearch } from './GameBrowserControls';
 import { type LockedCatalogFilters, useCatalogFilters } from './useCatalogFilters';
 
 export interface LockedCatalogFilterLabels {
@@ -240,31 +230,10 @@ export function TitlesLens({
             />
           )}
           <div className={classes.toolbar}>
-            <TextInput
-              className={classes.search}
-              label="Search titles"
-              placeholder="Search by title name…"
-              rightSection={
-                filters.searchInput ? (
-                  <CloseButton
-                    aria-label="Clear search"
-                    onClick={() => filters.setSearchInput('')}
-                    size="sm"
-                  />
-                ) : null
-              }
-              leftSection={
-                (query.isFetching && !query.isFetchingNextPage) || updating ? (
-                  <Loader
-                    size="xs"
-                    aria-label="Updating titles"
-                  />
-                ) : (
-                  <IconSearch size={17} />
-                )
-              }
+            <GameSearch
               value={filters.searchInput}
-              onChange={(event) => filters.setSearchInput(event.currentTarget.value)}
+              onChange={filters.setSearchInput}
+              busy={(query.isFetching && !query.isFetchingNextPage) || updating}
             />
             <CatalogFilters
               filters={filters}
@@ -420,34 +389,10 @@ export function TitlesLens({
                   w={150}
                   size="xs"
                 />
-                <Group
-                  gap={2}
-                  role="group"
-                  aria-label="Catalog layout"
-                >
-                  <Tooltip label="List">
-                    <ActionIcon
-                      aria-label="List view"
-                      aria-pressed={view === 'list'}
-                      variant={view === 'list' ? 'light' : 'subtle'}
-                      color={view === 'list' ? undefined : 'gray'}
-                      onClick={() => setView('list')}
-                    >
-                      <IconList size={18} />
-                    </ActionIcon>
-                  </Tooltip>
-                  <Tooltip label="Grid">
-                    <ActionIcon
-                      aria-label="Grid view"
-                      aria-pressed={view === 'grid'}
-                      variant={view === 'grid' ? 'light' : 'subtle'}
-                      color={view === 'grid' ? undefined : 'gray'}
-                      onClick={() => setView('grid')}
-                    >
-                      <IconLayoutGrid size={18} />
-                    </ActionIcon>
-                  </Tooltip>
-                </Group>
+                <GameLayoutControl
+                  view={view}
+                  setView={setView}
+                />
               </Group>
             </div>
           </div>

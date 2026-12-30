@@ -370,7 +370,7 @@ it('queues an explicit library ZIP with the selected format and links its progre
     ],
     {
       initialEntries: [
-        '/libraries/kids',
+        '/libraries/kids?tab=overview',
       ],
     },
   );
@@ -429,7 +429,7 @@ it('defaults library ZIPs to original and surfaces queue failures without a prog
     ],
     {
       initialEntries: [
-        '/libraries/kids',
+        '/libraries/kids?tab=overview',
       ],
     },
   );
@@ -491,7 +491,7 @@ it.each([
     ],
     {
       initialEntries: [
-        '/libraries/kids',
+        '/libraries/kids?tab=overview',
       ],
     },
   );
@@ -561,7 +561,7 @@ function renderExportWorkspace(exportFormats: Library['exportFormats']) {
     ],
     {
       initialEntries: [
-        '/libraries/kids',
+        '/libraries/kids?tab=overview',
       ],
     },
   );
@@ -677,7 +677,7 @@ function renderNavigableExportWorkspace() {
     ],
     {
       initialEntries: [
-        '/libraries/kids',
+        '/libraries/kids?tab=overview',
       ],
     },
   );
@@ -731,7 +731,7 @@ it.each([
     });
   else await screen.findByText('Export unavailable');
   await act(async () => {
-    await router.navigate('/libraries/family');
+    await router.navigate('/libraries/family?tab=overview');
   });
   await screen.findByRole('heading', {
     name: 'Family',
@@ -778,7 +778,7 @@ it.each([
     }),
   ).toBeDisabled();
   await act(async () => {
-    await router.navigate('/libraries/family');
+    await router.navigate('/libraries/family?tab=overview');
   });
   await screen.findByRole('heading', {
     name: 'Family',
@@ -2265,7 +2265,7 @@ it('drops the library details draft after a discarded Back within the same libra
     {
       initialEntries: [
         '/libraries/kids?tab=collections',
-        '/libraries/kids',
+        '/libraries/kids?tab=overview',
       ],
       initialIndex: 1,
     },
@@ -2910,7 +2910,7 @@ it('follows an accepted publication even if an active attempt appears before the
       name: 'Review publication',
     }),
   ).not.toBeInTheDocument();
-  expect(router.state.location.search).toBe('');
+  expect(router.state.location.search).toBe('?tab=overview');
 });
 
 it('keeps the published preview while access-narrowing changes wait for an explicit refresh', async () => {
@@ -2970,7 +2970,7 @@ it('never describes a withdrawn publication as the published library', async () 
     ],
     {
       initialEntries: [
-        '/libraries/kids',
+        '/libraries/kids?tab=overview',
       ],
     },
   );
@@ -3485,7 +3485,10 @@ describe('library inheritance', () => {
 });
 
 describe('Essentials saved audience workflow', () => {
-  function openEssentials(stage: EssentialsStage, search = '?q=Ess&status=unpublished') {
+  function openEssentials(
+    stage: EssentialsStage,
+    search = '?tab=overview&q=Ess&status=unpublished',
+  ) {
     const stats = essentialsStats(stage);
     const detail = {
       ...library,

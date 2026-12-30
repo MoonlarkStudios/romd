@@ -1,5 +1,5 @@
 import { Checkbox, Group, Text, Tooltip, UnstyledButton } from '@mantine/core';
-import type { CatalogTitle } from '@romd/admin-api-client';
+import type { CatalogTitle, LibraryPreviewTitle } from '@romd/admin-api-client';
 import { IconChevronRight, IconPhoto, IconPhotoOff } from '@tabler/icons-react';
 import { type MouseEventHandler, memo } from 'react';
 import { ArtworkFrame } from '../../components/ArtworkFrame';
@@ -17,7 +17,7 @@ export type CatalogPreview = Pick<
 >;
 
 export interface CatalogRowProps {
-  title: CatalogTitle;
+  title: CatalogTitle | LibraryPreviewTitle;
   selectionDisabled?: boolean;
   selectable?: boolean;
   selected?: boolean;
@@ -26,7 +26,28 @@ export interface CatalogRowProps {
   previewed?: boolean;
   systemName?: string;
 }
-export function CatalogAvailability({ title }: { title: CatalogTitle }) {
+export function GameShelves({ title }: { title: LibraryPreviewTitle }) {
+  const count = title.attachedCollectionCount ?? 0;
+  return (
+    <Text
+      size="xs"
+      c={count ? 'dimmed' : undefined}
+    >
+      {count === 0 ? 'No shelf' : count === 1 ? '1 shelf' : `${count} shelves`}
+    </Text>
+  );
+}
+export function CatalogAvailability({ title }: { title: CatalogRowProps['title'] }) {
+  if ('platformName' in title)
+    return (
+      <Text
+        size="xs"
+        c={title.isPlayable ? 'teal' : 'orange'}
+        fw={550}
+      >
+        {title.isPlayable ? 'Playable' : 'Incomplete'}
+      </Text>
+    );
   const available = title.hasLocalPayload || Number(title.localPayloadVersionCount ?? 0) > 0;
   return (
     <Tooltip
@@ -86,9 +107,10 @@ export const CatalogRow = memo(function CatalogRow({
   onToggleSelected,
   showPreview = false,
   previewed = false,
-  systemName = title.systemKey,
+  systemName = 'systemKey' in title ? title.systemKey : title.platformName,
 }: CatalogRowProps) {
   const poster = title.artwork?.find((item) => item.role === 'Poster');
+  const cover = poster?.url;
   const availableRoles = artworkRoles.filter((role) =>
     title.artwork?.some((item) => item.role === role && item.url),
   );
@@ -117,13 +139,13 @@ export const CatalogRow = memo(function CatalogRow({
       <td className={classes.titleCell}>
         <div className={classes.titleContent}>
           <div className={classes.poster}>
-            {poster?.url ? (
+            {cover ? (
               <ArtworkFrame
                 loading="lazy"
                 artworkRole="Poster"
-                src={poster.url}
+                src={cover}
                 title={title.name}
-                fit={poster.fit === 'Cover' ? 'Cover' : 'Contain'}
+                fit={poster?.fit === 'Cover' ? 'Cover' : 'Contain'}
               />
             ) : (
               <div
@@ -166,36 +188,47 @@ export const CatalogRow = memo(function CatalogRow({
       <td className={classes.availability}>
         <CatalogAvailability title={title} />
       </td>
-      <td className={classes.status}>
-        <CatalogEnrichmentStatus title={title} />
-      </td>
-      <td className={classes.artwork}>
-        <Tooltip
-          label={coverage}
-          events={{
-            hover: true,
-            focus: true,
-            touch: true,
-          }}
-        >
-          <Group
-            role="group"
-            tabIndex={0}
-            gap={5}
-            aria-label={`Artwork: ${coverage}`}
-            c={availableRoles.length === artworkRoles.length ? 'dimmed' : 'yellow'}
-          >
-            {availableRoles.length ? <IconPhoto size={16} /> : <IconPhotoOff size={16} />}
-            <Text size="xs">
-              {availableRoles.length}/{artworkRoles.length}
-            </Text>
-          </Group>
-        </Tooltip>
-      </td>
-      {selectable && (
-        <td className={classes.actions}>
-          <CatalogTrackingAction title={title} />
+      {'platformName' in title ? (
+        <td className={classes.shelfCount}>
+          <GameShelves title={title} />
+          <span className={classes.mobileAvailability}>
+            <CatalogAvailability title={title} />
+          </span>
         </td>
+      ) : (
+        <>
+          <td className={classes.status}>
+            <CatalogEnrichmentStatus title={title} />
+          </td>
+          <td className={classes.artwork}>
+            <Tooltip
+              label={coverage}
+              events={{
+                hover: true,
+                focus: true,
+                touch: true,
+              }}
+            >
+              <Group
+                role="group"
+                tabIndex={0}
+                gap={5}
+                aria-label={`Artwork: ${coverage}`}
+                c={availableRoles.length === artworkRoles.length ? 'dimmed' : 'yellow'}
+              >
+                {availableRoles.length ? <IconPhoto size={16} /> : <IconPhotoOff size={16} />}
+                <Text size="xs">
+                  {availableRoles.length}/{artworkRoles.length}
+                </Text>
+              </Group>
+            </Tooltip>
+          </td>
+          {selectable && (
+            <td className={classes.actions}>
+              <CatalogTrackingAction title={title} />
+            </td>
+          )}
+        </>
       )}
     </tr>
   );

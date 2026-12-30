@@ -21,6 +21,33 @@ update. Choose **Invalid library rules** to find libraries that need repair
 before publication. The Dashboard links to these same lists. Returning from a
 library keeps your search and status filter.
 
+## Browse published games
+
+Opening a published library starts in **All games**. **Live** shows the
+games people can access now. Before first publication the library opens in
+Draft preview. Use **Overview** for audience settings, people, publishing
+and exports. **Edit game access** opens the existing rules editor.
+
+- Press `/` to search by title or alternate name. Combine system, genre and
+  availability filters. Type a system abbreviation such as `SNES` in the
+  system picker. Remove a filter with its chip. The game search is independent
+  of the search you used to find the library.
+- Choose **Without a shelf** or **On multiple shelves** to check coverage.
+  A shelf opens in its own order with covers. Switch between list and grid
+  without losing your filters. ROMD remembers the layout for shelves and
+  the general game list separately. Use **Also on other shelves** within a
+  shelf to find games that appear elsewhere in this library. On a phone,
+  choose a view above the list.
+- Each page shows up to 48 games. A game with several releases counts once.
+  Open a row to inspect its shelves and availability. Use the arrow keys on
+  a preview button to move between rows. Escape closes the inspector.
+  **View releases** opens the title editor. **Back to library games**
+  returns to the same results.
+
+Browsing never changes a shelf or publishes a draft. If the underlying data
+changes between pages, the browser restarts from the first page with your
+filters intact. Use **Refresh games** if the results change again.
+
 ## Combine collections
 
 In **Collections**, select **GameCube Essentials**, **Nintendo Top 50**

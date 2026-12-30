@@ -1,4 +1,4 @@
-import { Badge, Button, Checkbox, Group, Pill, Select } from '@mantine/core';
+import { Badge, Button, Checkbox, Group, Select } from '@mantine/core';
 import { IconAdjustmentsHorizontal, IconChevronDown } from '@tabler/icons-react';
 import { useId, useState } from 'react';
 import {
@@ -14,6 +14,7 @@ import {
   lastAttemptStatuses,
   parseLastAttempt,
 } from './catalogEnrichmentFilters';
+import { GameFilterPills, GameSystemFilter } from './GameBrowserControls';
 import type {
   ReleaseCompletenessFilter,
   ReleaseReviewFilter,
@@ -43,7 +44,7 @@ const ARTWORK = [
     label: 'Artwork match needs review',
   },
 ];
-const GENRES = [
+export const GENRES = [
   'Action',
   'Adventure',
   'Arcade',
@@ -127,23 +128,13 @@ export function CatalogFilters({ filters, lockedFilterLabels }: Props) {
             filters.lockedFilters.systemKey}
         </Badge>
       ) : (
-        <Select
+        <GameSystemFilter
           className={classes.systemFilter}
-          label="System"
-          placeholder="All systems"
-          data={
-            platforms?.map((p) => ({
-              value: p.key,
-              label: p.name,
-            })) ?? []
-          }
-          value={filters.filters.systemKey ?? null}
+          choices={platforms ?? []}
+          value={filters.filters.systemKey}
           onChange={(v) => filters.setFilter('systemKey', v)}
-          disabled={isLoading}
-          error={isError ? 'Could not load systems' : undefined}
-          nothingFoundMessage="No matching systems"
-          clearable
-          searchable
+          loading={isLoading}
+          failed={isError}
         />
       )}
       <Button
@@ -312,25 +303,10 @@ export function ActiveCatalogFilters({ filters }: { filters: UseCatalogFiltersRe
       label: filters.filters.tracked === 'tracked' ? 'Tracked' : 'Untracked',
       remove: () => filters.setFilter('tracked', 'all'),
     });
-  return items.length ? (
-    <Group gap="xs">
-      {items.map((item) => (
-        <Pill
-          key={item.key}
-          withRemoveButton
-          onRemove={item.remove}
-        >
-          {item.label}
-        </Pill>
-      ))}
-      <Button
-        variant="subtle"
-        color="gray"
-        size="compact-xs"
-        onClick={filters.clearFilters}
-      >
-        Clear filters
-      </Button>
-    </Group>
-  ) : null;
+  return (
+    <GameFilterPills
+      items={items}
+      clear={filters.clearFilters}
+    />
+  );
 }
