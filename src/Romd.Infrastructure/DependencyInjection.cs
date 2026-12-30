@@ -508,6 +508,7 @@ public static class DependencyInjection
     {
         services.TryAddScoped<ILibraryCandidateReader, MaterializationDataProvider>();
         services.AddScoped<ILibraryDraftEvaluator, LibraryDraftEvaluator>();
+        services.AddScoped<Romd.Admin.Application.Libraries.Queries.BrowseLibrary.ILibraryBrowser, LibraryDraftEvaluator>();
         services.AddScoped<ITaxonomyResolver<Region>>(sp =>
             new TaxonomyResolver<Region>(
                 sp.GetRequiredService<ITaxonomyRepository<Region>>(),

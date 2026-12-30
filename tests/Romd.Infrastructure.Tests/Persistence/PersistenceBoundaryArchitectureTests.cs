@@ -130,6 +130,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "RemoveOrphansAsync", "ExecuteSqlAsync"),
         // Join parameterized bundled hardware facts before ordering the system keyset and bounded era suggestions.
         Sql(Persistence + "Repositories/ConsumerBrowseRepository.cs", "ConsumerBrowseRepository", "ProjectPlatformSummaries", "SqlQuery"),
+        Sql(Persistence + "Repositories/LibraryDraftEvaluator.Browse.cs", "LibraryDraftEvaluator", "BrowseScopeAsync", "SqlQuery"),
         // Serializes retryable session upserts for one user inside the application-owned transaction.
         Sql(Persistence + "PlayActivityUnitOfWork.cs", "PlayActivityUnitOfWork", "BeginAsync", "ExecuteSqlInterpolatedAsync"),
         // Parameterized account lock serializes Play Later changes inside the caller-owned transaction.

@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Romd.Contracts.Common.Models;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryDiscSetOptions;
+using Romd.Admin.Application.Libraries.Queries.BrowseLibrary;
 using Romd.Admin.Application.Libraries.Queries.EvaluateLibrary;
 using ErrorOr;
 using Romd.Admin.Application.Libraries.Commands.SetLibraryAttachments;
@@ -107,6 +108,15 @@ public static class LibraryEndpoints
             .WithName("ListLibraryCollections")
             .Produces<Page<LibraryCollection>>().ProducesProblems(400, 404);
 
+        group.MapGet("{libraryId}/titles", BrowseTitles)
+            .WithName("BrowseLibraryTitles")
+            .WithDescription("Browse this library's published owned games. Each cursor is bound to the filters and result version.")
+            .Produces<LibraryBrowsePage>().ProducesProblems(404, 409);
+        group.MapGet("{libraryId}/titles/count", CountTitles)
+            .WithName("CountLibraryTitles")
+            .WithDescription("Count distinct matching Live games without reading artwork. Compare observationId with the displayed page.")
+            .Produces<LibraryBrowseCount>().ProducesProblems(404, 409);
+
         group.MapGet("{libraryId}/titles/{titleId}/releases", GetTitleReleaseDiagnostics)
             .WithName("ListLibraryTitleReleaseDiagnostics")
             .Produces<Page<ContractLibraryTitleReleaseDiagnostics>>().ProducesProblems(400)
@@ -191,6 +201,23 @@ public static class LibraryEndpoints
             ids.Select((id, index) => (id, request.Collections[index].IsFeatured)).ToList()), ct);
         return result.Match(_ => Results.NoContent(), ToLibraryProblem);
     }
+
+    private static async Task<IResult> BrowseTitles(Sqid libraryId,
+        IQueryHandler<BrowseLibraryQuery, LibraryBrowsePage> handler, CancellationToken ct,
+        Sqid? collectionId = null, [StringLength(200)] string? query = null, SystemKeyParameter? systemKey = null,
+        [StringLength(200, MinimumLength = 1)] string? genre = null, LibraryCoverage coverage = LibraryCoverage.All,
+        LibraryCompleteness completeness = LibraryCompleteness.All, LibraryBrowseOrder order = LibraryBrowseOrder.Name,
+        string? cursor = null, [Range(1, 100)] int limit = 48) =>
+        (await handler.HandleAsync(new(new(libraryId.Value, collectionId?.Value, query, systemKey?.SystemId, genre,
+            coverage, completeness), order, cursor, limit), ct)).Match(Results.Ok, ToLibraryProblem);
+
+    private static async Task<IResult> CountTitles(Sqid libraryId,
+        IQueryHandler<CountLibraryTitlesQuery, LibraryBrowseCount> handler, CancellationToken ct,
+        Sqid? collectionId = null, [StringLength(200)] string? query = null, SystemKeyParameter? systemKey = null,
+        [StringLength(200, MinimumLength = 1)] string? genre = null, LibraryCoverage coverage = LibraryCoverage.All,
+        LibraryCompleteness completeness = LibraryCompleteness.All) =>
+        (await handler.HandleAsync(new(new(libraryId.Value, collectionId?.Value, query, systemKey?.SystemId, genre,
+            coverage, completeness)), ct)).Match(Results.Ok, ToLibraryProblem);
 
     private static async Task<IResult> GetPreview(Sqid libraryId, IQueryHandler<GetLibraryPreviewQuery, Page<LibraryPreviewTitle>> handler,
         Sqid? collectionId = null, string? cursor = null, [Range(1, 100)] int limit = 48, LibraryPreviewView view = LibraryPreviewView.Live,

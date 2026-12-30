@@ -22,6 +22,7 @@ using Romd.Admin.Application.Libraries.Commands.DeleteLibrary;
 using Romd.Admin.Application.Libraries.Commands.ForceMaterializeLibrary;
 using Romd.Admin.Application.Libraries.Commands.UpdateLibrary;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryById;
+using Romd.Admin.Application.Libraries.Queries.BrowseLibrary;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryDiscSetOptions;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryCollections;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryGenreFacets;
@@ -498,6 +499,8 @@ public sealed class LibraryEndpointsTests
             new("/libraries/{libraryId}/configuration/preview", "POST", "PreviewLibraryConfiguration", [200, 400, 404, 409], typeof(LibraryEvaluation)),
             new("/libraries/{libraryId}/attachments", "GET", "ListLibraryAttachments", [200, 404], typeof(IReadOnlyList<LibraryAttachment>)),
             new("/libraries/{libraryId}/attachments", "PUT", "ReplaceLibraryAttachments", [204, 400, 404], typeof(void)),
+            new("/libraries/{libraryId}/titles", "GET", "BrowseLibraryTitles", [200, 400, 404, 409], typeof(LibraryBrowsePage)),
+            new("/libraries/{libraryId}/titles/count", "GET", "CountLibraryTitles", [200, 400, 404, 409], typeof(LibraryBrowseCount)),
             new("/libraries/{libraryId}/preview", "GET", "ListLibraryPreviewTitles", [200, 400, 404, 409], typeof(Page<LibraryPreviewTitle>)),
             new("/libraries/{libraryId}/preview/stats", "GET", "GetLibraryPreviewStats", [200, 400, 404, 409], typeof(LibraryPreviewStats)),
             new("/collections/{collectionId}/library-placements", "GET", "ListCollectionLibraryPlacements", [200, 400, 404], typeof(Page<CollectionLibraryPlacement>)),
@@ -635,6 +638,8 @@ public sealed class LibraryEndpointsTests
     {
         services.AddSingleton(Substitute.For<IQueryHandler<EvaluateLibraryQuery, LibraryEvaluation>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetLibraryAttachmentsQuery, IReadOnlyList<LibraryAttachment>>>());
+        services.AddSingleton(Substitute.For<IQueryHandler<BrowseLibraryQuery, LibraryBrowsePage>>());
+        services.AddSingleton(Substitute.For<IQueryHandler<CountLibraryTitlesQuery, LibraryBrowseCount>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetLibraryPreviewQuery, Page<LibraryPreviewTitle>>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetLibraryPreviewStatsQuery, LibraryPreviewStats>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetCollectionPlacementsQuery, Page<CollectionLibraryPlacement>>>());

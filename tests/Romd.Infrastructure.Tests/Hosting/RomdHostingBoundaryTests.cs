@@ -785,7 +785,11 @@ public sealed class RomdHostingBoundaryTests
             .Distinct()
             .ToArray();
 
-        libraryHandlerServiceTypes.Length.ShouldBe(20);
+        libraryHandlerServiceTypes.Length.ShouldBe(22);
+        libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<Romd.Admin.Application.Libraries.Queries.BrowseLibrary.BrowseLibraryQuery,
+            Romd.Contracts.Management.Libraries.LibraryBrowsePage>));
+        libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<Romd.Admin.Application.Libraries.Queries.BrowseLibrary.CountLibraryTitlesQuery,
+            Romd.Contracts.Management.Libraries.LibraryBrowseCount>));
         libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<GetLibraryPreviewStatsQuery,
             Romd.Contracts.Management.Libraries.LibraryPreviewStats>));
         libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<GetLibraryDiscSetOptionsQuery,

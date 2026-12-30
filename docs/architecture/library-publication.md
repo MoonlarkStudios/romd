@@ -139,6 +139,33 @@ customization. Readers use the same relation for coverage, previews and
 consumer shelves. Placement changes take effect on save, independently of
 game publication.
 
+## Live game browser
+
+Admin `GET /api/libraries/{libraryId}/titles` and its `/count` sibling
+read a repeatable snapshot per request. These endpoints avoid hydrating the
+saved configuration, evaluating Draft and computing preview diagnostics.
+They intersect owned published titles with Catalog title and alias search,
+system, presented genre, playability and effective shelf membership before
+counting or paging. Pages default to 48, with a maximum of 100. Only the
+current page gets artwork and shelf IDs. The browser fetches attached shelf
+summaries separately. A null publication time sends the curator to Draft.
+
+The observation binds the library, normalized filters, publication and the
+committed writer IDs in `romd.library_browse_versions`. Statement triggers
+on the publication, shelf, title, lookup, system and metadata input tables
+mark the same transaction as the change. Writers reuse unlocked slots or
+add a slot on contention. Readers scan this small set instead of computing
+a membership fingerprint on every page. A rollback also rolls back the
+mark. Invalidation is conservative across libraries, including unrelated
+writes to those tables. Keep the trigger list in sync with
+`PresentedTitles` and the search predicates.
+
+The cursor also binds the sort and final title ID. Under the same observation
+the server looks up that title's seek keys, using the ID to break ties.
+A changed query or sort returns 400. A stale continuation returns 409.
+The browser accepts a count only for the displayed observation and restarts
+once if they disagree. Further conflicts require a manual refresh.
+
 ## Saved audience previews
 
 Admin callers start with `GET /api/libraries/{libraryId}/preview/stats`.

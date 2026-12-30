@@ -3604,6 +3604,250 @@
         }
       }
     },
+    "/api/libraries/{libraryId}/titles": {
+      "get": {
+        "tags": [
+          "Libraries"
+        ],
+        "description": "Browse this library's published owned games. Each cursor is bound to the filters and result version.",
+        "operationId": "BrowseLibraryTitles",
+        "parameters": [
+          {
+            "name": "libraryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "schema": {
+              "maxLength": 200,
+              "minLength": 0,
+              "type": "string"
+            }
+          },
+          {
+            "name": "systemKey",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "genre",
+            "in": "query",
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "name": "coverage",
+            "in": "query",
+            "schema": {
+              "default": "All",
+              "$ref": "#/components/schemas/LibraryCoverage"
+            }
+          },
+          {
+            "name": "completeness",
+            "in": "query",
+            "schema": {
+              "default": "All",
+              "$ref": "#/components/schemas/LibraryCompleteness"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "schema": {
+              "default": "Name",
+              "$ref": "#/components/schemas/LibraryBrowseOrder"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer",
+              "format": "int32",
+              "default": 48
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryBrowsePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/libraries/{libraryId}/titles/count": {
+      "get": {
+        "tags": [
+          "Libraries"
+        ],
+        "description": "Count distinct matching Live games without reading artwork. Compare observationId with the displayed page.",
+        "operationId": "CountLibraryTitles",
+        "parameters": [
+          {
+            "name": "libraryId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "collectionId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "schema": {
+              "maxLength": 200,
+              "minLength": 0,
+              "type": "string"
+            }
+          },
+          {
+            "name": "systemKey",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "genre",
+            "in": "query",
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "name": "coverage",
+            "in": "query",
+            "schema": {
+              "default": "All",
+              "$ref": "#/components/schemas/LibraryCoverage"
+            }
+          },
+          {
+            "name": "completeness",
+            "in": "query",
+            "schema": {
+              "default": "All",
+              "$ref": "#/components/schemas/LibraryCompleteness"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryBrowseCount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/libraries/{libraryId}/titles/{titleId}/releases": {
       "get": {
         "tags": [
@@ -24651,6 +24895,70 @@
           }
         }
       },
+      "LibraryBrowseCount": {
+        "required": [
+          "observationId",
+          "count"
+        ],
+        "type": "object",
+        "properties": {
+          "observationId": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "LibraryBrowseOrder": {
+        "enum": [
+          "Name",
+          "System",
+          "Shelf"
+        ]
+      },
+      "LibraryBrowsePage": {
+        "required": [
+          "name",
+          "publishedAt",
+          "hasPendingChanges",
+          "observationId",
+          "titles",
+          "shelvesByTitle"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "publishedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "hasPendingChanges": {
+            "type": "boolean"
+          },
+          "observationId": {
+            "type": "string"
+          },
+          "titles": {
+            "$ref": "#/components/schemas/PageOfLibraryPreviewTitle"
+          },
+          "shelvesByTitle": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "LibraryCollection": {
         "required": [
           "id",
@@ -24697,6 +25005,13 @@
             "type": "boolean"
           }
         }
+      },
+      "LibraryCompleteness": {
+        "enum": [
+          "All",
+          "Playable",
+          "Incomplete"
+        ]
       },
       "LibraryConfiguration": {
         "type": "object",
@@ -24811,6 +25126,13 @@
             }
           }
         }
+      },
+      "LibraryCoverage": {
+        "enum": [
+          "All",
+          "Uncovered",
+          "Multiple"
+        ]
       },
       "LibraryDiscSetOption": {
         "required": [

@@ -278,7 +278,9 @@ links, membership revisions and transactional invalidation for each dependent
 draft. Shelf placement does not populate these links.
 Migration `20261229213456_UnifiedLibraryInputs` records each collection's
 role, preserves existing inclusions and adds indexed `LibraryDependencies`
-for the builder. Schema readiness is version 114.
+for the builder. Migration `20261230010000_LibraryBrowseVersions` adds
+transactional change tracking for the [Live game browser](../architecture/library-publication.md#live-game-browser).
+Schema readiness is version 115.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

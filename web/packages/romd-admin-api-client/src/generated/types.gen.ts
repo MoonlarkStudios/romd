@@ -1296,6 +1296,24 @@ export type LibraryAttachmentRequest = {
     isFeatured: boolean;
 };
 
+export type LibraryBrowseCount = {
+    observationId: string;
+    count: number;
+};
+
+export type LibraryBrowseOrder = 'Name' | 'System' | 'Shelf';
+
+export type LibraryBrowsePage = {
+    name: string;
+    publishedAt: null | string;
+    hasPendingChanges: boolean;
+    observationId: string;
+    titles: PageOfLibraryPreviewTitle;
+    shelvesByTitle: {
+        [key: string]: Array<string>;
+    };
+};
+
 export type LibraryCollection = {
     id: string;
     name: string;
@@ -1308,6 +1326,8 @@ export type LibraryCollectionChange = {
     titleIds: Array<string>;
     adding: boolean;
 };
+
+export type LibraryCompleteness = 'All' | 'Playable' | 'Incomplete';
 
 export type LibraryConfiguration = {
     sourceCollectionIds?: Array<string>;
@@ -1332,6 +1352,8 @@ export type LibraryConfiguration = {
     includeTitleIds?: Array<string>;
     excludeTitleIds?: Array<string>;
 };
+
+export type LibraryCoverage = 'All' | 'Uncovered' | 'Multiple';
 
 export type LibraryDiscSetOption = {
     id: string;
@@ -5036,6 +5058,93 @@ export type ListLibraryCollectionsResponses = {
 };
 
 export type ListLibraryCollectionsResponse = ListLibraryCollectionsResponses[keyof ListLibraryCollectionsResponses];
+
+export type BrowseLibraryTitlesData = {
+    body?: never;
+    path: {
+        libraryId: string;
+    };
+    query?: {
+        collectionId?: string;
+        query?: string;
+        systemKey?: string;
+        genre?: string;
+        coverage?: LibraryCoverage;
+        completeness?: LibraryCompleteness;
+        order?: LibraryBrowseOrder;
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/libraries/{libraryId}/titles';
+};
+
+export type BrowseLibraryTitlesErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type BrowseLibraryTitlesError = BrowseLibraryTitlesErrors[keyof BrowseLibraryTitlesErrors];
+
+export type BrowseLibraryTitlesResponses = {
+    /**
+     * OK
+     */
+    200: LibraryBrowsePage;
+};
+
+export type BrowseLibraryTitlesResponse = BrowseLibraryTitlesResponses[keyof BrowseLibraryTitlesResponses];
+
+export type CountLibraryTitlesData = {
+    body?: never;
+    path: {
+        libraryId: string;
+    };
+    query?: {
+        collectionId?: string;
+        query?: string;
+        systemKey?: string;
+        genre?: string;
+        coverage?: LibraryCoverage;
+        completeness?: LibraryCompleteness;
+    };
+    url: '/api/libraries/{libraryId}/titles/count';
+};
+
+export type CountLibraryTitlesErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type CountLibraryTitlesError = CountLibraryTitlesErrors[keyof CountLibraryTitlesErrors];
+
+export type CountLibraryTitlesResponses = {
+    /**
+     * OK
+     */
+    200: LibraryBrowseCount;
+};
+
+export type CountLibraryTitlesResponse = CountLibraryTitlesResponses[keyof CountLibraryTitlesResponses];
 
 export type ListLibraryTitleReleaseDiagnosticsData = {
     body?: never;

@@ -134,6 +134,10 @@ public sealed partial class EssentialsLibraryEndpointsTests
             using var editor = host.CreateClient().WithTestUser(Guid.NewGuid(), roles: [role]);
             using var deniedStats = await editor.GetAsync($"{path}/preview/stats");
             deniedStats.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+            using var deniedGames = await editor.GetAsync($"{path}/titles");
+            deniedGames.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+            using var deniedCount = await editor.GetAsync($"{path}/titles/count");
+            deniedCount.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
             using var deniedPage = await editor.GetAsync(Preview(path, stats, "Draft"));
             deniedPage.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         }
@@ -192,6 +196,18 @@ public sealed partial class EssentialsLibraryEndpointsTests
         published.Collections.ShouldAllBe(s => s.DraftCount == 10 && s.LiveCount == 10);
         var live = await ReadPagesAsync<LibraryPreviewTitle>(admin, $"{path}/preview", 67);
         live.Select(t => t.Id).ShouldBe(Selection);
+        var games = (await admin.GetFromJsonAsync<LibraryBrowsePage>($"{path}/titles", json)).ShouldNotBeNull();
+        var total = (await admin.GetFromJsonAsync<LibraryBrowseCount>($"{path}/titles/count", json)).ShouldNotBeNull();
+        total.Count.ShouldBe(67);
+        total.ObservationId.ShouldBe(games.ObservationId);
+        games.Titles.Items.Count.ShouldBe(48);
+        games.Titles.Items.ShouldAllBe(t => games.ShelvesByTitle[t.Id].Length == t.AttachedCollectionCount);
+        var after = Uri.EscapeDataString(games.Titles.NextCursor.ShouldNotBeNull());
+        var more = (await admin.GetFromJsonAsync<LibraryBrowsePage>($"{path}/titles?cursor={after}", json)).ShouldNotBeNull();
+        more.Titles.NextCursor.ShouldBeNull();
+        games.Titles.Items.Concat(more.Titles.Items).Select(t => t.Id).Order().ShouldBe(Selection.Order());
+        using var invalid = await admin.GetAsync($"{path}/titles?cursor={after}&order=System");
+        invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
         var swapped = fromCollections
             ? configuration with { IncludeTitleIds = [IdCoder.Encode(68)], ExcludeTitleIds = [IdCoder.Encode(11)] }
