@@ -39,6 +39,9 @@ vi.mock('@romd/admin-api-client', async () => {
     ...actual,
     replaceLibraryAttachments: vi.fn(),
     listCollections: vi.fn(),
+    listCollectionPicks: vi.fn(),
+    previewGameSelection: vi.fn(),
+    applyGameSelection: vi.fn(),
     listCollectionLibraryPlacements: vi.fn(),
     getLibrary: vi.fn(),
     getLibraryPreviewStats: vi.fn(),
@@ -59,6 +62,7 @@ vi.mock('@romd/admin-api-client', async () => {
 });
 
 import {
+  applyGameSelection,
   createCollection,
   createCollectionItem,
   getCollection,
@@ -69,10 +73,12 @@ import {
   listAdminSystems,
   listCatalogTitles,
   listCollectionLibraryPlacements,
+  listCollectionPicks,
   listCollections,
   listLibraries,
   listLibraryAttachments,
   listLibraryPreviewTitles,
+  previewGameSelection,
   replaceCollectionItemOrder,
   replaceLibraryAttachments,
   updateCollection,
@@ -283,6 +289,107 @@ function mockEssentialsFixture(stage: EssentialsStage, id = 'B') {
 }
 
 describe('Collections', () => {
+  it('opens bulk picks without loading every item and reviews shelf gains separately from draft losses', async () => {
+    const item = {
+      id: 'star',
+      name: 'Star',
+      system: {
+        name: 'SNES',
+      },
+      hasLocalFiles: true,
+      isTracked: true,
+    };
+    vi.mocked(listCollectionPicks).mockResolvedValue({
+      data: {
+        name: 'Essential RPGs',
+        revision: 'membership',
+        pickedCount: 3,
+        matchKey: 'capture',
+        matchCount: 3812,
+        availableCount: 3812,
+        titles: finalPage([
+          item,
+        ]),
+      },
+    } as never);
+    vi.mocked(previewGameSelection).mockResolvedValue({
+      data: {
+        visibleMatches: [
+          'star',
+        ],
+        addCount: 3812,
+        removeCount: 0,
+        reviewKey: 'review',
+        items: finalPage([
+          item,
+        ]),
+        audiences: [
+          {
+            id: 'family',
+            name: 'Family',
+            isSource: true,
+            isShelf: true,
+            shelfAdditions: 36,
+            draftGains: 0,
+            draftLosses: 17,
+            gainsVsLive: 0,
+            lossesVsLive: 17,
+            outcomes: [
+              {
+                reason: 'ExcludedCollection',
+                count: 3812,
+              },
+            ],
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(applyGameSelection).mockResolvedValue({
+      data: {
+        pickedCount: 3815,
+      },
+    } as never);
+    renderCollection('/collections?q=Essential');
+    fireEvent.click(
+      await screen.findByRole('link', {
+        name: 'Add games to Essential RPGs',
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Add all 3,812 matching',
+      }),
+    );
+    await screen.findByText('3,812 to add');
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Review changes',
+      }),
+    );
+    const dialog = within(await screen.findByRole('dialog'));
+    await dialog.findByText('Live shelf +36 now');
+    expect(dialog.getByText(/Draft access · .*−17/)).toBeVisible();
+    expect(dialog.getByText(/would remove access/)).toBeVisible();
+    fireEvent.click(
+      dialog.getByRole('button', {
+        name: 'Add to collection',
+      }),
+    );
+    await screen.findByText(/Collection saved · 3,815 games/);
+    expect(vi.mocked(applyGameSelection).mock.calls[0][0].body.selection).toMatchObject({
+      target: 'Collection',
+      targetId: 'rpgs',
+      revision: 'membership',
+      add: [],
+    });
+    expect(mockGetCollectionDetail).not.toHaveBeenCalled();
+    expect(createCollectionItem).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('link', {
+        name: 'All collections',
+      }),
+    ).toHaveAttribute('href', '/collections?q=Essential');
+  });
   beforeEach(() => {
     permissions.canManageUsers = true;
     vi.mocked(listCollectionLibraryPlacements).mockResolvedValue({
@@ -1577,8 +1684,9 @@ describe('Collections', () => {
       },
     } as never);
     renderCollection('/collections/B?tab=preview&library=essentials&mode=Changes&q=Family');
+    await screen.findByLabelText('Why hidden? T11');
     await userEvent.click(
-      await screen.findByRole('button', {
+      screen.getByRole('button', {
         name: 'Why hidden? T11',
       }),
     );
@@ -1653,7 +1761,7 @@ describe('Collections', () => {
       'greats',
     );
     const row = await screen.findByRole('link', {
-      name: /Essential RPGs/,
+      name: /^Essential RPGs/,
     });
     expect(row).toHaveAttribute('href', '/collections/rpgs?q=greats');
     await userEvent.click(row);
@@ -1669,7 +1777,7 @@ describe('Collections', () => {
     );
     expect(
       await screen.findByRole('link', {
-        name: /Essential RPGs/,
+        name: /^Essential RPGs/,
       }),
     ).toHaveFocus();
     expect(

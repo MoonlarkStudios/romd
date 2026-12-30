@@ -875,6 +875,7 @@ export type GameSelectionAudience = {
     gainsVsLive: number;
     lossesVsLive: number;
     outcomes: Array<GameSelectionOutcome>;
+    ratings: null | ContentRatingPolicy;
 };
 
 export type GameSelectionFilter = {

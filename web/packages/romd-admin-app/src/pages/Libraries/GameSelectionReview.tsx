@@ -1,0 +1,617 @@
+import {
+  ActionIcon,
+  Alert,
+  Badge,
+  Button,
+  Group,
+  Modal,
+  Skeleton,
+  Stack,
+  Text,
+  Tooltip,
+  UnstyledButton,
+} from '@mantine/core';
+import type { GameSelectionAudience, GameSelectionItem } from '@romd/admin-api-client';
+import {
+  IconChevronLeft,
+  IconChevronRight,
+  IconRotateClockwise2,
+  IconX,
+} from '@tabler/icons-react';
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { GameCover } from '../../components/GameCover';
+import classes from './LibraryPicks.module.css';
+import { exclusionReasons } from './libraryEvaluation';
+import { type LibraryPicksState, pickLimit, previewSelection } from './useLibraryPicks';
+
+const labels: Record<string, string> = {
+  ...exclusionReasons,
+  OnShelf: 'Will appear on shelf',
+  OutsideLive: 'Hidden from this shelf',
+  NewlyIncluded: 'New in draft',
+  AlreadyIncluded: 'Already in draft',
+  ContentRating: 'Above rating limit',
+  UnknownRatingNeedsReview: 'Unrated · needs review',
+  UnknownRatingHidden: 'Unrated · hidden',
+  Untracked: 'Not tracked',
+  MissingRom: 'No eligible local files',
+  NoLinkedRelease: 'No linked release',
+  NotInIncludeList: 'Outside handpicked games',
+};
+
+function summary(browser: LibraryPicksState, addCount = browser.addCount) {
+  const { removeCount } = browser;
+  if (addCount === undefined) return browser.matchError ? 'Check selection' : 'Counting games…';
+  if (!addCount && !removeCount) return 'No games selected';
+  return [
+    addCount > 0 && `${addCount.toLocaleString()} to add`,
+    removeCount > 0 && `${removeCount.toLocaleString()} to remove`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function delta(gains: number, losses: number) {
+  return gains || losses ? `+${gains.toLocaleString()} / −${losses.toLocaleString()}` : 'No change';
+}
+
+type Drill = {
+  audienceId?: string;
+  outcome?: string;
+};
+function Impact({
+  audience,
+  collection,
+  drill,
+  onDrill,
+}: {
+  audience: GameSelectionAudience;
+  collection: boolean;
+  drill: Drill;
+  onDrill: (next: Drill) => void;
+}) {
+  const active = drill.audienceId === audience.id;
+  const outcomes = audience.outcomes;
+  const policy = audience.ratings;
+  return (
+    <section
+      className={classes.impact}
+      aria-label={`${audience.name} impact`}
+    >
+      <Group
+        justify="space-between"
+        gap="xs"
+      >
+        <Text
+          fw={650}
+          size="sm"
+        >
+          {collection ? audience.name : 'Audience impact'}
+        </Text>
+        {collection && (
+          <Text
+            size="xs"
+            fw={600}
+            c={audience.isShelf ? 'teal' : 'dimmed'}
+          >
+            {audience.isShelf
+              ? `Live shelf +${audience.shelfAdditions.toLocaleString()} now`
+              : 'No Live shelf'}
+          </Text>
+        )}
+      </Group>
+      {policy && (
+        <Text
+          size="xs"
+          c="dimmed"
+          mt={4}
+        >
+          {policy.maxMinimumAge == null
+            ? 'No age limit'
+            : `Allows ratings up to ${policy.maxMinimumAge}+`}{' '}
+          ·{' '}
+          {policy.unknownRatingPolicy === 'Allow'
+            ? 'Unrated allowed'
+            : policy.unknownRatingPolicy === 'Hide'
+              ? 'Unrated hidden'
+              : 'Unrated held for review'}
+          {policy.allowRefusedClassification ? ' · Refused classifications allowed' : ''}
+        </Text>
+      )}
+      {(!collection || audience.isSource) && (
+        <Group
+          gap="md"
+          mt={4}
+        >
+          <Text
+            size="xs"
+            c={audience.draftLosses ? 'orange' : 'dimmed'}
+          >
+            Draft access · {delta(audience.draftGains, audience.draftLosses)}
+          </Text>
+          <Text
+            size="xs"
+            c="dimmed"
+          >
+            If published vs Live · {delta(audience.gainsVsLive, audience.lossesVsLive)}
+          </Text>
+        </Group>
+      )}
+      {collection && !audience.isSource && (
+        <Text
+          size="xs"
+          c="dimmed"
+          mt={4}
+        >
+          Shelf only · No change to draft access
+        </Text>
+      )}
+      <div className={classes.outcomes}>
+        {outcomes.map((o) => {
+          const selected = active && drill.outcome === o.reason;
+          return (
+            <UnstyledButton
+              key={o.reason}
+              aria-pressed={selected}
+              onClick={() =>
+                onDrill(
+                  selected
+                    ? {}
+                    : {
+                        audienceId: audience.id,
+                        outcome: o.reason,
+                      },
+                )
+              }
+            >
+              <span data-kind={o.reason}>{o.count.toLocaleString()}</span>
+              {![
+                'OnShelf',
+                'OutsideLive',
+                'NewlyIncluded',
+                'AlreadyIncluded',
+              ].includes(o.reason) && 'Hidden · '}
+              {labels[o.reason] ?? o.reason}
+              <IconChevronRight size={13} />
+            </UnstyledButton>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function Review({ browser, close }: { browser: LibraryPicksState; close: () => void }) {
+  const { selection, collection, save, stale } = browser;
+  const [drill, setDrill] = useState<Drill>({});
+  const [pages, setPages] = useState<string[]>([]);
+  const cursor = pages.at(-1);
+  const [reviewAttempt, setReviewAttempt] = useState(0);
+  const preview = useQuery({
+    queryKey: [
+      'game-selection-review',
+      selection,
+      drill,
+      cursor,
+      reviewAttempt,
+    ],
+    enabled: !!selection && !stale,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: ({ signal }) => {
+      if (!selection) throw new Error('Missing selection');
+      return previewSelection(
+        {
+          selection,
+          review: true,
+          ...drill,
+          cursor,
+        },
+        signal,
+      );
+    },
+  });
+  const data = preview.data;
+  const key = data?.reviewKey;
+  const saving = save.isPending;
+  const page = data?.items;
+  const total = (data?.addCount ?? 0) + (data?.removeCount ?? 0);
+  const audience = data?.audiences.find((a) => a.id === drill.audienceId);
+  const count = audience?.outcomes.find((o) => o.reason === drill.outcome)?.count ?? total;
+  const filter = (next: Drill) => {
+    setPages([]);
+    setDrill(next);
+  };
+  function undo(item: GameSelectionItem) {
+    filter({});
+    if (total === 1) close();
+    browser.undo(item);
+  }
+  function retry() {
+    filter({});
+    save.reset();
+    setReviewAttempt((n) => n + 1);
+  }
+  return (
+    <Stack gap="sm">
+      <Group
+        justify="space-between"
+        gap="xs"
+      >
+        <Text
+          size="lg"
+          fw={650}
+        >
+          {summary(browser, data?.addCount)}
+        </Text>
+        {browser.exceptions.length > 0 && (
+          <Text
+            c="dimmed"
+            size="sm"
+          >
+            {browser.exceptions.length.toLocaleString()} skipped
+          </Text>
+        )}
+      </Group>
+      <Text
+        size="sm"
+        c="dimmed"
+      >
+        {collection
+          ? 'Games append in title order. Existing order and notes stay intact. Live shelves update immediately for games people already have access to. Draft changes require publication.'
+          : 'Hidden additions stay in your picks. Live access stays the same until you publish.'}
+      </Text>
+      {preview.isFetching && (
+        <Stack gap="xs">
+          <Text
+            size="sm"
+            role="status"
+          >
+            Checking audience limits and availability…
+          </Text>
+          <Skeleton h={72} />
+          <Skeleton h={118} />
+        </Stack>
+      )}
+      {data && (
+        <>
+          {collection && !data.audiences.length && (
+            <Text size="sm">No libraries currently use this collection.</Text>
+          )}
+          {data.audiences.map((a) => (
+            <Impact
+              key={a.id}
+              audience={a}
+              collection={collection}
+              drill={drill}
+              onDrill={filter}
+            />
+          ))}
+          {collection && data.audiences.some((a) => a.isSource && a.draftLosses > 0) && (
+            <Alert color="orange">
+              Adding these games would remove access in at least one draft. Check the affected
+              libraries before saving.
+            </Alert>
+          )}
+          <Group
+            justify="space-between"
+            gap={4}
+          >
+            <Text
+              size="sm"
+              fw={600}
+            >
+              {drill.outcome
+                ? `${audience?.name} · ${labels[drill.outcome] ?? drill.outcome}`
+                : 'Selected games'}
+            </Text>
+            {drill.outcome && (
+              <Button
+                size="compact-xs"
+                variant="subtle"
+                onClick={() => filter({})}
+              >
+                Show all
+              </Button>
+            )}
+          </Group>
+          <ul
+            className={classes.review}
+            key={cursor ?? 'first'}
+          >
+            {page?.items.map((item) => (
+              <li key={item.id}>
+                <GameCover url={item.coverUrl} />
+                <div>
+                  <Text
+                    size="sm"
+                    fw={600}
+                  >
+                    {item.name}
+                  </Text>
+                  <Text
+                    size="xs"
+                    c="dimmed"
+                  >
+                    {item.system.compactLabel || item.system.name}
+                    {item.reason ? ` · ${labels[item.reason] ?? item.reason}` : ''}
+                  </Text>
+                </div>
+                <Badge
+                  color={item.removing ? 'orange' : 'teal'}
+                  variant="light"
+                >
+                  {item.removing ? 'Remove' : 'Add'}
+                </Badge>
+                <Tooltip label={item.matched ? 'Skip this game' : 'Undo'}>
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    disabled={
+                      saving || stale || (item.matched && browser.exceptions.length >= pickLimit)
+                    }
+                    aria-label={`Undo change to ${item.name}`}
+                    onClick={() => undo(item)}
+                  >
+                    <IconRotateClockwise2 size={16} />
+                  </ActionIcon>
+                </Tooltip>
+              </li>
+            ))}
+          </ul>
+          {page && (pages.length > 0 || page.nextCursor) && (
+            <Group
+              gap="xs"
+              justify="flex-end"
+            >
+              <Text size="xs">
+                {pages.length * 8 + 1}–{pages.length * 8 + page.items.length} of{' '}
+                {count.toLocaleString()}
+              </Text>
+              <ActionIcon
+                variant="default"
+                aria-label="Previous review page"
+                disabled={!pages.length || saving}
+                onClick={() => setPages(pages.slice(0, -1))}
+              >
+                <IconChevronLeft size={16} />
+              </ActionIcon>
+              <ActionIcon
+                variant="default"
+                aria-label="Next review page"
+                disabled={!page.nextCursor || saving}
+                onClick={() =>
+                  page.nextCursor &&
+                  setPages([
+                    ...pages,
+                    page.nextCursor,
+                  ])
+                }
+              >
+                <IconChevronRight size={16} />
+              </ActionIcon>
+            </Group>
+          )}
+        </>
+      )}
+      {stale ? (
+        <Alert color="orange">
+          The saved selection changed. Check your list before discarding these changes and
+          reloading.
+        </Alert>
+      ) : (
+        (preview.error || save.error) && (
+          <Alert color="red">{preview.error?.message ?? save.error?.message}</Alert>
+        )
+      )}
+      <Group
+        className={classes.reviewActions}
+        justify="space-between"
+        gap="xs"
+      >
+        <Button
+          variant="subtle"
+          color="gray"
+          onClick={close}
+          disabled={saving}
+        >
+          Keep browsing
+        </Button>
+        {stale ? (
+          <Button
+            onClick={browser.reset}
+            color="orange"
+          >
+            Discard and reload
+          </Button>
+        ) : preview.error || save.error ? (
+          <Button onClick={retry}>Review again</Button>
+        ) : (
+          <Button
+            loading={saving}
+            disabled={!key || preview.isFetching}
+            onClick={() => key && save.mutate(key)}
+          >
+            {collection ? 'Add to collection' : 'Save to draft'}
+          </Button>
+        )}
+      </Group>
+    </Stack>
+  );
+}
+
+export function ChangeTray({
+  browser,
+  libraryName,
+}: {
+  browser: LibraryPicksState;
+  libraryName: string;
+}) {
+  const [review, setReview] = useState(false);
+  const [showExcept, setShowExcept] = useState(false);
+  const { captures, exceptions, changes, page, stale, save } = browser;
+  const [skipPage, setSkipPage] = useState(0);
+  const start = Math.min(Math.max(0, Math.ceil(exceptions.length / 8) - 1), skipPage) * 8;
+  const covers = browser.bulk ? browser.games.filter(browser.staged) : changes;
+  const close = () => {
+    if (!save.isPending) setReview(false);
+  };
+  return (
+    <>
+      <div className={classes.tray}>
+        <Group
+          gap="sm"
+          wrap="nowrap"
+        >
+          {covers.length > 0 && (
+            <div className={classes.fan}>
+              {covers.slice(-3).map((g) => (
+                <GameCover
+                  key={g.id}
+                  url={g.coverUrl}
+                />
+              ))}
+            </div>
+          )}
+          <div>
+            <output>
+              <Text
+                component="span"
+                size="sm"
+                fw={650}
+              >
+                {summary(browser)}
+              </Text>
+            </output>
+            <Text
+              size="xs"
+              c="dimmed"
+              lineClamp={1}
+              className={classes.trayHint}
+            >
+              {captures.length ? captures.map((c) => c.label).join(' + ') : libraryName}
+            </Text>
+            {exceptions.length > 0 && (
+              <Button
+                size="compact-xs"
+                variant="transparent"
+                p={0}
+                onClick={() => setShowExcept(true)}
+              >
+                {exceptions.length.toLocaleString()} skipped
+              </Button>
+            )}
+          </div>
+        </Group>
+        <Group
+          gap={4}
+          wrap="nowrap"
+        >
+          <Tooltip label="Clear selection">
+            <ActionIcon
+              aria-label="Clear selection"
+              variant="subtle"
+              color="gray"
+              onClick={browser.reset}
+              disabled={save.isPending}
+            >
+              <IconX size={16} />
+            </ActionIcon>
+          </Tooltip>
+          {stale ? (
+            <Button
+              color="orange"
+              onClick={browser.reset}
+            >
+              Discard and reload
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              disabled={
+                !page ||
+                browser.checking ||
+                !!browser.matchError ||
+                (!browser.addCount && !browser.removeCount)
+              }
+              onClick={() => setReview(true)}
+            >
+              Review changes
+            </Button>
+          )}
+        </Group>
+      </div>
+      <Modal
+        opened={review}
+        onClose={close}
+        title={`Review picks · ${libraryName}`}
+        size="lg"
+        centered
+      >
+        {review && (
+          <Review
+            browser={browser}
+            close={close}
+          />
+        )}
+      </Modal>
+      <Modal
+        opened={showExcept}
+        title="Skipped games"
+        onClose={() => setShowExcept(false)}
+        centered
+      >
+        <Stack gap="xs">
+          <Text
+            size="sm"
+            c="dimmed"
+          >
+            These games will be left out of this selection only.
+          </Text>
+          {exceptions.slice(start, start + 8).map((g) => (
+            <Group
+              key={g.id}
+              justify="space-between"
+              wrap="nowrap"
+            >
+              <Text size="sm">
+                {g.name} · {g.system.compactLabel || g.system.name}
+              </Text>
+              <Button
+                size="compact-sm"
+                variant="light"
+                disabled={stale}
+                onClick={() => {
+                  browser.restore(g.id);
+                  if (exceptions.length === 1) setShowExcept(false);
+                }}
+              >
+                Restore
+              </Button>
+            </Group>
+          ))}
+          {exceptions.length > 8 && (
+            <Group justify="flex-end">
+              <Button
+                variant="default"
+                disabled={!start}
+                onClick={() => setSkipPage(start / 8 - 1)}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="default"
+                disabled={start + 8 >= exceptions.length}
+                onClick={() => setSkipPage(start / 8 + 1)}
+              >
+                Next
+              </Button>
+            </Group>
+          )}
+        </Stack>
+      </Modal>
+    </>
+  );
+}

@@ -8,6 +8,24 @@ Changes to game selection take effect when you publish the library.
 System collections are read-only. **Audiences** and **Preview** require Admin
 access.
 
+## Add games from the catalog
+
+Admins can choose **Add games** on an editable collection in the directory or
+its workspace. The directory shortcut opens the [same paged picker as a
+library](library-audience-workspace.md#add-games-to-a-draft) without loading
+the full ordered collection. Filter by search, system, genre and file
+availability. Add a page, choose **Add all … matching**, combine filters,
+or skip and restore individual games. **In collection** shows existing games.
+Use **Build** to remove or reorder them.
+
+**Review changes** shows the additions in title order. Review each affected
+library before choosing **Add to collection**. A shelf can gain games immediately
+where the audience already has Live access. A game source can change draft
+access, including losses in a library that excludes the collection. Select
+an outcome to inspect the games behind it. If review fails, retry before
+saving. The whole batch appends once, preserving existing positions and notes.
+No library is published and future matches are not added automatically.
+
 ## Build the collection
 
 In **Build**, search beside the ordered collection, add up to 24 games at a
@@ -16,7 +34,7 @@ off **Local files only** to search the full catalog. On smaller screens, switch
 between **Find games** and **Collection**. Both lists show the title's selected
 cover. Edit details and artwork from the workspace header.
 
-Each addition saves separately. If a batch stops, successful additions remain
+Each addition in **Build** saves separately. If a batch stops, successful additions remain
 saved and the remaining games stay selected for retry. If a note fails to save,
 the editor keeps your text and shows the error beside it.
 

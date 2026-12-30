@@ -23440,7 +23440,8 @@
           "draftLosses",
           "gainsVsLive",
           "lossesVsLive",
-          "outcomes"
+          "outcomes",
+          "ratings"
         ],
         "type": "object",
         "properties": {
@@ -23481,6 +23482,16 @@
             "items": {
               "$ref": "#/components/schemas/GameSelectionOutcome"
             }
+          },
+          "ratings": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ContentRatingPolicy"
+              }
+            ]
           }
         }
       },

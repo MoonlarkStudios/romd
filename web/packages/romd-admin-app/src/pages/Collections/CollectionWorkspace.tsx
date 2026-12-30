@@ -7,6 +7,7 @@ import { workspaceActionProps } from '../../components/Workspace/workspaceAction
 import { useCollection, useDeleteCollection } from '../../hooks/api/useCollectionManagement';
 import { useLibraries } from '../../hooks/api/useLibraryManagement';
 import { usePermissions } from '../../hooks/usePermissions';
+import { LibraryPicks } from '../Libraries/LibraryPicks';
 import {
   CollectionAttachmentDialog,
   CollectionAudiences,
@@ -20,6 +21,21 @@ import classes from './Collections.module.css';
 import { collectionDirectory, collectionTab, libraryPlacementReturn } from './collectionNavigation';
 
 export function CollectionWorkspace() {
+  const { collectionId = '' } = useParams();
+  const [params] = useSearchParams();
+  const { canManageUsers } = usePermissions();
+  if (canManageUsers && params.get('tab') === 'picks')
+    return (
+      <LibraryPicks
+        key={collectionId}
+        libraryId={collectionId}
+        collection
+      />
+    );
+  return <CollectionEditor />;
+}
+
+function CollectionEditor() {
   const { collectionId = '' } = useParams();
   const permissions = usePermissions();
   const collection = useCollection(collectionId);
@@ -168,6 +184,16 @@ export function CollectionWorkspace() {
             </div>
           </Group>
           <Group>
+            {canEdit && permissions.canManageUsers && !busy && (
+              <Button
+                component={Link}
+                state={state}
+                to={`?${collectionTab(params, 'picks')}`}
+                {...workspaceActionProps}
+              >
+                Add games
+              </Button>
+            )}
             {permissions.canManageUsers && !busy && (
               <Button
                 component={Link}

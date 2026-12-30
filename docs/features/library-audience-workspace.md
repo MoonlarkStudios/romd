@@ -61,13 +61,25 @@ the existing selection directly.
 - Search by title or alias, filter by system or genre, or choose **Local files
   only**. Live passes along your title, system and genre filters. Switch
   between covers and a list, then choose games across searches and pages.
-  The page action adds only the remaining choices on that page of up to 24.
-- Choose a picked game to remove the individual selection. It may still
-  qualify through a rule or collection. Choose it again to undo.
-- **Review changes** lists additions and removals with their systems. Undo
-  individual changes here or keep browsing. **Save to draft** applies up to
-  1,000 changes together. If another edit has changed the draft, review
-  your list before discarding it and reloading.
+- Use **Add … on page** for the remaining choices on one page of up to 24.
+  **Add all … matching** captures every available match across pages.
+  For example, filter to SNES, choose all matches, then clear the filter and
+  add a second system. Overlaps count once. A saved handpick or individual
+  exclusion cannot be added again. A Live game supplied by another source
+  can still be handpicked.
+- Choose a highlighted game to skip it. Open **skipped** in the bottom bar
+  to restore a game. Skipping here applies to this edit only. Choose a saved
+  handpick to remove that individual selection. It may still qualify through
+  a rule or collection.
+- **Review changes** compares the selected titles against the saved draft
+  and Live. Inspect a result such as **Above rating limit** to see those
+  games and undo individual edits. The review shows the audience's rating
+  settings. A hidden pick stays selected and can qualify later.
+- **Save to draft** saves one snapshot. Future matches are separate choices.
+  You can combine up to 32 filters, 1,000 manual edits and 1,000 skipped
+  matches per save. The manual limit does not cap games captured by a filter.
+  If the review changes, review again. If the saved selection or captured
+  catalog changes, clear and reselect from the current games.
 
 A pick alone does not guarantee access. **Preview draft** shows how tracking,
 ratings, file policy and other limits affect the audience. Saving picks leaves

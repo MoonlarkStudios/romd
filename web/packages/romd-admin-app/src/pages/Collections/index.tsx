@@ -266,6 +266,17 @@ export function Collections() {
                     </Text>
                   </div>
                 </Link>
+                {canManageUsers && !collection.isSystem && (
+                  <Button
+                    component={Link}
+                    size="compact-sm"
+                    variant="light"
+                    aria-label={`Add games to ${collection.name}`}
+                    to={`/collections/${collection.id}?${collectionTab(params, 'picks')}&from=directory`}
+                  >
+                    Add games
+                  </Button>
+                )}
                 {canManageUsers && (
                   <div className={classes.placements}>
                     {libraries.isError ? (

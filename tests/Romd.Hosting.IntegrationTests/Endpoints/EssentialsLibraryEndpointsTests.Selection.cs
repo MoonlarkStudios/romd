@@ -33,8 +33,13 @@ public sealed partial class EssentialsLibraryEndpointsTests
         {
             db.Titles.AddRange(Enumerable.Range(1000, 1010).Select(id => new TitleEntity
             {
-                Id = id, Name = $"Extra {id}", NormalizedName = $"extra {id}", PlatformId = 1,
-                EnrichmentStatus = "Completed", CreatedAt = fixture.TimeProvider.GetUtcNow(), CreatedByUserId = actor
+                Id = id,
+                Name = $"Extra {id}",
+                NormalizedName = $"extra {id}",
+                PlatformId = 1,
+                EnrichmentStatus = "Completed",
+                CreatedAt = fixture.TimeProvider.GetUtcNow(),
+                CreatedByUserId = actor
             }));
             await db.SaveChangesAsync();
         }
@@ -67,6 +72,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         review.Items.Items.Count.ShouldBe(8);
         review.Items.HasNextPage.ShouldBeTrue();
         var audience = review.Audiences.Single();
+        audience.Ratings.ShouldNotBeNull().MaxMinimumAge.ShouldBe(10);
         audience.Outcomes.Single(x => x.Reason == "ContentRating").Count.ShouldBe(1);
         audience.Outcomes.Single(x => x.Reason == "Untracked").Count.ShouldBe(1010);
         using var detail = await admin.PostAsJsonAsync(PreviewSelection,
@@ -97,6 +103,12 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var json = host.Services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
         var library = await CreateEssentialsAsync(admin, json, true);
         var night = Shelves[1];
+        using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Shelf only",
+            new LibraryConfiguration { TitleSelectionMode = LibraryTitleSelectionMode.IncludeOnly }), json);
+        var display = (await created.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+        using var attach = await admin.PutAsJsonAsync($"/api/libraries/{display.Id}/attachments",
+            new SetLibraryAttachmentsRequest([new LibraryAttachmentRequest(night.PublicId, false)]), json);
+        attach.EnsureSuccessStatusCode();
         string path = $"/api/collections/{night.PublicId}/picks";
         var page = (await admin.GetFromJsonAsync<LibraryPickPage>(path, json)).ShouldNotBeNull();
         var selection = new GameSelection(GameSelectionTarget.Collection, night.PublicId, page.Revision,
@@ -110,6 +122,11 @@ public sealed partial class EssentialsLibraryEndpointsTests
         audience.IsShelf.ShouldBeTrue();
         audience.IsSource.ShouldBeTrue();
         audience.DraftGains.ShouldBe(1);
+        var placement = review.Audiences.Single(x => x.Id == display.Id);
+        placement.IsSource.ShouldBeFalse();
+        placement.IsShelf.ShouldBeTrue();
+        placement.Outcomes.Single().Reason.ShouldBe("OutsideLive");
+        placement.Outcomes.Single().Count.ShouldBe(57);
         var save = new ApplyGameSelectionRequest(selection, review.ReviewKey.ShouldNotBeNull());
         using var other = host.CreateClient().WithTestUser(Guid.NewGuid(), "other@localhost", [RomdRoleType.Admin]);
         using var wrongActor = await other.PostAsJsonAsync(ApplySelection, save, json);

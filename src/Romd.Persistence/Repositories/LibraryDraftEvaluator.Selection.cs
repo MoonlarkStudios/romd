@@ -65,7 +65,7 @@ public sealed partial class LibraryDraftEvaluator
         var signatures = new List<string>();
         Dictionary<int, string>? reasons = null;
         var targets = await AffectedAudiencesAsync(input, destination, ct);
-        if (targets.Count > 0)
+        if (targets.Any(t => t.Source))
         {
             var dirty = (await catalog.GetPlatformIdsNeedingRebuildAsync(ct)).ToArray();
             if (dirty.Length > 0 && await context.Titles.AnyAsync(t => selected.Contains(t.Id) && dirty.Contains(t.PlatformId), ct))
@@ -145,6 +145,10 @@ public sealed partial class LibraryDraftEvaluator
             .Select(l => (l, shelves.Contains(l.Id), sources.Contains(l.Id))).ToList();
     }
 
+    private static GameSelectionOutcome[] OutcomeGroups(Dictionary<int, string> reasons) =>
+        reasons.Values.GroupBy(r => r).OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => new GameSelectionOutcome(g.Key, g.Count())).ToArray();
+
     private sealed record SelectionImpact(GameSelectionAudience Audience, Dictionary<int, string> Reasons, string Signature);
 
     private async Task<ErrorOr<SelectionImpact>> SelectionImpactAsync(Library library, SelectionInput input,
@@ -152,6 +156,18 @@ public sealed partial class LibraryDraftEvaluator
     {
         if (!library.HasValidConfiguration)
             return Error.Conflict("Selection.InvalidAudience", $"Repair the settings for {library.Name} before saving.");
+        var live = (await PublishedTitles(library).Where(t => selected.Contains(t.TitleId))
+            .Select(t => t.TitleId).ToArrayAsync(ct)).ToHashSet();
+        if (!source)
+        {
+            // A placement never grants access. Its immediate effect depends only on
+            // published owned titles, even if the saved draft has since changed.
+            var placement = selected.ToDictionary(id => id, id => live.Contains(id) ? "OnShelf" : "OutsideLive");
+            var summary = new GameSelectionAudience(IdCoder.Encode(library.Id), library.Name, true, live.Count, false,
+                0, 0, 0, 0, OutcomeGroups(placement), null);
+            return new SelectionImpact(summary, placement,
+                KeysetCursor.Fingerprint(summary, library.MaterializationGeneration, live.Order()));
+        }
         var saved = library.Configuration;
         var proposed = input.IsCollection ? saved : saved with
         {
@@ -161,8 +177,6 @@ public sealed partial class LibraryDraftEvaluator
         if (plan is null)
             return LibraryErrors.SourceUnavailable();
         var change = input.IsCollection ? new CollectionChange(input.TargetId, add, true) : null;
-        var live = (await PublishedTitles(library).Where(t => selected.Contains(t.TitleId))
-            .Select(t => t.TitleId).ToArrayAsync(ct)).ToHashSet();
         var reasons = new Dictionary<int, string>();
         int gains = 0, losses = 0, gainsVsLive = 0, lossesVsLive = 0;
         var before = new HashSet<int>();
@@ -180,10 +194,14 @@ public sealed partial class LibraryDraftEvaluator
             {
                 int id = title.TitleId;
                 bool was = before.Contains(id), now = after.Contains(id), published = live.Contains(id);
-                if (now && !was) gains++;
-                if (!now && was) losses++;
-                if (now && !published) gainsVsLive++;
-                if (!now && published) lossesVsLive++;
+                if (now && !was)
+                    gains++;
+                if (!now && was)
+                    losses++;
+                if (now && !published)
+                    gainsVsLive++;
+                if (!now && published)
+                    lossesVsLive++;
                 reasons[id] = now
                     ? was ? "AlreadyIncluded" : "NewlyIncluded"
                     : MaterializedLibraryProjectionBuilder.GetExclusionReason(title, proposed) ?? "MissingRom";
@@ -191,10 +209,9 @@ public sealed partial class LibraryDraftEvaluator
         }
         if (reasons.Count != selected.Length)
             return SelectionInput.Changed();
-        var groups = reasons.Values.GroupBy(r => r).OrderBy(g => g.Key, StringComparer.Ordinal)
-            .Select(g => new GameSelectionOutcome(g.Key, g.Count())).ToArray();
         var audience = new GameSelectionAudience(IdCoder.Encode(library.Id), library.Name, shelf,
-            shelf ? live.Count : 0, source, gains, losses, gainsVsLive, lossesVsLive, groups);
+            shelf ? live.Count : 0, source, gains, losses, gainsVsLive, lossesVsLive, OutcomeGroups(reasons),
+            saved.ContentRatingPolicy.ToContract());
         var signature = KeysetCursor.Fingerprint(audience, library.MaterializationRevision, library.MaterializationGeneration,
             plan.Inputs, live.Order(), before.Order(), reasons.OrderBy(r => r.Key));
         return new SelectionImpact(audience, reasons, signature);

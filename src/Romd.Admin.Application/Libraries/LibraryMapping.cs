@@ -114,7 +114,7 @@ public static class LibraryMapping
             ExcludeTitleIds = config.ExcludeTitleIds.Select(IdCoder.Encode).ToList()
         };
 
-    private static ContractContentRatingPolicy ToContract(ContentRatingPolicy policy) =>
+    public static ContractContentRatingPolicy ToContract(this ContentRatingPolicy policy) =>
         new()
         {
             BasisSelection = policy.BasisSelection.ToContract(),

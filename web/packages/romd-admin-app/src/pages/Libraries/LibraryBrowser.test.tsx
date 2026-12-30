@@ -8,7 +8,8 @@ const api = vi.hoisted(() => ({
   browseLibraryTitles: vi.fn(),
   countLibraryTitles: vi.fn(),
   listLibraryPicks: vi.fn(),
-  updateLibraryPicks: vi.fn(),
+  applyGameSelection: vi.fn(),
+  previewGameSelection: vi.fn(),
   getTitle: vi.fn(),
   getLibrary: vi.fn(),
   listLibraries: vi.fn(),
@@ -90,6 +91,64 @@ function open(search = '') {
 beforeEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
+  api.previewGameSelection.mockImplementation(
+    ({ body: { selection, visibleIds = [], review } }) => {
+      const bulk = selection.filters.length > 0;
+      const names = bulk
+        ? [
+            'Solar',
+            'Moon',
+          ].filter((name) => !selection.except.includes(name))
+        : [
+            ...selection.add,
+            ...selection.remove,
+          ];
+      const items = picks(names).data.titles.items.map((g) => ({
+        ...g,
+        matched: bulk,
+        removing: selection.remove.includes(g.id),
+        reason: 'ContentRating',
+      }));
+      const count = bulk ? 1842 - selection.except.length : selection.add.length;
+      return {
+        data: {
+          addCount: count,
+          removeCount: selection.remove.length,
+          exceptionCount: selection.except.length,
+          visibleMatches: visibleIds,
+          reviewKey: review ? 'checked' : null,
+          items: {
+            items,
+            hasNextPage: false,
+          },
+          audiences: review
+            ? [
+                {
+                  id: 'home',
+                  name: 'Household',
+                  isShelf: false,
+                  isSource: true,
+                  ratings: {
+                    maxMinimumAge: 10,
+                    unknownRatingPolicy: 'NeedsReview',
+                  },
+                  draftGains: 0,
+                  draftLosses: 0,
+                  gainsVsLive: 0,
+                  lossesVsLive: 0,
+                  outcomes: [
+                    {
+                      reason: 'ContentRating',
+                      count: count + selection.remove.length,
+                    },
+                  ],
+                },
+              ]
+            : [],
+        },
+      };
+    },
+  );
   api.browseLibraryTitles.mockResolvedValue(result());
   api.countLibraryTitles.mockResolvedValue({
     data: {
@@ -318,6 +377,9 @@ function picks(names: string[], picked = false, cursor?: string) {
       revision: 'draft-3',
       selectionMode: 'IncludeOnly',
       pickedCount: 30000,
+      matchKey: 'capture',
+      matchCount: 1842,
+      availableCount: picked ? 0 : 1842,
       titles: {
         items: names.map((name) => ({
           id: name,
@@ -363,7 +425,7 @@ it('goes straight from Live to a bounded catalog and reviews only edits across f
           'next',
         );
   });
-  api.updateLibraryPicks.mockResolvedValue({
+  api.applyGameSelection.mockResolvedValue({
     data: {
       pickedCount: 30001,
       revision: 'draft-4',
@@ -452,32 +514,35 @@ it('goes straight from Live to a bounded catalog and reviews only edits across f
   const dialog = within(await screen.findByRole('dialog'));
   expect(dialog.getByText('3 to add · 1 to remove')).toBeVisible();
   fireEvent.click(
-    dialog.getByRole('button', {
+    await dialog.findByRole('button', {
       name: 'Undo change to River',
     }),
   );
-  expect(api.updateLibraryPicks).not.toHaveBeenCalled();
+  expect(api.applyGameSelection).not.toHaveBeenCalled();
+  await dialog.findByText('Dune');
   fireEvent.click(
-    dialog.getByRole('button', {
+    await dialog.findByRole('button', {
       name: 'Save to draft',
     }),
   );
   expect(await screen.findByText(/Draft saved · 30,001 handpicked/)).toBeVisible();
-  expect(api.updateLibraryPicks).toHaveBeenCalledWith({
-    path: {
-      libraryId: 'home',
-    },
-    headers: {
-      'If-Match': '"draft-3"',
-    },
+  expect(api.applyGameSelection).toHaveBeenCalledWith({
     body: {
-      add: [
-        'Solar',
-        'Dune',
-      ],
-      remove: [
-        'Echo',
-      ],
+      reviewKey: 'checked',
+      selection: {
+        target: 'Library',
+        targetId: 'home',
+        revision: 'draft-3',
+        filters: [],
+        except: [],
+        add: [
+          'Solar',
+          'Dune',
+        ],
+        remove: [
+          'Echo',
+        ],
+      },
     },
   });
   expect(api.getLibrary).not.toHaveBeenCalled();
@@ -485,18 +550,117 @@ it('goes straight from Live to a bounded catalog and reviews only edits across f
   expect(api.getTitle).not.toHaveBeenCalled();
 });
 
-it('preserves the basket on a stale draft and requires an explicit reload', async () => {
+it('captures a whole system, skips and restores games and saves only the reviewed filter and exceptions', async () => {
   api.listLibraryPicks.mockResolvedValue(
     picks([
-      'Copper',
+      'Solar',
+      'Moon',
     ]),
   );
-  api.updateLibraryPicks.mockResolvedValue({
+  api.applyGameSelection.mockResolvedValue({
+    data: {
+      pickedCount: 31841,
+    },
+  });
+  open('&tab=picks&systemKey=snes');
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Add all 1,842 matching',
+    }),
+  );
+  await screen.findByText('1,842 to add');
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: /Undo Solar/,
+    }),
+  );
+  await screen.findByText('1,841 to add');
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: '1 skipped',
+    }),
+  );
+  const exceptions = within(await screen.findByRole('dialog'));
+  fireEvent.click(
+    exceptions.getByRole('button', {
+      name: 'Restore',
+    }),
+  );
+  await screen.findByText('1,842 to add');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Review changes',
+    }),
+  );
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(
+    await dialog.findByText(/Allows ratings up to 10\+ · Unrated held for review/),
+  ).toBeVisible();
+  fireEvent.click(
+    await dialog.findByRole('button', {
+      name: /Above rating limit/,
+    }),
+  );
+  await waitFor(() =>
+    expect(api.previewGameSelection.mock.calls.at(-1)?.[0].body).toMatchObject({
+      audienceId: 'home',
+      outcome: 'ContentRating',
+    }),
+  );
+  fireEvent.click(
+    await dialog.findByRole('button', {
+      name: 'Undo change to Moon',
+    }),
+  );
+  await dialog.findByText('Solar');
+  fireEvent.click(
+    dialog.getByRole('button', {
+      name: 'Save to draft',
+    }),
+  );
+  await screen.findByText(/Draft saved/);
+  expect(api.applyGameSelection).toHaveBeenCalledWith({
+    body: {
+      reviewKey: 'checked',
+      selection: {
+        target: 'Library',
+        targetId: 'home',
+        revision: 'draft-3',
+        add: [],
+        remove: [],
+        except: [
+          'Moon',
+        ],
+        filters: [
+          {
+            matchKey: 'capture',
+            query: null,
+            systemKey: 'snes',
+            genre: null,
+            localFilesOnly: false,
+          },
+        ],
+      },
+    },
+  });
+});
+
+it('preserves the basket on a stale draft and requires an explicit reload', async () => {
+  const original = picks([
+    'Copper',
+  ]);
+  const updated = picks([
+    'Copper',
+  ]);
+  updated.data.revision = 'draft-4';
+  api.listLibraryPicks.mockResolvedValueOnce(original).mockResolvedValue(updated);
+  api.applyGameSelection.mockResolvedValue({
     error: {
-      detail: 'Stale draft',
+      detail: 'The selection or audience changed. Review again before saving.',
     },
     response: {
-      status: 412,
+      status: 409,
     },
   });
   open('&tab=picks');
@@ -511,8 +675,9 @@ it('preserves the basket on a stale draft and requires an explicit reload', asyn
     }),
   );
   const dialog = within(await screen.findByRole('dialog'));
+  await dialog.findByText('Copper');
   fireEvent.click(
-    dialog.getByRole('button', {
+    await dialog.findByRole('button', {
       name: 'Save to draft',
     }),
   );
@@ -531,7 +696,7 @@ it('preserves the basket on a stale draft and requires an explicit reload', asyn
       name: /Add Copper/,
     }),
   ).toBeVisible();
-  expect(api.updateLibraryPicks).toHaveBeenCalledOnce();
+  expect(api.applyGameSelection).toHaveBeenCalledOnce();
 });
 
 it('opens Manage picks on the saved selection and keeps individual exclusions out of page additions', async () => {
@@ -606,5 +771,5 @@ it('opens Manage picks on the saved selection and keeps individual exclusions ou
       name: 'Review changes',
     }),
   ).toBeNull();
-  expect(api.updateLibraryPicks).not.toHaveBeenCalled();
+  expect(api.applyGameSelection).not.toHaveBeenCalled();
 });

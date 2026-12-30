@@ -62,3 +62,29 @@
   .status { left: .35rem; bottom: .35rem; }
   .games[data-view="list"] .game { padding-inline: .25rem; gap: .4rem; }
 }
+.captures { display:flex; gap: .6rem; align-items:center; margin-top:var(--mantine-spacing-sm); background:var(--mantine-primary-color-light); color:var(--mantine-primary-color-light-color); border-radius:var(--mantine-radius-md); padding:.65rem .85rem; overflow-wrap:anywhere; }
+.captures svg { flex-shrink:0; }
+.impact { padding: .8rem; border:1px solid var(--mantine-color-default-border); border-radius:var(--mantine-radius-md); overflow-wrap:anywhere; }
+.outcomes { display:flex; flex-wrap:wrap; gap:.375rem; margin-top:.6rem; }
+.outcomes button { display:inline-flex; gap:.4rem; align-items:center; padding:.35rem .55rem; background:var(--mantine-color-default-hover); border-radius:var(--mantine-radius-md); font-size:var(--mantine-font-size-xs); text-align:left; }
+.outcomes button:is(:hover,:focus-visible,[aria-pressed="true"]) { background:var(--mantine-primary-color-light); outline:1px solid var(--mantine-primary-color-filled); }
+.outcomes span { font-size:var(--mantine-font-size-sm); font-weight:700; font-variant-numeric:tabular-nums; color:var(--mantine-color-orange-light-color); }
+.outcomes :is([data-kind="NewlyIncluded"],[data-kind="OnShelf"]) { color:var(--mantine-color-teal-light-color); }
+.outcomes [data-kind="AlreadyIncluded"] { color:var(--mantine-color-text); }
+.reviewActions { position:sticky; bottom:0; background:var(--mantine-color-body); padding-block:.75rem; border-top:1px solid var(--mantine-color-default-border); }
+.tray output { display:block; }
+.tray > :first-child { flex:1; }
+.tray > :first-child > :last-child { min-width:0; }
+.tray .fan { flex-shrink:0; }
+.review li > div { min-width:0; }
+@media(max-width:600px) {
+  .tray { gap:.2rem; }
+  .tray button { padding-inline:.55rem; }
+  .tray button:has(svg) { padding:0; }
+  .scopes { gap:.65rem; }
+  .scopes span { margin-inline-start:.2rem; }
+  .scopes button { font-size:var(--mantine-font-size-xs); }
+  .review li { gap:.4rem; grid-template-columns: auto minmax(0,1fr) auto auto; }
+  .reviewActions button { padding-inline:.6rem; }
+  .toolbar > :first-child { gap:.4rem; }
+}

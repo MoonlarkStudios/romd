@@ -20,7 +20,8 @@ public sealed record ApplyGameSelectionRequest(GameSelection Selection, string R
 public sealed record GameSelectionOutcome(string Reason, int Count);
 
 public sealed record GameSelectionAudience(string Id, string Name, bool IsShelf, int ShelfAdditions, bool IsSource,
-    int DraftGains, int DraftLosses, int GainsVsLive, int LossesVsLive, IReadOnlyList<GameSelectionOutcome> Outcomes);
+    int DraftGains, int DraftLosses, int GainsVsLive, int LossesVsLive, IReadOnlyList<GameSelectionOutcome> Outcomes,
+    ContentRatingPolicy? Ratings);
 
 public sealed record GameSelectionItem(string Id, string Name, SystemSummary System, string? CoverUrl,
     bool Removing, bool Matched, string? Reason);

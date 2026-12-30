@@ -6,14 +6,11 @@ import {
   Button,
   Checkbox,
   Group,
-  Modal,
-  Pagination,
   Select,
   Skeleton,
   Stack,
   Text,
   Title,
-  Tooltip,
   UnstyledButton,
 } from '@mantine/core';
 import { useHotkeys, useLocalStorage } from '@mantine/hooks';
@@ -26,15 +23,16 @@ import {
   IconDeviceGamepad2,
   IconMinus,
   IconPlus,
-  IconRotateClockwise2,
 } from '@tabler/icons-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { GameCover } from '../../components/GameCover';
 import { useManagedSystems } from '../../hooks/api/useManagedSystems';
 import { GENRES } from '../Catalog/CatalogFilters';
 import type { CatalogView } from '../Catalog/CatalogGrid';
 import { GameLayoutControl, GameSearch, GameSystemFilter } from '../Catalog/GameBrowserControls';
+import { collectionDirectory } from '../Collections/collectionNavigation';
+import { ChangeTray } from './GameSelectionReview';
 import workspace from './Libraries.module.css';
 import classes from './LibraryPicks.module.css';
 import { previewPath } from './libraryNavigation';
@@ -134,8 +132,20 @@ function facts(game: LibraryPickGame) {
 
 function GameTile({ browser, game }: { browser: LibraryPicksState; game: LibraryPickGame }) {
   const changed = browser.staged(game);
+  const member = browser.collection && game.isPicked;
+  const skipped = browser.exceptions.some((x) => x.id === game.id);
   const blocked = game.isExcluded && !game.isPicked;
-  const action = changed ? 'Undo' : blocked ? 'Excluded' : game.isPicked ? 'Remove' : 'Add';
+  const action = member
+    ? 'In collection'
+    : skipped
+      ? 'Restore'
+      : changed
+        ? 'Undo'
+        : blocked
+          ? 'Excluded'
+          : game.isPicked
+            ? 'Remove'
+            : 'Add';
   const Icon = changed
     ? game.isPicked
       ? IconMinus
@@ -144,17 +154,21 @@ function GameTile({ browser, game }: { browser: LibraryPicksState; game: Library
       ? IconCheck
       : IconPlus;
   const state = changed ? (game.isPicked ? 'remove' : 'add') : game.isPicked ? 'picked' : undefined;
-  const status = changed
-    ? game.isPicked
-      ? 'Removing'
-      : 'Adding'
-    : blocked
-      ? 'Excluded'
-      : game.isPicked
-        ? 'Picked'
-        : game.isLive
-          ? 'Live'
-          : undefined;
+  const status = member
+    ? 'In collection'
+    : skipped
+      ? 'Skipped'
+      : changed
+        ? game.isPicked
+          ? 'Removing'
+          : 'Adding'
+        : blocked
+          ? 'Excluded'
+          : game.isPicked
+            ? 'Picked'
+            : game.isLive
+              ? 'Live'
+              : undefined;
   return (
     <UnstyledButton
       className={classes.game}
@@ -164,9 +178,13 @@ function GameTile({ browser, game }: { browser: LibraryPicksState; game: Library
       title={blocked ? 'Excluded by game access' : `${action} ${game.name}`}
       disabled={
         blocked ||
+        member ||
+        browser.checking ||
+        !!browser.matchError ||
         browser.save.isPending ||
         browser.stale ||
-        (!changed && browser.changes.length >= pickLimit)
+        (!changed && !skipped && browser.changes.length >= pickLimit) ||
+        (changed && browser.exceptions.length >= pickLimit && !game.isPicked)
       }
       onClick={() =>
         browser.stage(
@@ -195,7 +213,7 @@ function GameTile({ browser, game }: { browser: LibraryPicksState; game: Library
           )}
         </span>
         {status && <span className={classes.status}>{status}</span>}
-        {!blocked && (
+        {!blocked && !member && (
           <span className={classes.indicator}>
             {state === 'picked' && (
               <IconMinus
@@ -246,185 +264,6 @@ function GameTile({ browser, game }: { browser: LibraryPicksState; game: Library
   );
 }
 
-function summary(browser: LibraryPicksState) {
-  return [
-    browser.added.length > 0 && `${browser.added.length} to add`,
-    browser.removed.length > 0 && `${browser.removed.length} to remove`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
-
-function ChangeTray({ browser, libraryName }: { browser: LibraryPicksState; libraryName: string }) {
-  const [review, setReview] = useState(false);
-  const [reviewPage, setReviewPage] = useState(1);
-  const { changes, added, page, save, stale } = browser;
-  const size = 8;
-  const count = Math.ceil(changes.length / size);
-  const current = Math.min(count, reviewPage);
-  const hidden = added.filter(
-    (g) =>
-      (!g.isTracked && !page?.includeUntrackedTitles) ||
-      (!g.hasLocalFiles && !page?.showMissingGames && !g.isLive),
-  );
-  const saving = save.isPending;
-  const close = () => {
-    if (!saving) setReview(false);
-  };
-  return (
-    <>
-      <div className={classes.tray}>
-        <Group
-          gap="md"
-          wrap="nowrap"
-        >
-          <div className={classes.fan}>
-            {changes.slice(-3).map((g) => (
-              <GameCover
-                key={g.id}
-                url={g.coverUrl}
-              />
-            ))}
-          </div>
-          <output>
-            <Text
-              component="span"
-              size="sm"
-              fw={650}
-            >
-              {summary(browser)}
-            </Text>
-            <Text
-              component="span"
-              className={classes.trayHint}
-              size="xs"
-              c="dimmed"
-            >
-              Unsaved changes to {libraryName}
-            </Text>
-          </output>
-        </Group>
-        <Button
-          onClick={() => {
-            setReviewPage(1);
-            setReview(true);
-          }}
-        >
-          Review changes
-        </Button>
-      </div>
-      <Modal
-        opened={review}
-        onClose={close}
-        title={`Review picks · ${libraryName}`}
-        size="lg"
-        centered
-      >
-        <Stack gap="md">
-          <Text fw={650}>{summary(browser)}</Text>
-          <Text size="sm">
-            Only the draft will change. Preview the audience before publishing.{' '}
-            {page?.selectionMode !== 'IncludeOnly' &&
-              'Games can also qualify through rules or collections.'}
-          </Text>
-          {!!hidden.length && (
-            <Alert color="yellow">
-              {hidden.length} {hidden.length === 1 ? 'addition may' : 'additions may'} stay hidden
-              because of tracking or missing files. Library limits still apply.
-            </Alert>
-          )}
-          <ul className={classes.review}>
-            {changes.slice((current - 1) * size, current * size).map((g) => (
-              <li key={g.id}>
-                <GameCover url={g.coverUrl} />
-                <div>
-                  <Text
-                    size="sm"
-                    fw={600}
-                  >
-                    {g.name}
-                  </Text>
-                  <Text
-                    size="xs"
-                    c="dimmed"
-                  >
-                    {facts(g)}
-                    {g.isLive ? ' · Live' : ''}
-                    {hidden.includes(g) ? ' · Check visibility' : ''}
-                  </Text>
-                </div>
-                <Badge
-                  color={g.isPicked ? 'orange' : 'teal'}
-                  variant="light"
-                >
-                  {g.isPicked ? 'Remove' : 'Add'}
-                </Badge>
-                <Tooltip label="Undo">
-                  <ActionIcon
-                    variant="subtle"
-                    color="gray"
-                    disabled={saving}
-                    aria-label={`Undo change to ${g.name}`}
-                    onClick={() =>
-                      browser.stage(
-                        [
-                          g,
-                        ],
-                        true,
-                      )
-                    }
-                  >
-                    <IconRotateClockwise2 size={16} />
-                  </ActionIcon>
-                </Tooltip>
-              </li>
-            ))}
-          </ul>
-          {count > 1 && (
-            <Pagination
-              size="xs"
-              total={count}
-              value={current}
-              onChange={setReviewPage}
-            />
-          )}
-          {stale ? (
-            <Alert color="orange">
-              The draft changed. Check your list before discarding these changes and reloading.
-            </Alert>
-          ) : (
-            save.error && <Alert color="red">{save.error.message}</Alert>
-          )}
-          <Group justify="space-between">
-            <Button
-              variant="subtle"
-              color="gray"
-              onClick={close}
-              disabled={saving}
-            >
-              Keep browsing
-            </Button>
-            {stale ? (
-              <Button
-                onClick={browser.reset}
-                color="orange"
-              >
-                Discard and reload
-              </Button>
-            ) : (
-              <Button
-                loading={saving}
-                onClick={browser.submit}
-              >
-                Save to draft
-              </Button>
-            )}
-          </Group>
-        </Stack>
-      </Modal>
-    </>
-  );
-}
 function PickerResults({
   browser,
   view,
@@ -441,6 +280,17 @@ function PickerResults({
     filters.systemKey ||
     filters.localFilesOnly
   );
+  const systems = useManagedSystems();
+  const currentSystem = systems.data?.find((s) => s.key === filters.systemKey);
+  const label =
+    [
+      currentSystem?.shortName || currentSystem?.name || filters.systemKey,
+      filters.genre,
+      filters.search.trim() && `“${filters.search.trim()}”`,
+      filters.localFilesOnly && 'Local files',
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'Entire catalog';
   const first = pages.length * pickPageSize + 1;
   const controls = useRef<HTMLDivElement>(null);
   const paginate = (go: () => void) => {
@@ -459,7 +309,11 @@ function PickerResults({
         c="dimmed"
         role="status"
       >
-        {busy ? 'Loading…' : games.length ? `${first}–${first + games.length - 1}` : '0 games'}
+        {busy
+          ? 'Loading…'
+          : games.length
+            ? `${first.toLocaleString()}–${(first + games.length - 1).toLocaleString()} of ${page?.matchCount?.toLocaleString() ?? games.length}`
+            : '0 games'}
       </Text>
       <ActionIcon
         variant="default"
@@ -501,7 +355,11 @@ function PickerResults({
                 })
               }
             >
-              {s.label}{' '}
+              {browser.collection && s.value === 'Picked'
+                ? 'In collection'
+                : browser.collection && s.value === 'Available'
+                  ? 'Available'
+                  : s.label}{' '}
               {s.value === 'Picked' && page && <span>{page.pickedCount.toLocaleString()}</span>}
             </UnstyledButton>
           ))}
@@ -518,6 +376,26 @@ function PickerResults({
         )}
       </Group>
       <PickerFilters browser={browser} />
+      {browser.bulk && (
+        <div className={classes.captures}>
+          <IconCheck size={17} />
+          <div>
+            <Text
+              fw={650}
+              size="sm"
+            >
+              {browser.captures.map((c) => c.label).join(' + ')}
+            </Text>
+            <Text
+              size="xs"
+              c="dimmed"
+            >
+              One-time selection · Choose a highlighted game to skip it or change filters to add
+              more.
+            </Text>
+          </div>
+        </div>
+      )}
       <div
         className={classes.toolbar}
         ref={controls}
@@ -527,14 +405,36 @@ function PickerResults({
             view={view}
             setView={setView}
           />
+          {!busy && page && page.availableCount > 0 && (
+            <Button
+              size="compact-sm"
+              variant={browser.captured ? 'light' : 'filled'}
+              disabled={
+                browser.captured ||
+                browser.checking ||
+                browser.stale ||
+                browser.save.isPending ||
+                browser.captures.length >= 32 ||
+                !!browser.matchError
+              }
+              onClick={() => browser.addAll(label)}
+            >
+              {browser.captured
+                ? 'Matches selected'
+                : `Add all ${page.availableCount.toLocaleString()} matching`}
+            </Button>
+          )}
           {eligible.length > 0 && (
             <Button
               size="compact-sm"
               variant="light"
               disabled={
                 browser.stale ||
+                browser.checking ||
+                !!browser.matchError ||
                 browser.save.isPending ||
-                remaining.length + changes.length > pickLimit
+                (remaining.length > 0 && remaining.length + changes.length > pickLimit) ||
+                (!remaining.length && browser.exceptions.length + eligible.length > pickLimit)
               }
               onClick={() =>
                 remaining.length ? browser.stage(remaining) : browser.stage(eligible, true)
@@ -546,15 +446,32 @@ function PickerResults({
         </Group>
         {pagination}
       </div>
+      {browser.matchError && !browser.stale && (
+        <Alert
+          color="red"
+          mb="sm"
+        >
+          {browser.matchError.message}{' '}
+          <Button
+            variant="subtle"
+            onClick={() => void browser.retryMatches()}
+          >
+            Retry selection
+          </Button>
+        </Alert>
+      )}
       {browser.stale && (
         <Alert
           color="orange"
           mb="sm"
         >
-          The draft changed. Review your changes before reloading.
+          The catalog or saved selection changed. Discard and reload to choose from the latest
+          games.
         </Alert>
       )}
-      {changes.length >= pickLimit && (
+      {(changes.length >= pickLimit ||
+        browser.exceptions.length >= pickLimit ||
+        browser.captures.length >= 32) && (
         <Alert mb="sm">Save these changes before selecting more games.</Alert>
       )}
       {browser.error ? (
@@ -606,7 +523,9 @@ function PickerResults({
             {filtered
               ? 'No games match these filters'
               : filters.scope === 'Picked'
-                ? 'No handpicked games yet'
+                ? browser.collection
+                  ? 'No games in this collection yet'
+                  : 'No handpicked games yet'
                 : filters.scope === 'Available'
                   ? 'No games left to pick'
                   : 'Your catalog is empty'}
@@ -659,10 +578,16 @@ function PickerResults({
   );
 }
 
-export function LibraryPicks({ libraryId }: { libraryId: string }) {
+export function LibraryPicks({
+  libraryId,
+  collection = false,
+}: {
+  libraryId: string;
+  collection?: boolean;
+}) {
   const [params] = useSearchParams();
   const { state } = useLocation();
-  const browser = useLibraryPicks(libraryId, params);
+  const browser = useLibraryPicks(libraryId, params, collection);
   const [view, setView] = useLocalStorage<CatalogView>({
     key: 'romd-picks-layout',
     defaultValue: 'grid',
@@ -670,11 +595,12 @@ export function LibraryPicks({ libraryId }: { libraryId: string }) {
   });
   const fromGames = params.get('from') === 'games';
   const origin = new URLSearchParams(params);
-  origin.set('tab', fromGames ? 'games' : 'browse');
+  origin.set('tab', collection ? 'build' : fromGames ? 'games' : 'browse');
   origin.delete('from');
   origin.delete('picks');
   const success = useRef<HTMLDivElement>(null);
-  const { page, saved, changes } = browser;
+  const { page, saved } = browser;
+  const fromDirectory = collection && params.get('from') === 'directory';
   useEffect(() => {
     if (!saved) return;
     success.current?.scrollIntoView?.({
@@ -686,19 +612,31 @@ export function LibraryPicks({ libraryId }: { libraryId: string }) {
   }, [
     saved,
   ]);
-  const name = page?.name ?? state?.pickLibraryName ?? 'library';
+  const name = page?.name ?? state?.pickLibraryName ?? (collection ? 'collection' : 'library');
   return (
     <div className={workspace.page}>
       <Anchor
         component={Link}
-        to={`?${origin}`}
-        state={state}
+        to={fromDirectory ? collectionDirectory(params).directoryPath : `?${origin}`}
+        state={
+          fromDirectory
+            ? {
+                collectionId: libraryId,
+              }
+            : state
+        }
         size="sm"
         c="dimmed"
       >
         <Group gap={6}>
           <IconArrowLeft size={14} />
-          {fromGames ? 'Back to game access' : 'Back to Live'}
+          {fromDirectory
+            ? 'All collections'
+            : collection
+              ? 'Back to collection'
+              : fromGames
+                ? 'Back to game access'
+                : 'Back to Live'}
         </Group>
       </Anchor>
       <Group
@@ -712,18 +650,24 @@ export function LibraryPicks({ libraryId }: { libraryId: string }) {
         >
           Add games to {name}
         </Title>
-        <Badge variant="light">Draft</Badge>
+        <Badge variant="light">{collection ? 'Collection' : 'Draft'}</Badge>
       </Group>
       <Text
         size="sm"
         c="dimmed"
       >
-        {page?.selectionMode === 'Rules'
-          ? 'Individual picks bypass genre and source filters. Other limits still apply.'
-          : page?.selectionMode === 'Builder'
-            ? 'Picks join your sources. Removing a pick lets the sources decide.'
-            : 'Choose games from the catalog. Library limits still apply.'}{' '}
-        Live stays the same until you publish.
+        {collection ? (
+          'Add games to the end of this collection. Review the effect on shared shelves and libraries before saving.'
+        ) : (
+          <>
+            {page?.selectionMode === 'Rules'
+              ? 'Individual picks bypass genre and source filters. Other limits still apply.'
+              : page?.selectionMode === 'Builder'
+                ? 'Picks join your sources. Removing a pick lets the sources decide.'
+                : 'Choose games from the catalog. Library limits still apply.'}{' '}
+            Live stays the same until you publish.
+          </>
+        )}
       </Text>
       {saved && (
         <Alert
@@ -737,13 +681,17 @@ export function LibraryPicks({ libraryId }: { libraryId: string }) {
         >
           <Anchor
             component={Link}
-            to={previewPath(origin, {
-              mode: 'Draft',
-            })}
+            to={
+              collection
+                ? `?${origin}`
+                : previewPath(origin, {
+                    mode: 'Draft',
+                  })
+            }
             state={state}
             size="sm"
           >
-            Preview draft
+            {collection ? 'View collection' : 'Preview draft'}
           </Anchor>
         </Alert>
       )}
@@ -752,7 +700,7 @@ export function LibraryPicks({ libraryId }: { libraryId: string }) {
         view={view}
         setView={setView}
       />
-      {changes.length > 0 && (
+      {browser.selection && (
         <ChangeTray
           browser={browser}
           libraryName={name}
