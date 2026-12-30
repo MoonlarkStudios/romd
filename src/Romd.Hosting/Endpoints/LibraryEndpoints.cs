@@ -109,7 +109,7 @@ public static class LibraryEndpoints
             .Produces<Page<LibraryCollection>>().ProducesProblems(400, 404);
 
         group.MapGet("{libraryId}/picks", ListPicks)
-            .WithName("ListLibraryPicks").Produces<LibraryPickPage>().ProducesProblems(400, 404, 409).ETagOnlyRead();
+            .WithName("ListLibraryPicks").Produces<LibraryPickPage>().ProducesProblems(404, 409).ETagOnlyRead();
 
         group.MapPatch("{libraryId}/picks", UpdatePicks)
             .WithName("UpdateLibraryPicks").Produces<LibraryPickSummary>().ProducesProblems(404, 409).ConditionalWrite();

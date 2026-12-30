@@ -35,7 +35,8 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
     TimeProvider clock)
     : ICommandHandler<UpdateLibraryCommand, ContractLibrary>, ICommandHandler<UpdateLibraryPicksCommand, LibraryPickSummary>
 {
-    public async Task<ErrorOr<LibraryPickSummary>> HandleAsync(UpdateLibraryPicksCommand command, CancellationToken ct = default)
+    async Task<ErrorOr<LibraryPickSummary>> ICommandHandler<UpdateLibraryPicksCommand, LibraryPickSummary>.HandleAsync(
+        UpdateLibraryPicksCommand command, CancellationToken ct)
     {
         if (command.Add.Count + command.Remove.Count is 0 or > 1000 ||
             command.Add.Concat(command.Remove).Distinct().Count() != command.Add.Count + command.Remove.Count)

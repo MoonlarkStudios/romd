@@ -35,8 +35,7 @@ public sealed partial class LibraryDraftEvaluator
         if (cursor.IsError)
             return cursor.Errors;
 
-        var versions = await context.Database.SqlQuery<long>(
-            $"""SELECT writer AS "Value" FROM romd.library_browse_versions""").OrderBy(v => v).ToArrayAsync(ct);
+        var versions = await BrowseVersionsAsync(ct);
         string observation = KeysetCursor.Fingerprint(library.MaterializationRevision, versions);
         int[] picked = config.IncludeTitleIds.Distinct().ToArray();
         int[] excluded = config.ExcludeTitleIds.ToArray();

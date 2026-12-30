@@ -130,12 +130,15 @@ public sealed partial class LibraryDraftEvaluator : ILibraryBrowser
                 a => a.LibraryId == filters.LibraryId && a.CollectionId == shelf, ct))
             return CollectionErrors.NotFound();
 
-        var versions = await context.Database.SqlQuery<long>(
-            $"""SELECT writer AS "Value" FROM romd.library_browse_versions""").OrderBy(v => v).ToArrayAsync(ct);
+        var versions = await BrowseVersionsAsync(ct);
         string observation = KeysetCursor.Fingerprint("library.live.browse.v1", filters, library.MaterializationGeneration,
             library.LastMaterializedAt, versions);
         return new BrowseScope(library.Name, library.LastMaterializedAt, library.Pending, observation);
     }
+
+    private Task<long[]> BrowseVersionsAsync(CancellationToken ct) =>
+        context.Database.SqlQuery<long>(
+            $"""SELECT writer AS "Value" FROM romd.library_browse_versions""").OrderBy(v => v).ToArrayAsync(ct);
 
     private IQueryable<BrowseRow> BrowseRows(LibraryBrowseFilters filters)
     {
