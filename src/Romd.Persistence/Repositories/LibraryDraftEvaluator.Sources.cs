@@ -14,7 +14,8 @@ namespace Romd.Persistence.Repositories;
 
 public sealed partial class LibraryDraftEvaluator
 {
-    private sealed record SelectionIndex(SelectionSummary Summary, int[] ScopeIds, LibrarySourcePlan? Plan);
+    private sealed record SelectionIndex(SelectionSummary Summary, int[] ScopeIds, LibrarySourcePlan? Plan,
+        IQueryable<int>? ScopeQuery = null);
 
     private async Task<ErrorOr<SelectionIndex>> IndexSelectionAsync(ListLibraryPicksQuery query,
         PickDestination destination, CancellationToken ct)
@@ -27,6 +28,7 @@ public sealed partial class LibraryDraftEvaluator
         LibrarySourcePlan? plan = null;
         var collections = new List<SelectionSource>();
         int[] selected = picked;
+        IQueryable<int>? lineup = null;
         if (library is not null && config is not null)
         {
             plan = await LibrarySourcePlan.ResolveAsync(context, library.Id, config, ct);
@@ -41,18 +43,37 @@ public sealed partial class LibraryDraftEvaluator
                         config.IncludesCollection(row.Id) ? "Include" :
                         config.RequiredCollectionIds.Contains(row.Id) ? "Require" : "Exclude", row.Count, row.IsSystem,
                         config.DirectCollections().Contains(row.Id),
-                        config.Bundles.Where(b => b.CollectionIds.Contains(row.Id)).Select(b => b.Name).ToArray()));
+                        config.Bundles.Where(b => b.ActiveCollections().Contains(row.Id)).Select(b => b.Name).ToArray()));
             }
-            // The common case needs only IDs. Advanced sources and limits use the
-            // same evaluator as the Draft counts.
-            if (config.TitleSelectionMode != Mode.Rules && !config.Inputs().Any() &&
-                !config.IncludeAllTrackedGames && !config.IncludeMatchingGames && config.RequiredCollectionIds.Count == 0 &&
-                config.ExcludedCollectionIds.Count == 0 && config.AllowedGenres.Count == 0 &&
-                config.AllowedPlatformIds.Count == 0)
+            // Count the editorial selection in SQL. Inspecting one exception must not read every
+            // release and rating from a large library, or send the entire lineup back as parameters.
+            if (config.TitleSelectionMode == Mode.Builder && !config.Inputs().Any() && !config.IncludeMatchingGames &&
+                config.RequiredCollectionIds.Count == 0 && config.ExcludedCollectionIds.Count == 0)
             {
-                var fromCollections = sources.Length == 0 ? [] : await context.CollectionItems
-                    .Where(i => sources.Contains(i.CollectionId)).Select(i => i.TitleId).Distinct().ToArrayAsync(ct);
-                selected = picked.Union(destination.Automatic).Union(fromCollections).Except(destination.Excluded).ToArray();
+                var platforms = config.AllowedPlatformIds.ToArray();
+                var supplied = context.Titles.AsNoTracking();
+                if (!config.IncludeAllTitles)
+                    supplied = supplied.Where(t => destination.Automatic.Contains(t.Id) ||
+                        config.IncludeAllTrackedGames && context.TrackedTitles.Any(tracked => tracked.TitleId == t.Id) ||
+                        context.CollectionItems.Any(i => sources.Contains(i.CollectionId) && i.TitleId == t.Id));
+                if (platforms.Length > 0)
+                    supplied = supplied.Where(t => platforms.Contains(t.PlatformId));
+                if (config.AllowedGenres.Count > 0)
+                {
+                    // Match the domain's ordinal comparison regardless of database locale.
+                    var genres = await supplied.Select(t => t.Genre).Distinct().ToArrayAsync(ct);
+                    var allowed = genres.Where(g => g is null
+                        ? config.UnknownGenrePolicy == Romd.Domain.Libraries.UnknownMetadataPolicy.Allow
+                        : config.AllowedGenres.Contains(g, StringComparer.OrdinalIgnoreCase)).ToArray();
+                    supplied = supplied.Where(t => allowed.Contains(t.Genre));
+                }
+                lineup = supplied.Select(t => t.Id)
+                    .Union(context.Titles.Where(t => picked.Contains(t.Id)).Select(t => t.Id))
+                    .Where(id => !destination.Excluded.Contains(id));
+            }
+            else if (config.TitleSelectionMode == Mode.IncludeOnly && !config.Inputs().Any() && config.AllowedGenres.Count == 0)
+            {
+                selected = picked.Union(destination.Automatic).Except(destination.Excluded).ToArray();
             }
             else
             {
@@ -67,6 +88,7 @@ public sealed partial class LibraryDraftEvaluator
         {
             Scope.Selected => selected,
             Scope.Handpicked => handpicked,
+            Scope.Exceptions when !query.IsCollection => handpicked.Union(destination.Excluded).ToArray(),
             Scope.Exceptions => destination.Rules.Skipped.ToArray(),
             Scope.Excluded when !query.IsCollection => destination.Excluded,
             Scope.Rule => destination.Matches.FirstOrDefault(p => destination.RuleKey(p.Key) == query.RuleKey).Value,
@@ -78,8 +100,9 @@ public sealed partial class LibraryDraftEvaluator
         };
         if (scope is null)
             return Error.Validation("Selection.InvalidScope", "Choose a saved source or rule for this selection.");
-        return new SelectionIndex(new(selected.Length, handpicked.Length, destination.Excluded.Length,
-            collections, config?.ContentRatingPolicy.ToContract()), scope, plan);
+        var count = lineup is null ? selected.Length : await lineup.CountAsync(ct);
+        return new SelectionIndex(new(count, handpicked.Length, destination.Excluded.Length,
+            collections, config?.ContentRatingPolicy.ToContract()), scope, plan, query.Scope == Scope.Selected ? lineup : null);
     }
 
     private static int[] PendingUpdates(PickDestination destination)
@@ -153,7 +176,8 @@ public sealed partial class LibraryDraftEvaluator
                 result[id] = new(MaterializedLibraryProjectionBuilder.IsSelected(t, config), keys[id], false, origins,
                     parents, config.TitleSelectionMode == Mode.Rules || config.IncludeMatchingGames &&
                     MaterializedLibraryProjectionBuilder.MatchesRule(t, config with { CatalogRules = CatalogRuleSet.Empty }),
-                    reason, MaterializedLibraryProjectionBuilder.AudienceBlocks(t, config).ToArray(), config.IncludeAllTrackedGames && t.IsTracked);
+                    reason, MaterializedLibraryProjectionBuilder.AudienceBlocks(t, config).ToArray(), config.IncludeAllTrackedGames && t.IsTracked,
+                    ContentRatingPolicyEvaluator.Evaluate(config.ContentRatingPolicy, t.ContentRatings).Basis?.MinimumAge, config.IncludeAllTitles);
             }
         }
         return result;

@@ -6,7 +6,7 @@ and [split-host topology](split-host-topology.md) for process ownership.
 
 ## Publication is explicit
 
-**Save changes** persists rules. **Publish library** and **Publish changes** accept a materialization
+Library edits save to Draft. **Review & publish** accepts a materialization
 job, including the first publication of a new library. ROM imports and rule
 edits mark updates available without automatically scheduling publication.
 There is no periodic library refresh. The worker dispatches accepted jobs and
@@ -46,72 +46,47 @@ A rejected refresh is **Deferred**; refresh again after changes settle.
 
 ## Source libraries
 
-The optional `Libraries.SourceLibraryId` is a required input and the only
-possible shelf parent. `LibraryDependencies` indexes additional inputs by
-library, source and mode. Restrictive foreign keys protect referenced libraries.
-Saved settings specify `Published` (0, the default) or `LiveRules` (1) per
-input. Admin rejects duplicate library and mode pairs, even across roles.
+New libraries compose collections and flat bundles. The management commands
+reject new library dependencies, inherited shelves and library-owned catalog
+rules. `LibrarySourcePlan` can still evaluate stored dependency edges. A
+Published input uses its last published membership. A Live rules input
+evaluates saved settings and contributes its revision to preview and
+publication checks. Unavailable inputs defer publication.
 
-Commands serialize relationship edits and shelf replacements with the same
-transaction advisory lock before checking all ancestor paths for cycles.
-Shared row locks on the proposed sources order new links against publication
-and upstream invalidation. The edit either becomes visible to the writer or
-validates its source after the writer commits.
-
-`LibrarySourcePlan` resolves the contributing inputs once per policy and
-request. A Live rules link reads the parent's saved configuration and follows
-its own inputs. Each contributing saved library is evaluated once per title in dependency order. A Published link stops there and uses `PublishedTitleIds` from
-that library's last publication. A valid saved library can supply Live rules
-before its first publication. Unavailable inputs defer publication, preserving
-the child's last snapshot. A valid source with zero members can publish an
-empty result.
-
-The evaluator bounds candidate queries by handpicks, system scope, tracking
-or the published set. It retains lower-level Rules additions and previously
-published child members for removal explanations. It reads release facts in
-batches and applies policies from the furthest source toward the child.
-Each level checks its own releases, tracking and content policy. Only title
-membership passes to the next level. Explicit `Rules` additions can bypass
-source membership at that level. Handpicks must belong to the source.
-Configuration comparisons resolve the proposed and saved modes independently,
-including when only the mode changes. Cursors bind the contributing saved
-revisions and terminal publication generations for both plans.
-
-Saving a changed selection policy rotates revisions on direct Live rules
-children. During publication the worker compares incoming and previous
-visible title keys before merging rows. A changed set rotates revisions on
-direct Published children even for a same-count swap. Withdrawal invalidates
-both modes. Each operation continues through Live rules links, stopping at
-the next Published link. Updates mark the affected libraries for review in
-the same transaction. Review acceptance and worker activation require the
-current child revision. No dependent publication job is enqueued.
+Relationship edits and shelf replacements share a transaction advisory lock.
+The handler locks proposed collections and bundles before the graph, then
+checks the library revision and validates each observed bundle. Membership
+changes invalidate dependent drafts without publishing them.
 
 ## Collection sources
 
-`Builder` (2) unions included collections, library inputs, individual picks
-and optional tracked or rule-based inputs. `IncludeAllTrackedGames` tests
-tracking at selection time even if `IncludeUntrackedTitles` allows games
-from other inputs. Tracking changes must therefore invalidate this source
-even when untracked titles are allowed. It intersects all required inputs
-and subtracts every exclusion. A missing positive selection yields no titles.
-Tracking, allowed systems and genres, ratings, release and disc restrictions
-always apply. Existing `Rules` and `IncludeOnly` policies retain their meanings.
-The Admin setup representation omits individual title IDs and reports their
-counts. The setup read supplies an ETag. Updating setup requires If-Match
-under the graph lock, keeps the saved mode, picks, exclusions and catalog
-rules, and rotates the validator when configuration changes. Configuration
-previews using saved choices report their observed revision, distinct owned
-and playable counts and eligible totals for each supplying collection.
-A shared game counts once in each relevant collection and once overall.
+`Builder` (2) combines distinct titles from the library's direct collections
+and the active members of every linked bundle. `IncludeAllTitles` supplies the
+catalog, while `IncludeAllTrackedGames` supplies only tracked games, even if
+other sources can contribute untracked games. Both respect the library's
+limits. An empty lineup supplies no games.
 
-Builder publication requires a reviewed revision at acceptance and execution,
-including jobs queued before conversion.
+`LibraryCollectionSources` stores direct links. `LibraryBundles` stores
+the skipped collection IDs for each library and bundle pair. The
+`EffectiveLibraryCollectionSources` view omits those specific paths and
+unions the remaining paths. Removing a collection from a shared bundle
+clears stale skips on linked drafts. Each library supports up to 100
+bundles and 500 distinct effective collection inputs. A member supplied
+twice keeps one placement. Adding a collection to a bundle grants no new
+shelf placement.
 
-`LibraryCollectionSources` holds up to 500 distinct collection IDs per library
-with `Include`, `Require` or `Exclude` roles. Up to 100 additional library
-inputs can supplement the optional parent. Only `LibraryCollections` affects
-shelf placement. Exact handpick conversion checks both set differences under
-the selected collections' share locks and rejects stale comparisons.
+Tracking, system, genre and rating limits apply before individual allowances.
+An allowed title can come from outside every collection. An exclusion wins
+across all paths. A refused classification blocked by the policy cannot be
+overridden by an allowance. Release, disc, file, delivery and authorization
+requirements remain in effect.
+
+Admin setup omits individual IDs and returns counts, observed bundle versions
+and the ordered local shelves. `PUT /setup` requires `If-Match`, preserves
+server-owned choices and stores sources, limits and optional shelves in a
+single transaction. The response carries the new validator. Configuration
+previews report distinct owned and playable counts and the observed
+revision. A shared game contributes once to each source and once overall.
 
 Published inputs and explicit selections can bound title queries. Branches
 using Live rules may need release and ownership facts for a wider set of
@@ -126,9 +101,9 @@ An optional `collectionChange` compares membership before and after an edit
 for up to 24 specified titles. Counts in that comparison refer only to the
 edited titles. It writes no collection or library changes.
 
-Collection membership writes rotate the selection revision and propagate
-through Live rules children. Reordering, changing notes and editing artwork
-leave that revision alone. Each audience retains its published generation
+Collection membership writes rotate the selection revision. Reordering and
+artwork edits invalidate shelf review where applicable. A private note
+does not affect placement or selection. Each audience retains its published generation
 until explicit publication. See [collection item mutations](backend-mutations.md#collection-item-mutations).
 
 ## Counts and collections
@@ -142,13 +117,17 @@ override library access rules or enqueue materialization. Empty collections
 after audience filtering stay manageable in the admin but are omitted from
 consumer shelves.
 
-`LibraryCollections` holds the effective layout, including inherited rows.
-Changing a source or its placements reconciles inheriting descendants in the
-same transaction. Each library retains its local attachments, hidden IDs and
-custom order and feature choices. New inherited rows append after a local
-customization. Readers use the same relation for coverage, previews and
-consumer shelves. Placement changes take effect on save, independently of
-game publication.
+`LibraryCollections` holds the draft layout. Publication writes
+`PublishedLibraryShelves` and `PublishedLibraryShelfItems` for that library
+in the transaction activating its access projection. The snapshot includes
+order, feature flags, names, descriptions, cover references and the ordered
+intersection of membership with owned published titles. Shelves never grant
+access. Shared collection or placement edits update Draft and invalidate
+review, including a same-size swap or a copy change. Other published
+libraries keep their own snapshots. Consumer reads, Live preview and Live
+shelf filters use the published rows. The publication review reports access
+gains and losses separately from shelf additions, removals, moves, feature
+changes, membership and copy.
 
 ## Live game browser
 
@@ -163,7 +142,7 @@ summaries separately. A null publication time sends the curator to Draft.
 
 The observation binds the library, normalized filters, publication and the
 committed writer IDs in `romd.library_browse_versions`. Statement triggers
-on the publication, shelf, title, lookup, system and metadata input tables
+on the publication, title, lookup, system and metadata input tables
 mark the same transaction as the change. Writers reuse unlocked slots or
 add a slot on contention. Readers scan this small set instead of computing
 a membership fingerprint on every page. A rollback also rolls back the
@@ -188,14 +167,17 @@ of 100. Cursors bind the library, filters, browse versions and library
 materialization revision. Live membership and local file indicators are
 catalog context. Draft eligibility is evaluated separately.
 
-The revision and response ETag represent the draft for conditional edits.
-`PATCH` on the same resource requires `If-Match` and disjoint add and remove
-arrays containing 1 to 1,000 distinct title IDs in total. The handler prepares
-the proposed selection from the saved configuration, acquires the existing
-source and graph locks, and checks the revision again before using the
-library update transaction. Stale edits return 412. Individual exclusions
-cannot be overridden through this path. Success returns the new revision
-and pick count. Publication remains a separate operation.
+For Builder libraries, the Exceptions scope combines allowances and exclusions.
+The reviewed selection API accepts named games. It binds the change to the
+observed draft, affected titles and audience outcomes. The unreviewed picks
+endpoint cannot add an allowance. Bulk filter captures go to collections.
+
+The publication review compares current allowance facts with
+`PublishedExceptionsJson` from the last successful activation. A newly
+crossed limit or stricter rating requires confirmation bound to the library,
+revision and reviewed facts. The worker activates that baseline in the same
+transaction as access and shelves. Removing an exception returns a game to
+the library's ordinary rules and can leave its access unchanged.
 
 ## Reviewed catalog selections
 
@@ -205,7 +187,7 @@ browse versions, filters and addable count. Existing picks and explicit
 exclusions are ineligible for bulk addition. The picker sends filters plus
 manual changes and exceptions. Only page-sized game details reach the browser.
 
-The same snapshot read supports **Sources** and **Selection**. The
+The same snapshot read supports **Exceptions** and collection **Rules**. The
 `Selected`, `Handpicked`, `Exceptions`, `Excluded`, `Rule`, `Source`, `Updates`
 and `Inspect` scopes separate saved choices from picker availability. A
 rule key, source collection ID or single title ID belongs to its specific
@@ -223,11 +205,8 @@ game makes it an individual selection. Skips do not override other sources.
 Stopping a filter retains pins and skips. The browser can request automatic
 and skipped titles separately.
 
-Library configuration stores these filters separately from handpicks.
-Draft evaluation and publication read current matches. Filter matching
-uses catalog presentation for genre, while audience policy still uses
-authoritative metadata. Libraries with ongoing filters require a reviewed
-revision to publish.
+Curators save ongoing filters in collections. Filter matching uses catalog
+presentation for genre, while audience policy uses authoritative metadata.
 
 Editable collections default to **Curated**. Catalog changes remain suggestions
 until an administrator confirms a review. System lists stay read-only.
@@ -255,10 +234,8 @@ separately and retried after 30 seconds. A clean empty result can commit.
 
 A pending or failed Smart source blocks Draft review, publication acceptance
 and activation for Include, Require, Exclude and Live rules descendants.
-Published inputs and shelf-only placements keep using their existing access.
-An attached Smart shelf can change immediately for eligible games on refresh.
-A new direct placement needs `confirmSmart` for that shelf. A refresh never
-publishes a library or adds a shelf.
+A pending Dynamic shelf also blocks publication, including shelf-only use.
+A refresh updates drafts and leaves published shelves intact.
 
 For a collection, `rules.replaceGroups` proposes the full set of conditions.
 Within a group all conditions must match. Groups form a union before skips.
@@ -277,8 +254,7 @@ snapshot. While browsing it returns counts and the intersection with the
 visible page. Review computes owned visibility before and after the edit
 using the publication policy, with release facts in batches. It compares
 these games separately with Live. A collection follows Live rules through
-dependent drafts, stopping at published inputs. Shelf-only audiences need
-only published ownership. Outcome details page eight games at a time.
+dependent drafts, stopping at published inputs. Shelf-only audiences use draft access to predict shelf changes. Outcome details page eight games at a time.
 
 Admin `POST /api/game-selections/batch-apply` re-evaluates the review under
 the destination collection or source locks and the library graph guard.
@@ -286,7 +262,7 @@ The receipt binds the actor, destination, captured selection, ordered title
 IDs, audience revisions, publication generations and per-game outcomes. A
 changed observation returns 409. Only an explicit reviewed `release` can
 remove a manual collection pick here. Matching picks resume following rules
-in place, and notes prevent release. A library `exclude` replaces a local
+in place. Private notes belong to the item until it leaves. A library `exclude` replaces a local
 pick and overrides all sources. A `clearExclusion` removes only that block.
 A library save updates choices and rules, invalidates dependents and emits the library update through the
 outbox. A collection update applies reviewed removals, pins and an ordered

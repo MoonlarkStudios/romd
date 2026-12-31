@@ -87,8 +87,9 @@ public sealed partial class LibraryDraftEvaluator : ILibraryBrowser
         if (more)
             page.RemoveAt(query.Limit);
         int[] ids = page.Select(r => r.Id).ToArray();
-        var placements = await (from item in context.CollectionItems
-                                join shelf in context.LibraryCollections on item.CollectionId equals shelf.CollectionId
+        var placements = await (from item in context.PublishedLibraryShelfItems
+                                join shelf in context.PublishedLibraryShelves on new { item.LibraryId, item.CollectionId }
+                                    equals new { shelf.LibraryId, shelf.CollectionId }
                                 where shelf.LibraryId == filters.LibraryId && ids.Contains(item.TitleId)
                                 orderby shelf.SortOrder, shelf.CollectionId
                                 select new { item.TitleId, shelf.CollectionId }).ToListAsync(ct);
@@ -126,7 +127,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryBrowser
             return LibraryErrors.NotFound();
         if (library.ConfigurationState != "Valid")
             return Error.Conflict("Libraries.InvalidBaseline", "Repair the saved library rules before browsing.");
-        if (filters.CollectionId is int shelf && !await context.LibraryCollections.AnyAsync(
+        if (filters.CollectionId is int shelf && !await context.PublishedLibraryShelves.AnyAsync(
                 a => a.LibraryId == filters.LibraryId && a.CollectionId == shelf, ct))
             return CollectionErrors.NotFound();
 
@@ -151,13 +152,12 @@ public sealed partial class LibraryDraftEvaluator : ILibraryBrowser
         if (filters.Completeness != LibraryCompleteness.All)
             published = published.Where(t => t.IsPlayable == (filters.Completeness == LibraryCompleteness.Playable));
 
-        var members = context.CollectionItems.Where(i => i.CollectionId == filters.CollectionId);
+        var attached = context.PublishedLibraryShelfItems.Where(i => i.LibraryId == filters.LibraryId);
+        var members = attached.Where(i => i.CollectionId == filters.CollectionId);
         if (filters.CollectionId.HasValue)
             published = published.Where(t => members.Any(i => i.TitleId == t.TitleId));
         if (filters.Coverage != LibraryCoverage.All)
         {
-            var attached = context.CollectionItems.Where(i => context.LibraryCollections.Any(
-                a => a.LibraryId == filters.LibraryId && a.CollectionId == i.CollectionId));
             published = filters.Coverage == LibraryCoverage.Uncovered
                 ? published.Where(t => !attached.Any(i => i.TitleId == t.TitleId))
                 : published.Where(t => attached.Count(i => i.TitleId == t.TitleId) > 1);

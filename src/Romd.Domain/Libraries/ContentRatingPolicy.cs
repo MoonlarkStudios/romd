@@ -37,7 +37,11 @@ public sealed record ContentRatingPolicy
 public sealed record RatingVerdict(
     RatingOutcome Outcome,
     string Reason,
-    ContentRating? Basis);
+    ContentRating? Basis)
+{
+    // A named allowance may cross the age ceiling or an unrated policy only.
+    public bool CanOverride => Reason is "ContentRating" or "UnknownRatingHidden" or "UnknownRatingNeedsReview";
+}
 
 public static class ContentRatingPolicyEvaluator
 {

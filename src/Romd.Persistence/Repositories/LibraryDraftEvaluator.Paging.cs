@@ -39,7 +39,9 @@ public sealed partial class LibraryDraftEvaluator
         string observation = query.ObservationId ?? cursor.Value?.ObservationId ?? audience.LiveId;
         if (observation != (observation[0] == 'L' ? audience.LiveId : audience.DraftId))
             return Error.Conflict("Libraries.PreviewExpired", "Library inputs or shelves changed. Refresh the preview.");
-        if (query.CollectionId is int shelf && !audience.Totals.ContainsKey(shelf))
+        if (query.CollectionId is int shelf && (query.View == View.Live
+            ? !audience.LiveShelves.ContainsKey(shelf)
+            : !audience.Shelves.Any(s => s.Id == shelf)))
             return CollectionErrors.NotFound();
 
         var rows = query.View == View.Live
@@ -120,7 +122,7 @@ public sealed partial class LibraryDraftEvaluator
         AudiencePosition? position, CancellationToken ct)
     {
         var titles = PublishedTitles(library);
-        var members = context.CollectionItems.Where(i => i.CollectionId == query.CollectionId);
+        var members = context.PublishedLibraryShelfItems.Where(i => i.LibraryId == library.Id && i.CollectionId == query.CollectionId);
         if (query.CollectionId.HasValue)
             titles = titles.Where(t => members.Any(i => i.TitleId == t.TitleId));
         int order = position?.Order ?? int.MinValue;
@@ -135,7 +137,10 @@ public sealed partial class LibraryDraftEvaluator
         }).Where(x => (term == null || x.Name.ToLower().Contains(term)) &&
             (x.Order > order || x.Order == order && x.Id > id))
             .OrderBy(x => x.Order).ThenBy(x => x.Id).Take(query.Limit + 1).ToListAsync(ct);
-        var coverage = await CoverageAsync(library.Id, rows.Select(r => r.Id).ToArray(), ct);
+        var ids = rows.Select(r => r.Id).ToArray();
+        var coverage = await context.PublishedLibraryShelfItems.Where(i => i.LibraryId == library.Id && ids.Contains(i.TitleId))
+            .GroupBy(i => i.TitleId).Select(g => new { Id = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.Id, g => g.Count, ct);
         return rows.Select(r => new TitleFact(r.Id, r.Name, r.Order, true, r.Tracked, null,
             true, true, r.IsPlayable, null, coverage.GetValueOrDefault(r.Id))).ToList();
     }

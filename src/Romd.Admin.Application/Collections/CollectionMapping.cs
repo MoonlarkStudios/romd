@@ -1,4 +1,4 @@
-using Romd.Application.Common.Pagination;
+using ErrorOr;
 using Romd.Contracts.Common.Models;
 using Romd.Application.Common.Systems;
 using Romd.Application.Common.Ids;
@@ -44,31 +44,35 @@ public static class CollectionMapping
         CreatedAt = entity.CreatedAt
     };
 
-    public static CollectionDetail ToDetail(
-        this Collection entity,
-        IReadOnlyList<ContractCollectionItem> items, SystemKeys systemKeys) => new()
+    internal static async Task<ErrorOr<CollectionDetail>> ReadDetailAsync(
+        this ICollectionRepository repository, int collectionId, SystemKeys systemKeys, CancellationToken ct)
+    {
+        var entity = await repository.GetByIdAsync(collectionId, ct);
+        if (entity is null)
+            return CollectionErrors.NotFound();
+        var page = await repository.GetItemPageAsync(collectionId, null, 50, ct);
+        if (page.IsError)
+            return page.Errors;
+        return new CollectionDetail
         {
             Id = IdCoder.Encode(entity.Id),
             Name = entity.Name,
             Description = entity.Description,
             SystemKey = systemKeys.Optional(entity.PlatformId),
             CoverUrl = entity.CoverMediaId.HasValue ? $"/media/{IdCoder.Encode(entity.CoverMediaId.Value)}" : null,
-            ItemCount = items.Count,
+            ItemCount = await repository.CountItemsAsync(collectionId, ct),
             IsSystem = entity.IsSystem,
             Behavior = entity.IsSystem ? null : entity.Behavior.ToString(),
             SortOrder = entity.SortOrder,
             CreatedAt = entity.CreatedAt,
             Items = new Page<ContractCollectionItem>
             {
-                Items = items.OrderBy(i => i.SortOrder).ThenBy(i => Sqid.Parse(i.TitleId, null).Value).Take(50).ToArray(),
-                HasNextPage = items.Count > 50,
-                NextCursor = items.Count > 50 ? ItemCursor(entity.Id, items.OrderBy(i => i.SortOrder).ThenBy(i => Sqid.Parse(i.TitleId, null).Value).ElementAt(49)) : null
+                Items = page.Value.Items.ToItemDtos(systemKeys),
+                HasNextPage = page.Value.HasNextPage,
+                NextCursor = page.Value.NextCursor
             }
         };
-
-    private static string ItemCursor(int collectionId, ContractCollectionItem item) => KeysetCursor.Encode(
-        new CollectionItemPosition(item.SortOrder, Sqid.Parse(item.TitleId, null).Value),
-        KeysetCursor.Fingerprint("admin.collection.items", collectionId, "sortOrder,titleId:asc"));
+    }
 
     public static ContractCollectionItem ToItemDto(this CollectionItemReadModel model, SystemKeys systemKeys) => new()
     {
@@ -77,6 +81,7 @@ public static class CollectionMapping
         SystemKey = systemKeys.Required(model.PlatformId),
         CoverUrl = model.CoverMediaId.HasValue ? $"/media/{IdCoder.Encode(model.CoverMediaId.Value)}" : null,
         PosterUrl = model.PosterUrl,
+        IsAutomatic = model.IsAutomatic,
         Note = model.Note,
         SortOrder = model.SortOrder,
         AddedAt = model.AddedAt

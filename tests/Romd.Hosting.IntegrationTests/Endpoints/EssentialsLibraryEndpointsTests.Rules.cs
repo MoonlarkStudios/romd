@@ -224,8 +224,8 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var note = handpicked.Titles.Items.Single(t => t.Id == IdCoder.Encode(8));
         note.Selection!.HasNote.ShouldBeTrue();
         var dropNote = await Edit(new([], [], [], Release: [note.Id]));
-        using var refused = await admin.PostAsJsonAsync(PreviewSelection, new PreviewGameSelectionRequest(dropNote, true), json);
-        refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        // A note alone never pins a game. Explicit release still gets a removal review.
+        (await Review(dropNote)).RemoveCount.ShouldBe(1);
         var source = (await admin.GetFromJsonAsync<LibraryPickPage>(
             $"{path}/picks?scope=Source&sourceId={id}", json)).ShouldNotBeNull();
         source.Summary!.Collections.Single().Id.ShouldBe(id);

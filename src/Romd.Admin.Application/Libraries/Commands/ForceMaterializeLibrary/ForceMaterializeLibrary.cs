@@ -10,7 +10,8 @@ using Romd.Domain.Libraries;
 
 namespace Romd.Admin.Application.Libraries.Commands.ForceMaterializeLibrary;
 
-public sealed record ForceMaterializeLibraryCommand(int LibraryId, Guid? ReviewedRevision = null) : ICommand<Guid>;
+public sealed record ForceMaterializeLibraryCommand(int LibraryId, Guid? ReviewedRevision = null,
+    string? ExceptionReviewId = null) : ICommand<Guid>;
 
 public sealed class ForceMaterializeLibraryCommandHandler(
     ILibraryRepository libraryRepository,
@@ -70,6 +71,14 @@ public sealed class ForceMaterializeLibraryCommandHandler(
                         return LibraryErrors.NotFound();
 
                     if (command.ReviewedRevision is null && library.Configuration.RequiresPublicationReview())
+                        return LibraryErrors.PublicationReviewExpired();
+
+                    // The reviewed revision is locked. Never accept a new or stricter override
+                    // without an explicit acknowledgement of its current limits.
+                    string? requiredReview = library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
+                        library.Configuration.IncludeTitleIds.Count > 0
+                            ? await libraryRepository.GetExceptionReviewIdAsync(library, ct) : null;
+                    if (requiredReview != command.ExceptionReviewId)
                         return LibraryErrors.PublicationReviewExpired();
 
                     acceptedJob = MaterializationJob.Create(library.Id, library.Name, clock.GetUtcNow(), currentUser.UserId, command.ReviewedRevision);

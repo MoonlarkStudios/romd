@@ -10,6 +10,7 @@ import {
   Stack,
   Text,
 } from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
 import type { LibraryPublicationAttempt, LibraryPublicationGame } from '@romd/admin-api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -18,6 +19,7 @@ import { publicationOutcomeCopy } from '../../components/Jobs/jobTypeRegistry';
 import { ApiClientError, useForceMaterializeLibrary } from '../../hooks/api/useLibraryManagement';
 import { cachedDraftObservation } from '../../hooks/api/useLibraryPreview';
 import { useLibraryPublicationReview } from '../../hooks/api/useLibraryPublication';
+import { ExceptionReview } from './ExceptionReview';
 import { exclusionReasons } from './libraryEvaluation';
 
 export function LibraryPublicationProgress({
@@ -98,22 +100,24 @@ function Examples({ title, games }: { title: string; games: LibraryPublicationGa
 
 export function LibraryPublishDialog({
   libraryId,
-  usesLiveRules,
+  libraryName,
   action,
   blockedReason,
   close,
   accepted,
 }: {
   libraryId: string;
-  usesLiveRules: boolean;
+  libraryName: string;
   action: string;
   blockedReason?: string;
   close: () => void;
   accepted: (jobId: string) => void;
 }) {
+  const compact = useMediaQuery('(max-width: 36em)');
   const client = useQueryClient();
   const [preview] = useState(() => cachedDraftObservation(client, libraryId));
   const [acknowledged, setAcknowledged] = useState<string>();
+  const [confirmed, setConfirmed] = useState<string>();
   const review = useLibraryPublicationReview(libraryId);
   const publish = useForceMaterializeLibrary();
   const data =
@@ -122,27 +126,21 @@ export function LibraryPublishDialog({
       : undefined;
   const changed = !!preview && !!data?.observationId && preview !== data.observationId;
   const needsReview = changed && acknowledged !== data?.observationId;
+  const needsConfirmation = !!data?.exceptionReviewId && confirmed !== data.exceptionReviewId;
   const conflict = publish.error instanceof ApiClientError && publish.error.status === 409;
   return (
     <Modal
       opened
       onClose={close}
-      title="Review publication"
+      title="Review & publish"
       size="lg"
+      fullScreen={compact}
       closeOnEscape={!publish.isPending}
       closeOnClickOutside={!publish.isPending}
       withCloseButton={!publish.isPending}
     >
       <Stack gap="md">
-        {usesLiveRules && (
-          <Alert
-            color="blue"
-            title="Live rules"
-          >
-            This review includes saved changes from Live rules sources, even if they are
-            unpublished. Publishing here only updates this library.
-          </Alert>
-        )}
+        <Text fw={650}>{libraryName}</Text>
         {review.isPaused && (
           <Text role="status">Waiting for a connection to check publication changes.</Text>
         )}
@@ -170,23 +168,29 @@ export function LibraryPublishDialog({
               Checked {new Date(data.checkedAt).toLocaleString()}
             </Text>
             <Text fw={650}>
-              {data.publishedAt
-                ? `${data.publishedGames} → ${data.projectedGames} owned games`
-                : `${data.projectedGames} owned games in the first publication`}
+              {data.publishedAt && data.addedGames === 0 && data.removedGames === 0
+                ? 'No change to game access'
+                : data.publishedAt
+                  ? `${data.publishedGames.toLocaleString()} → ${data.projectedGames.toLocaleString()} owned games`
+                  : `${data.projectedGames.toLocaleString()} owned ${data.projectedGames === 1 ? 'game' : 'games'} in the first publication`}
             </Text>
             <Group gap="xs">
-              <Badge
-                variant="light"
-                color="teal"
-              >
-                {data.addedGames} added
-              </Badge>
-              <Badge
-                variant="light"
-                color="orange"
-              >
-                {data.removedGames} removed
-              </Badge>
+              {data.addedGames > 0 && (
+                <Badge
+                  variant="light"
+                  color="teal"
+                >
+                  {data.addedGames.toLocaleString()} added
+                </Badge>
+              )}
+              {data.removedGames > 0 && (
+                <Badge
+                  variant="light"
+                  color="orange"
+                >
+                  {data.removedGames.toLocaleString()} removed
+                </Badge>
+              )}
               <Badge
                 variant="light"
                 color="gray"
@@ -211,6 +215,61 @@ export function LibraryPublishDialog({
               }
               games={data.addedExamples}
             />
+            <ExceptionReview
+              publication
+              exceptions={data.exceptions}
+            />
+            {data.exceptionReviewId && (
+              <Checkbox
+                label={`Allow these exceptions for everyone assigned to ${libraryName}`}
+                checked={!needsConfirmation}
+                onChange={(e) =>
+                  setConfirmed(
+                    e.currentTarget.checked ? (data.exceptionReviewId ?? undefined) : undefined,
+                  )
+                }
+              />
+            )}
+            {!!data.shelfChanges?.length && (
+              <Stack gap="xs">
+                <Text fw={600}>Shelf changes</Text>
+                <Stack
+                  gap="xs"
+                  mah={200}
+                  style={{
+                    overflowY: 'auto',
+                  }}
+                >
+                  {data.shelfChanges.map((s) => (
+                    <div key={s.collectionId}>
+                      <Text
+                        size="sm"
+                        fw={500}
+                      >
+                        {s.name} · {s.change}
+                      </Text>
+                      <Text
+                        size="sm"
+                        c="dimmed"
+                      >
+                        {[
+                          `${s.liveCount.toLocaleString()} → ${s.draftCount.toLocaleString()} ${s.draftCount === 1 ? 'game' : 'games'}`,
+                          s.orderChanged && `Position ${s.livePosition} → ${s.draftPosition}`,
+                          s.change === 'Added' && `Position ${s.draftPosition}`,
+                          (s.featuredChanged || s.change === 'Added') &&
+                            (s.draftFeatured ? 'Featured on Home' : 'Browsable shelf'),
+                          s.change === 'Removed' && s.liveFeatured && 'Removed from Home',
+                          s.contentChanged && 'Lineup changed',
+                          s.detailsChanged && 'Details changed',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Text>
+                    </div>
+                  ))}
+                </Stack>
+              </Stack>
+            )}
             {data.shelvesEmptied > 0 && (
               <Text size="sm">
                 {data.shelvesEmptied} {data.shelvesEmptied === 1 ? 'shelf' : 'shelves'} would become
@@ -250,6 +309,7 @@ export function LibraryPublishDialog({
             <Button
               onClick={() => {
                 publish.reset();
+                setConfirmed(undefined);
                 setAcknowledged(undefined);
                 void review.refetch();
               }}
@@ -259,7 +319,7 @@ export function LibraryPublishDialog({
             </Button>
           ) : (
             <Button
-              disabled={!!blockedReason || !data || needsReview}
+              disabled={!!blockedReason || !data || needsReview || needsConfirmation}
               loading={publish.isPending}
               onClick={() => {
                 if (data)
@@ -267,6 +327,11 @@ export function LibraryPublishDialog({
                     {
                       libraryId,
                       reviewedRevision: data.revision,
+                      ...(data.exceptionReviewId
+                        ? {
+                            exceptionReviewId: data.exceptionReviewId,
+                          }
+                        : {}),
                     },
                     {
                       onSuccess: (result) => accepted(result.jobId),

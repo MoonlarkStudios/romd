@@ -2674,6 +2674,12 @@ namespace Romd.Persistence.Migrations
                     b.Property<int>("BundleId")
                         .HasColumnType("integer");
 
+                    b.PrimitiveCollection<int[]>("SkippedCollectionIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer[]")
+                        .HasDefaultValueSql("ARRAY[]::integer[]");
+
                     b.HasKey("LibraryId", "BundleId");
 
                     b.HasIndex("BundleId", "LibraryId");
@@ -2819,6 +2825,9 @@ namespace Romd.Persistence.Migrations
 
                     b.Property<bool>("NeedsMaterialization")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("PublishedExceptionsJson")
+                        .HasColumnType("jsonb");
 
                     b.Property<int?>("SourceLibraryId")
                         .HasColumnType("integer");
@@ -3824,6 +3833,70 @@ namespace Romd.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_PlaySessions_End", "\"EndedAt\" IS NULL OR \"EndedAt\" >= \"StartedAt\"");
                         });
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.PublishedLibraryShelfEntity", b =>
+                {
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CollectionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("CoverMediaId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<bool>("IsFeatured")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int?>("PlatformId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TotalCount")
+                        .HasColumnType("integer");
+
+                    b.HasKey("LibraryId", "CollectionId");
+
+                    b.HasIndex("CoverMediaId");
+
+                    b.HasIndex("PlatformId");
+
+                    b.ToTable("PublishedLibraryShelves", "romd");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.PublishedLibraryShelfItemEntity", b =>
+                {
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CollectionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TitleId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("LibraryId", "CollectionId", "TitleId");
+
+                    b.HasIndex("TitleId", "LibraryId");
+
+                    b.HasIndex("LibraryId", "CollectionId", "SortOrder", "TitleId");
+
+                    b.ToTable("PublishedLibraryShelfItems", "romd");
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.RatingBoardEntity", b =>
@@ -6888,6 +6961,40 @@ namespace Romd.Persistence.Migrations
                     b.HasOne("Romd.Persistence.Identity.RomdUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.PublishedLibraryShelfEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.TitleMediaEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CoverMediaId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Entities.PlatformEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PlatformId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.PublishedLibraryShelfItemEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.TitleEntity", null)
+                        .WithMany()
+                        .HasForeignKey("TitleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Entities.PublishedLibraryShelfEntity", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId", "CollectionId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

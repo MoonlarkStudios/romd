@@ -383,10 +383,10 @@ function CollectionList({
                       {...workspaceActionProps}
                       size="compact-sm"
                       variant="subtle"
-                      aria-label={`Manage selection for ${collection.name}`}
+                      aria-label={`Manage rules for ${collection.name}`}
                       to={`/collections/${collection.id}?${collectionTab(params, 'selection')}`}
                     >
-                      {collection.refreshState === 'Failed' ? 'Review refresh' : 'Selection'}
+                      {collection.refreshState === 'Failed' ? 'Review refresh' : 'Rules'}
                     </Button>
                     {collection.behavior !== 'Smart' &&
                       !!(collection.pendingAddCount || collection.pendingRemoveCount) && (

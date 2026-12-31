@@ -4,7 +4,6 @@ import type {
   JobReference,
   Library,
   ProblemDetails,
-  TitleDetail,
   UpdateLibraryRequest,
 } from '@romd/admin-api-client';
 import {
@@ -14,7 +13,6 @@ import {
   getLibrary,
   getLibrarySetup,
   getLibraryTitleVisibility,
-  getTitle,
   listLibraries,
   listLibraryTitleReleaseDiagnostics,
   materializeLibrary,
@@ -26,11 +24,9 @@ import {
   type QueryClient,
   type QueryKey,
   useMutation,
-  useQueries,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { gamePosterUrl } from '../../components/artworkPresentation';
 import { collectPages } from '../../utils/collectPages';
 import { announceInvalidation } from './crossTabCache';
 import { useCreateJob } from './useCreateJob';
@@ -157,12 +153,6 @@ export const titleLookupKeys = {
       titleId,
     ] as const,
 };
-
-export interface TitlePickerGame {
-  id: string;
-  name: string;
-  posterUrl: string | null;
-}
 
 export class ApiClientError extends Error {
   constructor(
@@ -335,48 +325,6 @@ export function useLibraryTitleVisibility(libraryId: string, titleId: string | n
   });
 }
 
-export function usePickedGameMap(titleIds: string[]): Map<string, TitlePickerGame> {
-  const uniqueTitleIds = Array.from(new Set(titleIds.filter((titleId) => titleId.length > 0)));
-  const titleQueries = useQueries({
-    queries: uniqueTitleIds.map((titleId) => ({
-      queryKey: titleLookupKeys.detail(titleId),
-      queryFn: async ({ signal }: { signal: AbortSignal }): Promise<TitlePickerGame | null> => {
-        const response = await getTitle({
-          signal,
-          path: {
-            titleId,
-          },
-        });
-        if (response.error || !response.data) {
-          return null;
-        }
-
-        const title = response.data as TitleDetail;
-        return {
-          id: title.id,
-          name: title.name,
-          posterUrl: gamePosterUrl(title.artwork),
-        };
-      },
-      retry: false,
-      staleTime: 5 * 60 * 1000,
-    })),
-  });
-
-  return new Map(
-    titleQueries.flatMap((query) =>
-      query.data
-        ? ([
-            [
-              query.data.id,
-              query.data,
-            ],
-          ] as const)
-        : [],
-    ),
-  );
-}
-
 export function useCreateLibrary() {
   const queryClient = useQueryClient();
 
@@ -439,6 +387,16 @@ export function useUpdateLibrary() {
 
       return response.data as Library;
     },
+    onError: (error, variables) => {
+      if (variables.revision && error instanceof ApiClientError && error.status === 412) {
+        void queryClient.invalidateQueries({
+          queryKey: [
+            ...libraryManagementKeys.detail(variables.libraryId),
+            'setup',
+          ],
+        });
+      }
+    },
     onSuccess: (library) => {
       if (library.revision)
         queryClient.setQueryData(
@@ -448,10 +406,9 @@ export function useUpdateLibrary() {
           ],
           library,
         );
+      // The library prefix also covers setup and detail. A second invalidation would
+      // cancel and restart the first read after every autosaved edit.
       void invalidateLibraries(queryClient);
-      queryClient.invalidateQueries({
-        queryKey: libraryManagementKeys.detail(library.id),
-      });
     },
   });
 }
@@ -490,15 +447,22 @@ export function useForceMaterializeLibrary() {
     mutationFn: async ({
       libraryId,
       reviewedRevision,
+      exceptionReviewId,
     }: {
       libraryId: string;
       reviewedRevision: string;
+      exceptionReviewId?: string;
     }): Promise<JobReference> => {
       if (!onlineManager.isOnline())
         throw new Error('Reconnect and review the changes again before publishing.');
       const response = await materializeLibrary({
         query: {
           reviewedRevision,
+          ...(exceptionReviewId
+            ? {
+                exceptionReviewId,
+              }
+            : {}),
         },
         path: {
           libraryId,

@@ -15,7 +15,6 @@ import { completePage } from '../../test/fixtures/referencePages';
 import { render } from '../../test/utils/render';
 import { collectionPage, finalPage } from '../../test/workspacePages';
 import { defaultLibraryConfiguration } from '../Libraries/libraryOptions';
-import { CollectionAudiences } from './CollectionAudiences';
 import { CollectionWorkspace } from './CollectionWorkspace';
 import { Collections } from './index';
 
@@ -51,7 +50,9 @@ vi.mock('@romd/admin-api-client', async () => {
     createCollectionItem: vi.fn(),
     updateCollection: vi.fn(),
     updateCollectionItemNote: vi.fn(),
-    replaceCollectionItemOrder: vi.fn(),
+    moveCollectionItem: vi.fn(),
+    listCollectionItems: vi.fn(),
+    getCollectionItem: vi.fn(),
     getLibraryTitleVisibility: vi.fn(),
     getCollection: vi.fn(),
     createCollection: vi.fn(),
@@ -67,12 +68,14 @@ import {
   createCollection,
   createCollectionItem,
   getCollection,
+  getCollectionItem,
   getLibrary,
   getLibraryPreviewStats,
   getLibraryTitleVisibility,
   getMe,
   listAdminSystems,
   listCatalogTitles,
+  listCollectionItems,
   listCollectionLibraryPlacements,
   listCollectionPicks,
   listCollections,
@@ -80,8 +83,8 @@ import {
   listLibraryAttachments,
   listLibraryPreviewTitles,
   listManagedSystems,
+  moveCollectionItem,
   previewGameSelection,
-  replaceCollectionItemOrder,
   replaceLibraryAttachments,
   updateCollection,
   updateCollectionItemNote,
@@ -259,11 +262,15 @@ function mockEssentialsFixture(stage: EssentialsStage, id = 'B') {
     data: finalPage([
       {
         libraryId: 'kids',
+        hasShelf: true,
+        publishedShelf: true,
         name: 'Kids',
         isFeatured: false,
       },
       {
         libraryId: 'essentials',
+        hasShelf: true,
+        publishedShelf: stage !== 'draft',
         name: 'Essentials',
         isFeatured: true,
       },
@@ -375,7 +382,7 @@ describe('Collections', () => {
     renderCollection('/collections?q=Essential');
     fireEvent.click(
       await screen.findByRole('link', {
-        name: 'Manage selection for Essential RPGs',
+        name: 'Manage rules for Essential RPGs',
       }),
     );
     expect(
@@ -467,7 +474,7 @@ describe('Collections', () => {
     expect(mockSearchCatalog).not.toHaveBeenCalled();
     expect(applyGameSelection).not.toHaveBeenCalled();
   });
-  it('links a protected handpick directly to its note in Build', async () => {
+  it('allows a handpick with a note to be released or annotated in Rules', async () => {
     vi.mocked(listCollectionPicks).mockResolvedValue({
       data: {
         name: 'Essential RPGs',
@@ -502,21 +509,21 @@ describe('Collections', () => {
         ]),
       },
     } as never);
+    vi.mocked(getCollectionItem).mockResolvedValue({
+      data: rpgDetail.items[0],
+    } as never);
     renderCollection('/collections/rpgs?tab=selection');
-    const link = await screen.findByRole('link', {
-      name: 'Edit note for Chrono Trigger in Build',
-    });
-    expect(
-      screen.queryByRole('button', {
-        name: /Remove pick/,
-      }),
-    ).toBeNull();
-    fireEvent.click(link);
-    const editor = await screen.findByRole('button', {
+    const edit = await screen.findByRole('button', {
       name: 'Edit note for Chrono Trigger',
     });
-    await waitFor(() => expect(editor).toHaveFocus());
-    expect(screen.getByText('A classic')).toBeVisible();
+    expect(
+      screen.getByRole('button', {
+        name: /Remove pick/,
+      }),
+    ).toBeEnabled();
+    fireEvent.click(edit);
+    expect(await screen.findByLabelText('Note')).toHaveValue('A classic');
+    expect(mockGetCollectionDetail).not.toHaveBeenCalled();
   });
   describe('Collection rules', () => {
     const racing = {
@@ -739,13 +746,13 @@ describe('Collections', () => {
         fireEvent.click(start);
         const dialog = within(await screen.findByRole('dialog'));
         const consent = await dialog.findByRole('checkbox', {
-          name: /understand these shelves/,
+          name: /Update draft shelves automatically/,
         });
         const enable = dialog.getByRole('button', {
           name: 'Enable Dynamic',
         });
         expect(enable).toBeDisabled();
-        expect(dialog.getByText(/appear immediately in Kids/)).toBeVisible();
+        expect(dialog.getByText(/Kids will receive updates in Draft/)).toBeVisible();
         fireEvent.click(consent);
         await waitFor(() => expect(enable).toBeEnabled());
         if (cancel) {
@@ -1225,14 +1232,14 @@ describe('Collections', () => {
       }),
     );
     const dialog = within(await screen.findByRole('dialog'));
-    expect(await dialog.findByText('Live shelf +1 / −1 now')).toBeVisible();
+    expect(await dialog.findByText('Draft shelf +1 / −1')).toBeVisible();
     expect(dialog.getByText(/Draft access · .*−1/)).toBeVisible();
     fireEvent.click(
       dialog.getByRole('button', {
         name: 'Pin Star',
       }),
     );
-    expect(await dialog.findByText('Live shelf +1 now')).toBeVisible();
+    expect(await dialog.findByText('Draft shelf +1')).toBeVisible();
     expect(dialog.getByText(/Pinned games stay/)).toBeVisible();
     fireEvent.click(
       dialog.getByRole('button', {
@@ -1334,7 +1341,7 @@ describe('Collections', () => {
       }),
     );
     const dialog = within(await screen.findByRole('dialog'));
-    await dialog.findByText('Live shelf +36 now');
+    await dialog.findByText('Draft shelf +36');
     expect(dialog.getByText(/Draft access · .*−17/)).toBeVisible();
     expect(dialog.getByText(/would remove access/)).toBeVisible();
     fireEvent.click(
@@ -1363,6 +1370,8 @@ describe('Collections', () => {
       data: finalPage([
         {
           libraryId: 'kids',
+          hasShelf: true,
+          publishedShelf: true,
           name: 'Kids',
           isFeatured: true,
         },
@@ -1463,213 +1472,107 @@ describe('Collections', () => {
     });
   });
 
-  it('confirms automatic shelf updates for the selected libraries and leaves previous shelves alone', async () => {
-    mockGetCollectionDetail.mockResolvedValue({
-      data: {
-        ...collectionPage(rpgDetail),
-        behavior: 'Smart',
-      },
+  it('separates direct and bundled access from display and hands off to a draft', async () => {
+    vi.mocked(listCollectionLibraryPlacements).mockResolvedValue({
+      data: finalPage([
+        {
+          libraryId: 'family',
+          name: 'Family',
+          direct: true,
+          bundleNames: [
+            'Essentials',
+          ],
+          isFeatured: false,
+          hasShelf: true,
+          liveVisibleCount: 5,
+          publishedShelf: true,
+          publishedFeatured: true,
+          pendingChanges: true,
+        },
+        {
+          libraryId: 'teens',
+          name: 'Teens',
+          direct: false,
+          bundleNames: [],
+          isFeatured: true,
+          hasShelf: true,
+          liveVisibleCount: 0,
+        },
+        {
+          libraryId: 'arcade',
+          name: 'Arcade',
+          direct: false,
+          bundleNames: [
+            'Weekend',
+          ],
+          hasShelf: false,
+          isFeatured: false,
+          liveVisibleCount: 7,
+        },
+      ]),
     } as never);
     vi.mocked(listLibraries).mockResolvedValue({
       data: finalPage([
         {
-          id: 'east',
-          name: 'East',
-        },
-        {
-          id: 'west',
-          name: 'West',
+          id: 'kids',
+          name: 'Kids',
         },
       ]),
     } as never);
-    vi.mocked(listLibraryAttachments).mockResolvedValue({
-      data: [
-        {
-          collectionId: 'original',
-          isFeatured: false,
-        },
-      ],
-    } as never);
-    vi.mocked(replaceLibraryAttachments).mockResolvedValue({
-      data: undefined,
-    } as never);
-    renderCollection('/collections/rpgs');
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Show as shelf',
+    renderCollection('/collections/rpgs?tab=audiences');
+    expect(await screen.findByText('Direct · Via Essentials')).toBeVisible();
+    expect(screen.getByText('Live · 5 visible · Featured on Home')).toBeVisible();
+    expect(screen.getByText('Browsable shelf')).toBeVisible();
+    expect(screen.getByText('Shelf only')).toBeVisible();
+    expect(screen.getByText('Games only')).toBeVisible();
+    expect(screen.getByText('Unpublished changes')).toBeVisible();
+    expect(listLibraries).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Use in library…',
       }),
     );
-    fireEvent.click(
-      await screen.findByRole('checkbox', {
-        name: 'East',
-      }),
-    );
-    const allow = screen.getByRole('checkbox', {
-      name: 'Allow automatic shelf updates',
-    });
+    const dialog = within(await screen.findByRole('dialog'));
     expect(
-      screen.getByRole('button', {
-        name: 'Add to 1 library',
+      await dialog.findByRole('link', {
+        name: 'Kids',
       }),
-    ).toBeDisabled();
-    fireEvent.click(allow);
-    fireEvent.click(
-      screen.getByRole('checkbox', {
-        name: 'West',
-      }),
-    );
-    expect(allow).not.toBeChecked();
+    ).toHaveAttribute('href', '/libraries/kids?tab=sources&addCollection=rpgs');
     expect(
-      screen.getByRole('button', {
-        name: 'Add to 2 libraries',
+      dialog.getByRole('link', {
+        name: 'New library…',
       }),
-    ).toBeDisabled();
-    fireEvent.click(allow);
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Add to 2 libraries',
-      }),
-    );
-    await waitFor(() => expect(replaceLibraryAttachments).toHaveBeenCalledTimes(2));
-    expect(replaceLibraryAttachments).toHaveBeenCalledWith({
-      path: {
-        libraryId: 'east',
-      },
-      body: {
-        collections: [
-          {
-            collectionId: 'original',
-            isFeatured: false,
-          },
-          {
-            collectionId: 'rpgs',
-            isFeatured: true,
-            confirmSmart: true,
-          },
-        ],
-      },
-    });
+    ).toHaveAttribute('href', '/libraries?new=1&collection=rpgs');
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
   });
 
-  it('attaches from Build and keeps only failed libraries selected for retry', async () => {
-    const places: {
-      libraryId: string;
-      name: string;
-      isFeatured: boolean;
-    }[] = [];
-    vi.mocked(listCollectionLibraryPlacements).mockImplementation(
-      async () =>
-        ({
-          data: finalPage(places.slice()),
-        }) as never,
-    );
-    vi.mocked(listLibraries).mockResolvedValue({
+  it('shows a removed shelf until publication without presenting it as draft access', async () => {
+    vi.mocked(listCollectionLibraryPlacements).mockResolvedValue({
       data: finalPage([
         {
-          id: 'first',
-          name: 'First library',
-        },
-        {
-          id: 'second',
-          name: 'Second library',
-          configuration: {
-            inheritCollections: true,
-          },
+          libraryId: 'family',
+          name: 'Family',
+          direct: false,
+          bundleNames: [],
+          isFeatured: false,
+          hasShelf: false,
+          liveVisibleCount: 5,
+          publishedShelf: true,
+          publishedFeatured: true,
+          pendingChanges: true,
         },
       ]),
     } as never);
-    vi.mocked(listLibraryAttachments).mockResolvedValue({
-      data: [
-        {
-          collectionId: 'existing',
-          isFeatured: false,
-        },
-      ],
-    } as never);
-    const accepted = {
-      data: undefined,
-    } as never;
-    vi.mocked(replaceLibraryAttachments).mockImplementation(async ({ path }) => {
-      if (path.libraryId === 'second')
-        return {
-          error: {
-            detail: 'Try again later.',
-          },
-        } as never;
-      places.push({
-        libraryId: 'first',
-        name: 'First library',
-        isFeatured: true,
-      });
-      return accepted;
-    });
-
-    render(
-      <Routes>
-        <Route
-          path="/collections/:collectionId"
-          element={<CollectionWorkspace />}
-        />
-      </Routes>,
-      {
-        routerOptions: {
-          initialEntries: [
-            '/collections/rpgs',
-          ],
-        },
-      },
-    );
-    await userEvent.click(
-      await screen.findByRole('button', {
-        name: 'Show as shelf',
-      }),
-    );
-    await userEvent.click(
-      await screen.findByRole('checkbox', {
-        name: 'First library',
-      }),
-    );
-    await userEvent.type(
-      screen.getByRole('textbox', {
-        name: 'Find libraries',
-      }),
-      'Second',
-    );
-    await userEvent.click(
-      await screen.findByRole('checkbox', {
-        name: 'Second library',
-      }),
-    );
-    expect(screen.getByText(/preserve the current shelf order/)).toBeVisible();
-    await userEvent.click(
-      screen.getByRole('button', {
-        name: 'Add to 2 libraries',
-      }),
-    );
-
-    expect(await screen.findByText('Second library · Try again later.')).toBeVisible();
+    renderCollection('/collections/rpgs?tab=audiences');
+    expect(await screen.findByText('Removed from draft')).toBeVisible();
+    expect(screen.getByText('No access granted')).toBeVisible();
     expect(
-      screen.getByRole('button', {
-        name: 'Add to 1 library',
-      }),
-    ).toBeEnabled();
-    expect(replaceLibraryAttachments).toHaveBeenCalledWith({
-      path: {
-        libraryId: 'first',
-      },
-      body: {
-        collections: [
-          {
-            collectionId: 'existing',
-            isFeatured: false,
-          },
-          {
-            collectionId: 'rpgs',
-            isFeatured: true,
-          },
-        ],
-      },
-    });
+      screen
+        .getByRole('link', {
+          name: 'View Live',
+        })
+        .getAttribute('href'),
+    ).toContain('mode=Live');
   });
 
   afterEach(() => {
@@ -2000,7 +1903,7 @@ describe('Collections', () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole('tab', {
-        name: 'Build',
+        name: 'Games',
       }),
     ).toBeInTheDocument();
   });
@@ -2099,7 +2002,8 @@ describe('Collections', () => {
     expect(screen.queryByText('Some changes could not be saved')).toBeNull();
   });
 
-  it('keeps failed multi-add selections and reports partial success', async () => {
+  it('keeps rejected contributor picks selected without exposing audience data', async () => {
+    permissions.canManageUsers = false;
     const acceptedItem = {
       titleId: 't3',
       titleName: 'EarthBound',
@@ -2176,6 +2080,12 @@ describe('Collections', () => {
         },
       },
     );
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Add games',
+      }),
+    );
+    expect(listCollectionLibraryPlacements).not.toHaveBeenCalled();
     const earthBound = await screen.findByRole('checkbox', {
       name: /^Select EarthBound ·/,
     });
@@ -2215,52 +2125,178 @@ describe('Collections', () => {
     ).toBeEnabled();
   });
 
-  it('saves the complete order when moving a game', async () => {
-    vi.mocked(replaceCollectionItemOrder).mockResolvedValue({
+  it('opens 30,000 games without draining pages and moves one title by absolute position', async () => {
+    const detail = collectionPage({
+      ...rpgDetail,
+      itemCount: 30000,
+    });
+    mockGetCollectionDetail.mockResolvedValue({
       data: {
+        ...detail,
+        items: {
+          ...detail.items,
+          nextCursor: 'more',
+          hasNextPage: true,
+        },
+      },
+    });
+    vi.mocked(listCollectionItems).mockResolvedValue({
+      data: finalPage([
+        {
+          ...rpgDetail.items[1],
+          sortOrder: 29999,
+          titleName: 'Last game',
+        },
+      ]),
+    } as never);
+    vi.mocked(moveCollectionItem).mockResolvedValue({
+      response: {
+        status: 204,
+      },
+    } as never);
+    renderCollection('/collections/rpgs');
+    expect(await screen.findByText('30,000 games')).toBeVisible();
+    expect(
+      screen.getByRole('tab', {
+        name: 'Games',
+      }),
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(
+      screen.queryByRole('tab', {
+        name: 'Build',
+      }),
+    ).toBeNull();
+    expect(listCollectionItems).not.toHaveBeenCalled();
+    expect(mockSearchCatalog).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Next',
+      }),
+    );
+    expect(await screen.findByText('Last game')).toBeVisible();
+    expect(listCollectionItems).toHaveBeenCalledTimes(1);
+    expect(listCollectionItems).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({
+          cursor: 'more',
+          limit: 50,
+        }),
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Previous',
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Arrange',
+      }),
+    );
+    await userEvent.type(screen.getByLabelText('Search collection games'), 'last');
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Move Last game to position',
+      }),
+    );
+    expect(listCollectionItems).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({
+          search: 'last',
+          cursor: undefined,
+        }),
+      }),
+    );
+    const input = await screen.findByLabelText('Move to position');
+    await userEvent.clear(input);
+    await userEvent.type(input, '10');
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Move game',
+      }),
+    );
+    await waitFor(() =>
+      expect(moveCollectionItem).toHaveBeenCalledWith({
+        path: {
+          collectionId: 'rpgs',
+          titleId: 't2',
+        },
+        body: {
+          position: 10,
+        },
+      }),
+    );
+  });
+
+  it('reviews a pin in place and applies the exact reviewed selection', async () => {
+    const item = {
+      ...rpgDetail.items[0],
+      isAutomatic: true,
+    };
+    mockGetCollectionDetail.mockResolvedValue({
+      data: collectionPage({
         ...rpgDetail,
         items: [
+          item,
+        ],
+      }),
+    });
+    vi.mocked(listCollectionPicks).mockResolvedValue({
+      data: {
+        revision: 'current',
+        titles: finalPage([
           {
-            ...rpgDetail.items[1],
-            sortOrder: 0,
+            id: 't1',
+            isPicked: true,
+            isAutomatic: true,
           },
+        ]),
+      },
+    } as never);
+    vi.mocked(previewGameSelection).mockResolvedValue({
+      data: {
+        reviewKey: 'receipt',
+        audiences: [
           {
-            ...rpgDetail.items[0],
-            sortOrder: 1,
+            id: 'kids',
+            name: 'Kids',
+            draftGains: 0,
+            draftLosses: 0,
           },
         ],
       },
     } as never);
-    render(
-      <Routes>
-        <Route
-          path="/collections/:collectionId"
-          element={<CollectionWorkspace />}
-        />
-      </Routes>,
-      {
-        routerOptions: {
-          initialEntries: [
-            '/collections/rpgs',
-          ],
-        },
-      },
-    );
+    vi.mocked(applyGameSelection).mockResolvedValue({
+      data: {},
+    } as never);
+    renderCollection('/collections/rpgs');
     await userEvent.click(
       await screen.findByRole('button', {
-        name: 'Move Chrono Trigger down',
+        name: 'Pin Chrono Trigger',
+      }),
+    );
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText('No access change')).toBeVisible();
+    expect(applyGameSelection).not.toHaveBeenCalled();
+    await userEvent.click(
+      dialog.getByRole('button', {
+        name: 'Pin game',
       }),
     );
     await waitFor(() =>
-      expect(replaceCollectionItemOrder).toHaveBeenCalledWith({
-        path: {
-          collectionId: 'rpgs',
-        },
+      expect(applyGameSelection).toHaveBeenCalledWith({
         body: {
-          titleIds: [
-            't2',
-            't1',
-          ],
+          reviewKey: 'receipt',
+          selection: expect.objectContaining({
+            target: 'Collection',
+            targetId: 'rpgs',
+            revision: 'current',
+            rules: expect.objectContaining({
+              pin: [
+                't1',
+              ],
+            }),
+          }),
         },
       }),
     );
@@ -2479,62 +2515,6 @@ describe('Collections', () => {
     const order = await previewOrder();
     expect(order.getByText('Chrono Trigger')).toBeVisible();
   });
-  it('detaches an audience while preserving other collection placements and refreshes audiences', async () => {
-    vi.mocked(listLibraryAttachments).mockResolvedValue({
-      data: [
-        {
-          collectionId: 'before',
-          isFeatured: false,
-        },
-        {
-          collectionId: 'rpgs',
-          isFeatured: true,
-        },
-        {
-          collectionId: 'after',
-          isFeatured: true,
-        },
-      ],
-    } as never);
-    vi.mocked(replaceLibraryAttachments).mockImplementation(async () => {
-      vi.mocked(listCollectionLibraryPlacements).mockResolvedValue({
-        data: finalPage([]),
-      } as never);
-      return {} as never;
-    });
-    render(<CollectionAudiences collectionId="rpgs" />);
-    await userEvent.click(
-      await screen.findByRole('button', {
-        name: 'Detach Kids',
-      }),
-    );
-    await waitFor(() =>
-      expect(replaceLibraryAttachments).toHaveBeenCalledWith({
-        path: {
-          libraryId: 'kids',
-        },
-        body: {
-          collections: [
-            {
-              collectionId: 'before',
-              isFeatured: false,
-            },
-            {
-              collectionId: 'after',
-              isFeatured: true,
-            },
-          ],
-        },
-      }),
-    );
-    expect(await screen.findByText('Not attached to an audience yet.')).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', {
-        name: 'Detach Kids',
-      }),
-    ).not.toBeInTheDocument();
-  });
-
   it('previews the first saved Essentials draft in shelf order and never discloses collection notes', async () => {
     mockEssentialsFixture('draft');
     renderCollection('/collections/B?tab=preview');
@@ -2679,7 +2659,7 @@ describe('Collections', () => {
     );
     await userEvent.click(
       screen.getByRole('tab', {
-        name: 'Audiences',
+        name: 'Used in',
       }),
     );
     expect(
@@ -2689,7 +2669,7 @@ describe('Collections', () => {
     ).toBeVisible();
     expect(
       screen.getByRole('link', {
-        name: 'Live 10 of 10',
+        name: 'Live 10 visible',
       }),
     ).toBeVisible();
   });
@@ -2719,7 +2699,7 @@ describe('Collections', () => {
     expect(screen.getByText(/shelf will be omitted/)).toBeVisible();
     expect(
       screen.getByRole('link', {
-        name: 'Live 10 of 10',
+        name: 'Live 10 visible',
       }),
     ).toBeVisible();
     await userEvent.click(draft);
@@ -2800,7 +2780,7 @@ describe('Collections', () => {
     } as never);
     renderCollection('/collections/rpgs?tab=preview&q=greats');
     const go = await screen.findByRole('link', {
-      name: 'Go to Audiences',
+      name: 'Go to Used in',
     });
     expect(go).toHaveAttribute('href', '/collections/rpgs?tab=audiences&q=greats');
     expect(getLibraryPreviewStats).not.toHaveBeenCalled();
@@ -2862,25 +2842,5 @@ describe('Collections', () => {
     expect(collectionPreviewReturnPath(preview)).toBe(preview);
     expect(collectionPreviewReturnPath('/collections/rpgs?tab=build&library=kids')).toBeUndefined();
     expect(collectionPreviewReturnPath(`//invalid.example${preview}`)).toBeUndefined();
-  });
-
-  it('keeps the audience attached and reports a failed detach', async () => {
-    vi.mocked(replaceLibraryAttachments).mockResolvedValue({
-      error: {
-        detail: 'Could not save placement.',
-      },
-    } as never);
-    render(<CollectionAudiences collectionId="rpgs" />);
-    await userEvent.click(
-      await screen.findByRole('button', {
-        name: 'Detach Kids',
-      }),
-    );
-    expect(await screen.findByText('Could not save placement.')).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', {
-        name: 'Detach Kids',
-      }),
-    ).toBeEnabled();
   });
 });

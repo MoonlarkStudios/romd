@@ -1,399 +1,717 @@
 import {
+  ActionIcon,
   Alert,
-  Badge,
   Button,
+  Checkbox,
   Group,
   Loader,
+  Menu,
+  Modal,
   Stack,
   Text,
   TextInput,
-  UnstyledButton,
 } from '@mantine/core';
-import { useDebouncedValue } from '@mantine/hooks';
-import type { BundleDetail, LibraryBundle } from '@romd/admin-api-client';
+import { useDebouncedValue, useMediaQuery } from '@mantine/hooks';
+import {
+  type CollectionSummary,
+  getBundle,
+  type Library,
+  type LibraryBundle,
+} from '@romd/admin-api-client';
 import {
   IconChevronDown,
   IconChevronRight,
   IconLayersLinked,
+  IconPlus,
   IconSearch,
+  IconStack2,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useQueries } from '@tanstack/react-query';
+import { useId, useState } from 'react';
 import { Link } from 'react-router';
-import { useCollections } from '../../hooks/api/useCollectionManagement';
+import { useDraft } from '../../components/Administration/DraftGuard';
+import { useCollection } from '../../hooks/api/useCollectionManagement';
+import { libraryManagementKeys } from '../../hooks/api/useLibraryManagement';
+import { CollectionFormModal } from '../Collections/CollectionFormModal';
 import { collectionBehaviorLabel } from '../Collections/collectionBehavior';
 import { useBundle, useBundles } from '../Collections/useBundles';
 import classes from './BundlePicker.module.css';
+import { draftDelta, useDraftPreview } from './LibraryGames';
+import { type LibraryFormState, toConfiguration } from './libraryForm';
+import { CollectionRow, SourceArt, sourcePaths } from './SourceCards';
 
-type Props = {
-  bundles: LibraryBundle[];
-  onChange: (bundles: LibraryBundle[]) => void;
-  onUnpack?: (bundle: LibraryBundle) => void;
+const builtIns = [
+  {
+    id: 'includeAllTrackedGames',
+    name: 'All tracked games',
+    description: 'Includes games you track later.',
+  },
+  {
+    id: 'includeAllTitles',
+    name: 'All titles',
+    description:
+      'Every catalog title, including future additions. Tracking and other audience limits still apply.',
+  },
+] as const;
+
+type Choice = {
+  kind: 'bundle' | 'collection' | 'builtIn';
+  id: string;
+  name: string;
+  detail: string;
+  cover?: string | null;
 };
-
-function snapshot(detail: BundleDetail): LibraryBundle {
-  return {
-    id: detail.id,
-    name: detail.name,
-    version: detail.revision,
-    collectionIds: detail.collections.map((c) => c.id),
-  };
+const key = (item: Choice) => item.kind + ':' + item.id;
+function InspectBundle({ id }: { id: string }) {
+  const bundle = useBundle(id);
+  if (bundle.isPending)
+    return (
+      <Loader
+        size="sm"
+        aria-label="Loading bundle"
+      />
+    );
+  if (bundle.isError)
+    return (
+      <Button
+        variant="subtle"
+        onClick={() => void bundle.refetch()}
+      >
+        Retry loading bundle
+      </Button>
+    );
+  return (
+    <Stack
+      gap="xs"
+      pb="sm"
+      pl="xl"
+    >
+      {bundle.data.collections.map((item) => (
+        <Text
+          key={item.id}
+          size="sm"
+        >
+          {item.name} · {collectionBehaviorLabel(item.behavior)} · {item.gameCount.toLocaleString()}{' '}
+          games
+        </Text>
+      ))}
+    </Stack>
+  );
 }
 
-function LinkedBundle({
-  bundle,
-  remove,
-  refresh,
-  onUnpack,
-}: {
-  bundle: LibraryBundle;
-  remove: () => void;
-  refresh: (current: LibraryBundle) => void;
-  onUnpack?: Props['onUnpack'];
-}) {
-  const [open, toggle] = useState(false);
-  const { data: collections } = useCollections();
-  const detail = useBundle(bundle.id);
-  const current = detail.data;
-  const changed = current && current.revision !== bundle.version;
-  const covers = (collections ?? [])
-    .filter((c) => bundle.collectionIds.includes(c.id) && c.coverUrl)
-    .slice(0, 3);
-  return (
-    <section
-      className={classes.link}
-      aria-label={`${bundle.name} bundle`}
-    >
-      <UnstyledButton
-        className={classes.row}
-        type="button"
-        aria-expanded={open}
-        onClick={() => toggle(!open)}
+function InspectCollection({ id }: { id: string }) {
+  const collection = useCollection(id);
+  if (collection.isPending)
+    return (
+      <Loader
+        size="sm"
+        aria-label="Loading games"
+      />
+    );
+  if (collection.isError)
+    return (
+      <Button
+        variant="subtle"
+        onClick={() => void collection.refetch()}
       >
-        <span className={classes.stack}>
-          {covers.length ? (
-            covers.map((c) => (
-              <img
-                key={c.id}
-                src={c.coverUrl ?? undefined}
-                alt=""
-                loading="lazy"
-              />
-            ))
-          ) : (
-            <IconLayersLinked size={24} />
-          )}
-        </span>
-        <div className={classes.description}>
-          <Text
-            fw={650}
-            size="sm"
-          >
-            {bundle.name}
-          </Text>
-          <Text
-            size="xs"
-            c="dimmed"
-          >
-            {bundle.collectionIds.length} collections
-            {current && !changed && ` · ${current.gameCount.toLocaleString()} distinct games`}
-          </Text>
-        </div>
-        <Badge variant="light">Bundle</Badge>
-        {open ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
-      </UnstyledButton>
-      {changed && (
-        <Alert color="orange">
-          The shared bundle changed. Check its new lineup before saving.
-          <Button
-            size="compact-sm"
-            type="button"
-            variant="light"
-            onClick={() => refresh(snapshot(current))}
-          >
-            Use updated bundle
-          </Button>
-        </Alert>
-      )}
-      {open && (
-        <Stack
-          gap="xs"
-          mt="xs"
+        Retry loading games
+      </Button>
+    );
+  const { items, nextCursor } = collection.data;
+  return (
+    <Stack
+      pl="xl"
+      pb="sm"
+      gap="xs"
+    >
+      {items.length === 0 && (
+        <Text
+          size="sm"
+          c="dimmed"
         >
-          {detail.isPending && <Loader size="sm" />}
-          {detail.isError && (
+          No games yet
+        </Text>
+      )}
+      {items.slice(0, 6).map((game) => (
+        <Text
+          key={game.titleId}
+          size="sm"
+        >
+          {game.titleName} · {game.systemKey.toUpperCase()}
+        </Text>
+      ))}
+      {(items.length > 6 || nextCursor) && (
+        <Button
+          component={Link}
+          to={`/collections/${id}`}
+          variant="subtle"
+          size="compact-sm"
+          w="fit-content"
+        >
+          View collection
+        </Button>
+      )}
+    </Stack>
+  );
+}
+
+export function BundlePicker({
+  library,
+  form,
+  byId,
+  initialCollectionId,
+  onClose,
+  onAdd,
+}: {
+  library: Library;
+  form: LibraryFormState;
+  byId: Map<string, CollectionSummary>;
+  initialCollectionId?: string;
+  onClose: () => void;
+  onAdd: (form: LibraryFormState) => void;
+}) {
+  const prefix = useId();
+  const compact = useMediaQuery('(max-width: 38em)');
+  const [text, setText] = useState('');
+  const [term] = useDebouncedValue(text.trim(), 200);
+  const [limit, setLimit] = useState(32);
+  const [inspect, setInspect] = useState<string>();
+  const [creating, setCreating] = useState(false);
+  const bundles = useBundles(term);
+  const [chosen, choose] = useState<string[]>(() =>
+    initialCollectionId && !form.sourceCollectionIds.includes(initialCollectionId)
+      ? [
+          'collection:' + initialCollectionId,
+        ]
+      : [],
+  );
+  const [selectedOnly, setSelectedOnly] = useState(false);
+  const [skips, setSkips] = useState<Record<string, string[]>>({});
+  const [placements, setPlacements] = useState(form.shelves);
+  const [bundleNames, setBundleNames] = useState<Record<string, string>>({});
+  useDraft(chosen.length > 0, 'Your selections have not been added to this draft yet.');
+  const selectedBundles = chosen.filter((id) => id.startsWith('bundle:')).map((id) => id.slice(7));
+  const details = useQueries({
+    queries: selectedBundles.map((id) => ({
+      queryKey: [
+        ...libraryManagementKeys.all,
+        'bundles',
+        'detail',
+        id,
+      ],
+      staleTime: 15_000,
+      retry: false,
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const result = await getBundle({
+          path: {
+            bundleId: id,
+          },
+          signal,
+        });
+        if (result.error || !result.data) throw new Error('Could not load bundle.');
+        return result.data;
+      },
+    })),
+  });
+  const additions: LibraryBundle[] = details.flatMap(({ data }) =>
+    data
+      ? [
+          {
+            id: data.id,
+            name: data.name,
+            version: data.revision,
+            collectionIds: data.collections.map((item) => item.id),
+            ...(skips[data.id]
+              ? {
+                  skippedCollectionIds: skips[data.id].filter((id) =>
+                    data.collections.some((item) => item.id === id),
+                  ),
+                }
+              : {}),
+          },
+        ]
+      : [],
+  );
+  const selectedCollections = chosen
+    .filter((id) => id.startsWith('collection:'))
+    .map((id) => id.slice(11));
+  // Only active candidate paths can change layout. Unchecking a candidate or skipping
+  // its last member route must not leave an accidental shelf in the saved draft.
+  const active = new Set([
+    ...selectedCollections,
+    ...additions.flatMap((b) =>
+      b.collectionIds.filter(
+        (id) =>
+          !b.skippedCollectionIds?.includes(id) ||
+          form.sourceCollectionIds.includes(id) ||
+          sourcePaths(form, id).length > 0,
+      ),
+    ),
+  ]);
+  const originals = new Set(form.shelves.map((row) => row.collectionId));
+  const displayById = new Map(
+    placements.map((row) => [
+      row.collectionId,
+      row,
+    ]),
+  );
+  const shelves = [
+    ...form.shelves.flatMap((row) =>
+      active.has(row.collectionId) ? (displayById.get(row.collectionId) ?? []) : row,
+    ),
+    ...placements.filter((row) => active.has(row.collectionId) && !originals.has(row.collectionId)),
+  ];
+  const next = {
+    ...form,
+    shelves,
+    sourceCollectionIds: [
+      ...form.sourceCollectionIds,
+      ...selectedCollections,
+    ],
+    bundles: [
+      ...form.bundles,
+      ...additions,
+    ],
+    includeAllTitles: form.includeAllTitles || chosen.includes('builtIn:includeAllTitles'),
+    includeAllTrackedGames:
+      form.includeAllTrackedGames || chosen.includes('builtIn:includeAllTrackedGames'),
+  };
+  const configure = (edit: LibraryFormState) => {
+    setPlacements(edit.shelves);
+    for (const bundle of edit.bundles) {
+      if (additions.some((b) => b.id === bundle.id && b !== bundle)) {
+        setSkips({
+          ...skips,
+          [bundle.id]: bundle.skippedCollectionIds ?? [],
+        });
+      }
+    }
+  };
+  const distinct = new Set([
+    ...next.sourceCollectionIds,
+    ...next.bundles.flatMap((b) =>
+      b.collectionIds.filter((id) => !b.skippedCollectionIds?.includes(id)),
+    ),
+    ...next.requiredCollectionIds,
+    ...next.excludedCollectionIds,
+  ]);
+  const tooMany = distinct.size > 500 || next.bundles.length > 100 || shelves.length > 500;
+  const missing = selectedCollections.some((id) => !byId.has(id));
+  const blocked = details.find((item) => item.isError);
+  const ready =
+    chosen.length > 0 &&
+    !missing &&
+    !tooMany &&
+    !blocked &&
+    details.every((item) => item.isSuccess && !item.isFetching);
+  const preview = useDraftPreview(library, toConfiguration(next), ready);
+  const rowProps = {
+    form: next,
+    eligible: preview.data?.eligibleByCollection,
+    library,
+    byId,
+    onChange: configure,
+  };
+  const waiting = text.trim() !== term;
+  const matches = (value: string) => value.toLocaleLowerCase().includes(term.toLocaleLowerCase());
+  const options: Choice[] = [
+    ...(bundles.data?.pages.flatMap((page) => page.items) ?? []).map(
+      (b): Choice => ({
+        kind: 'bundle',
+        id: b.id,
+        name: b.name,
+        detail: `Bundle · ${b.collectionCount} ${b.collectionCount === 1 ? 'collection' : 'collections'} · ${b.gameCount.toLocaleString()} distinct games`,
+      }),
+    ),
+    ...Array.from(byId.values())
+      .filter((item) => matches(item.name + ' ' + (item.systemKey ?? '')))
+      .map(
+        (c): Choice => ({
+          kind: 'collection',
+          id: c.id,
+          name: c.name,
+          cover: c.coverUrl,
+          detail: `${c.isSystem ? 'System' : collectionBehaviorLabel(c.behavior)} collection · ${(c.itemCount ?? 0).toLocaleString()} games`,
+        }),
+      ),
+    ...builtIns
+      .filter((item) => matches(item.name))
+      .map(
+        (item): Choice => ({
+          ...item,
+          kind: 'builtIn',
+          detail: 'Built-in collection · ' + item.description,
+        }),
+      ),
+  ].sort((a, b) => a.name.localeCompare(b.name));
+  const results = selectedOnly
+    ? chosen.map((id): Choice => {
+        const item = options.find((item) => key(item) === id);
+        if (item) return item;
+        if (id.startsWith('bundle:'))
+          return {
+            kind: 'bundle',
+            id: id.slice(7),
+            name: bundleNames[id],
+            detail: 'Bundle',
+          };
+        const builtIn = builtIns.find((b) => 'builtIn:' + b.id === id);
+        if (builtIn)
+          return {
+            ...builtIn,
+            kind: 'builtIn',
+            detail: builtIn.description,
+          };
+        const c = byId.get(id.slice(11));
+        return {
+          kind: 'collection',
+          id: id.slice(11),
+          name: c?.name ?? 'Unavailable collection',
+          cover: c?.coverUrl,
+          detail: 'Collection',
+        };
+      })
+    : options.slice(0, limit);
+  const pending = !selectedOnly && (waiting || bundles.isPending);
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      title={`Add to ${library.name}`}
+      size="lg"
+      fullScreen={compact}
+      classNames={{
+        content: classes.picker,
+        body: classes.pickerFrame,
+      }}
+      radius="lg"
+      centered
+    >
+      <Stack
+        gap="sm"
+        className={classes.pickerBody}
+      >
+        <TextInput
+          data-autofocus
+          type="search"
+          value={text}
+          leftSection={<IconSearch size={16} />}
+          aria-label="Search collections and bundles"
+          placeholder="Search collections and bundles"
+          onChange={(e) => {
+            setText(e.currentTarget.value);
+            setSelectedOnly(false);
+            setLimit(32);
+          }}
+        />
+        <Group
+          justify="space-between"
+          gap="xs"
+        >
+          <Button
+            variant="subtle"
+            size="compact-sm"
+            disabled={!chosen.length && !selectedOnly}
+            onClick={() => setSelectedOnly(!selectedOnly)}
+          >
+            {selectedOnly ? 'Show all' : `${chosen.length} selected`}
+          </Button>
+          <Menu position="bottom-end">
+            <Menu.Target>
+              <Button
+                size="compact-sm"
+                variant="subtle"
+                leftSection={<IconPlus size={15} />}
+              >
+                New collection…
+              </Button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item onClick={() => setCreating(true)}>Start empty</Menu.Item>
+              <Menu.Item
+                component={Link}
+                state={{
+                  pickLibraryName: library.name,
+                }}
+                to="?tab=picks&from=sources&create=1"
+                disabled={chosen.length > 0}
+              >
+                Filter the catalog…
+              </Menu.Item>
+              {chosen.length > 0 && (
+                <Menu.Label>Add your selection before opening the catalog.</Menu.Label>
+              )}
+            </Menu.Dropdown>
+          </Menu>
+        </Group>
+        {bundles.isError && (
+          <Alert color="orange">
+            Could not load bundles.{' '}
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              onClick={() => void bundles.refetch()}
+            >
+              Retry
+            </Button>
+          </Alert>
+        )}
+        <div className={classes.options}>
+          {pending ? (
+            <Loader
+              size="sm"
+              aria-label="Finding collections and bundles"
+            />
+          ) : !results.length ? (
+            <Text
+              c="dimmed"
+              p="sm"
+            >
+              {selectedOnly ? 'No selections.' : 'No matching collections or bundles.'}
+            </Text>
+          ) : (
+            <ul
+              className={classes.list}
+              aria-label="Collections and bundles"
+            >
+              {results.map((item) => {
+                const id = key(item);
+                const bundle = item.kind === 'bundle';
+                const supplied = item.kind === 'collection' ? sourcePaths(next, item.id) : [];
+                const locked = bundle
+                  ? form.bundles.some((b) => b.id === item.id)
+                  : item.kind === 'collection'
+                    ? form.sourceCollectionIds.includes(item.id)
+                    : item.id === 'includeAllTitles'
+                      ? form.includeAllTitles
+                      : form.includeAllTrackedGames;
+                const checked = locked || chosen.includes(id);
+                const detail = locked
+                  ? 'In this library'
+                  : supplied.length
+                    ? 'Also in ' + supplied.join(' · ')
+                    : '';
+                const editing = checked && !locked;
+                const selectedBundle =
+                  bundle && editing ? additions.find((b) => b.id === item.id) : undefined;
+                const open = inspect === id;
+                const members = bundle
+                  ? next.bundles.find((b) => b.id === item.id)?.collectionIds
+                  : undefined;
+                const covers = members
+                  ? [
+                      ...new Set(members.flatMap((c) => byId.get(c)?.coverUrl ?? [])),
+                    ]
+                  : item.cover
+                    ? [
+                        item.cover,
+                      ]
+                    : [];
+                return (
+                  <li key={id}>
+                    <div
+                      className={classes.row + ' ' + classes.choice}
+                      data-chosen={(!locked && checked) || undefined}
+                    >
+                      <label
+                        className={classes.option}
+                        htmlFor={prefix + id}
+                      >
+                        <Checkbox
+                          id={prefix + id}
+                          checked={checked}
+                          aria-label={item.name}
+                          aria-describedby={prefix + id + '-detail'}
+                          disabled={locked}
+                          onChange={() => {
+                            if (bundle && !checked) setInspect(id);
+                            if (bundle)
+                              setBundleNames({
+                                ...bundleNames,
+                                [id]: item.name,
+                              });
+                            choose(
+                              checked
+                                ? chosen.filter((c) => c !== id)
+                                : [
+                                    ...chosen,
+                                    id,
+                                  ],
+                            );
+                          }}
+                        />
+                        <SourceArt
+                          bundle={bundle}
+                          covers={covers}
+                        />
+                        <span className={classes.description}>
+                          <Text
+                            component="span"
+                            size="sm"
+                            fw={600}
+                          >
+                            {item.name}
+                          </Text>
+                          <Text
+                            component="span"
+                            c="dimmed"
+                            id={prefix + id + '-detail'}
+                            size="xs"
+                          >
+                            {bundle ? (
+                              <IconLayersLinked
+                                size={13}
+                                aria-hidden
+                              />
+                            ) : (
+                              <IconStack2
+                                size={13}
+                                aria-hidden
+                              />
+                            )}{' '}
+                            {item.detail}
+                            {detail && ' · ' + detail}
+                          </Text>
+                        </span>
+                      </label>
+                      {item.kind !== 'builtIn' && (
+                        <ActionIcon
+                          variant="subtle"
+                          color="gray"
+                          aria-label={`${bundle && editing ? 'Configure' : 'Inspect'} ${item.name}`}
+                          aria-expanded={open}
+                          onClick={() => setInspect(open ? undefined : id)}
+                        >
+                          {open ? <IconChevronDown size={18} /> : <IconChevronRight size={18} />}
+                        </ActionIcon>
+                      )}
+                    </div>
+                    {editing && item.kind === 'collection' && (
+                      <CollectionRow
+                        {...rowProps}
+                        id={item.id}
+                      />
+                    )}
+                    {open &&
+                      (selectedBundle ? (
+                        <div className={classes.members}>
+                          {selectedBundle.collectionIds.map((id) => (
+                            <CollectionRow
+                              key={id}
+                              {...rowProps}
+                              id={id}
+                              bundle={selectedBundle}
+                            />
+                          ))}
+                        </div>
+                      ) : bundle ? (
+                        <InspectBundle id={item.id} />
+                      ) : (
+                        <InspectCollection id={item.id} />
+                      ))}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {!selectedOnly && (options.length > limit || bundles.hasNextPage) && (
+            <Button
+              variant="subtle"
+              loading={bundles.isFetchingNextPage}
+              onClick={() => {
+                setLimit(limit + 32);
+                if (bundles.hasNextPage) void bundles.fetchNextPage();
+              }}
+            >
+              Show more
+            </Button>
+          )}
+        </div>
+        <div aria-live="polite">
+          {tooMany ? (
             <Text
               c="orange"
               size="sm"
             >
-              Could not verify this bundle.{' '}
+              Choose up to 500 distinct collections, 100 bundles and 500 shelves.
+            </Text>
+          ) : missing ? (
+            <Text
+              c="orange"
+              size="sm"
+            >
+              A selected collection is unavailable. Check your selection.
+            </Text>
+          ) : blocked ? (
+            <Button
+              variant="subtle"
+              onClick={() => void blocked.refetch()}
+            >
+              Retry loading bundle
+            </Button>
+          ) : chosen.length === 0 ? (
+            <Text
+              c="dimmed"
+              size="sm"
+            >
+              New collections supply games. Choose which shelves to show in this draft.
+            </Text>
+          ) : preview.isError ? (
+            <Alert color="orange">
+              {preview.error.message}{' '}
               <Button
-                type="button"
                 variant="subtle"
-                size="compact-sm"
-                onClick={() => detail.refetch()}
+                onClick={() => void preview.refetch()}
               >
                 Retry
               </Button>
+            </Alert>
+          ) : preview.data ? (
+            <Text
+              size="sm"
+              fw={550}
+            >
+              {draftDelta(preview.data)} · {preview.data.matchingCount.toLocaleString()} distinct
+              games after limits
+            </Text>
+          ) : (
+            <Text
+              size="sm"
+              c="dimmed"
+            >
+              Checking overlap and audience limits…
             </Text>
           )}
-          {current?.collections.map((c) => (
-            <Group
-              key={c.id}
-              gap="xs"
-              justify="space-between"
-            >
-              <Text size="sm">{c.name}</Text>
-              <Text
-                size="xs"
-                c="dimmed"
-              >
-                {collectionBehaviorLabel(c.behavior)} · {c.gameCount.toLocaleString()} games
-              </Text>
-            </Group>
-          ))}
-          <Text
-            size="xs"
-            c="dimmed"
+        </div>
+        <Group justify="flex-end">
+          <Button
+            variant="default"
+            onClick={onClose}
           >
-            Bundle edits update every linked draft. Removing this link keeps direct collections and
-            shelf placements.
-            {onUnpack && ' Unpack keeps the current collections as individual links.'}
-          </Text>
-          <Group gap="xs">
-            <Button
-              type="button"
-              variant="default"
-              size="compact-sm"
-              onClick={remove}
-            >
-              Remove from this library
-            </Button>
-            {onUnpack && (
-              <Button
-                type="button"
-                variant="default"
-                size="compact-sm"
-                disabled={!!changed || !current}
-                onClick={() => onUnpack(bundle)}
-              >
-                Unpack
-              </Button>
-            )}
-            {current && (
-              <Button
-                component={Link}
-                to={`/collections?view=bundles&bundle=${bundle.id}`}
-                size="compact-sm"
-                variant="subtle"
-              >
-                Edit bundle · {current.libraries.length}{' '}
-                {current.libraries.length === 1 ? 'library' : 'libraries'}
-              </Button>
-            )}
-          </Group>
-        </Stack>
-      )}
-    </section>
-  );
-}
-
-export function BundlePicker({ bundles, onChange, onUnpack }: Props) {
-  const [open, toggle] = useState(false);
-  const [text, setText] = useState('');
-  const [term] = useDebouncedValue(text.trim(), 200);
-  const [candidate, inspect] = useState<string>();
-  const query = useBundles(term, open);
-  const detail = useBundle(candidate);
-  const selected = detail.data;
-  const available =
-    query.data?.pages
-      .flatMap((p) => p.items)
-      .filter((b) => !bundles.some((item) => item.id === b.id)) ?? [];
-  return (
-    <Stack gap="xs">
-      <Group justify="space-between">
-        <Text
-          fw={600}
-          size="sm"
-        >
-          Bundles · {bundles.length} linked
-        </Text>
-        <Button
-          type="button"
-          variant="subtle"
-          size="compact-sm"
-          aria-expanded={open}
-          onClick={() => {
-            toggle(!open);
-            inspect(undefined);
+            Cancel
+          </Button>
+          <Button
+            disabled={!preview.data || !ready}
+            onClick={() => onAdd(next)}
+          >
+            {chosen.length ? `Add ${chosen.length} to draft` : 'Add to draft'}
+          </Button>
+        </Group>
+      </Stack>
+      {creating && (
+        <CollectionFormModal
+          opened
+          collection={null}
+          onClose={() => setCreating(false)}
+          onSaved={(id) => {
+            choose([
+              ...chosen,
+              'collection:' + id,
+            ]);
+            setSelectedOnly(true);
           }}
-        >
-          {open ? 'Done choosing bundles' : 'Add bundle'}
-        </Button>
-      </Group>
-      {open && (
-        <Stack
-          gap="xs"
-          className={classes.link}
-        >
-          {!candidate ? (
-            <>
-              <TextInput
-                type="search"
-                leftSection={<IconSearch size={16} />}
-                placeholder="Find a bundle"
-                aria-label="Find a bundle"
-                value={text}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.preventDefault();
-                }}
-                onChange={(e) => setText(e.currentTarget.value)}
-              />
-              {query.isPending ? (
-                <Loader size="sm" />
-              ) : query.isError ? (
-                <Button
-                  type="button"
-                  variant="light"
-                  onClick={() => query.refetch()}
-                >
-                  Retry loading bundles
-                </Button>
-              ) : (
-                <>
-                  <div className={classes.options}>
-                    {available.map((b) => (
-                      <UnstyledButton
-                        key={b.id}
-                        className={classes.row}
-                        type="button"
-                        onClick={() => inspect(b.id)}
-                      >
-                        <IconLayersLinked size={19} />
-                        <div className={classes.description}>
-                          <Text
-                            size="sm"
-                            fw={600}
-                          >
-                            {b.name}
-                          </Text>
-                          <Text
-                            size="xs"
-                            c="dimmed"
-                          >
-                            {b.collectionCount} collections · {b.gameCount.toLocaleString()}{' '}
-                            distinct games
-                          </Text>
-                        </div>
-                        <IconChevronRight size={16} />
-                      </UnstyledButton>
-                    ))}
-                    {query.hasNextPage ? (
-                      <Button
-                        size="compact-sm"
-                        type="button"
-                        loading={query.isFetchingNextPage}
-                        variant="light"
-                        onClick={() => query.fetchNextPage()}
-                      >
-                        More bundles
-                      </Button>
-                    ) : (
-                      !available.length && (
-                        <Text
-                          size="sm"
-                          c="dimmed"
-                        >
-                          No more matching bundles.
-                        </Text>
-                      )
-                    )}
-                  </div>
-                  <Button
-                    variant="subtle"
-                    size="compact-sm"
-                    component={Link}
-                    to="/collections?view=bundles"
-                  >
-                    Manage bundles in Collections
-                  </Button>
-                </>
-              )}
-            </>
-          ) : (
-            <>
-              {detail.isPending ? (
-                <Loader size="sm" />
-              ) : detail.isError ? (
-                <Alert color="orange">Could not load the bundle.</Alert>
-              ) : (
-                selected && (
-                  <>
-                    <Text
-                      size="sm"
-                      fw={650}
-                    >
-                      {selected.name} · {selected.gameCount.toLocaleString()} distinct games
-                    </Text>
-                    <Text
-                      size="sm"
-                      className={classes.options}
-                    >
-                      {selected.collections.map((c) => c.name).join(' · ')}
-                    </Text>
-                    <Text
-                      size="xs"
-                      c="dimmed"
-                    >
-                      This draft will follow the shared lineup. Overlapping games count once.
-                      Display and access limits stay local.
-                    </Text>
-                  </>
-                )
-              )}
-              <Group>
-                <Button
-                  type="button"
-                  size="compact-sm"
-                  variant="default"
-                  onClick={() => inspect(undefined)}
-                >
-                  Back
-                </Button>
-                <Button
-                  type="button"
-                  size="compact-sm"
-                  disabled={!selected || detail.isError || detail.isFetching}
-                  onClick={() => {
-                    if (selected) {
-                      onChange([
-                        ...bundles,
-                        snapshot(selected),
-                      ]);
-                      inspect(undefined);
-                      toggle(false);
-                      setText('');
-                    }
-                  }}
-                >
-                  Link bundle
-                </Button>
-              </Group>
-            </>
-          )}
-        </Stack>
-      )}
-      {bundles.map((b) => (
-        <LinkedBundle
-          key={b.id}
-          bundle={b}
-          remove={() => onChange(bundles.filter((item) => item.id !== b.id))}
-          refresh={(current) =>
-            onChange(bundles.map((item) => (item.id === current.id ? current : item)))
-          }
-          onUnpack={onUnpack}
         />
-      ))}
-    </Stack>
+      )}
+    </Modal>
   );
 }

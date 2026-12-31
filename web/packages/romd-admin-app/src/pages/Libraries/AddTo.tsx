@@ -16,6 +16,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import classes from './AddTo.module.css';
 import { BulkAddTo } from './BulkAddTo';
 import { DestinationPicker, recentDestinationsKey } from './DestinationPicker';
+import { ExceptionReview, refusedGames } from './ExceptionReview';
 import { labels } from './selectionLabels';
 import { type Destination, destinationKey, reviewSingleGame } from './singleGameSelection';
 import { applySelection } from './useLibraryPicks';
@@ -44,10 +45,10 @@ function Audience({
   const policy = audience.ratings;
   const shelf =
     audience.shelfAdditions > 0
-      ? 'Appears on the shelf now'
-      : adding || reason === 'OutsideLive'
+      ? 'Appears on the shelf after publication'
+      : adding || reason === 'OutsideDraft'
         ? 'Hidden from this shelf'
-        : 'Live shelf unchanged';
+        : 'Draft shelf unchanged';
   return (
     <section
       className={classes.impact}
@@ -61,6 +62,7 @@ function Audience({
           {audience.name}
         </Text>
       )}
+      <ExceptionReview exceptions={audience.exceptions} />
       {audience.isShelf && (
         <Text
           size="sm"
@@ -151,7 +153,9 @@ function ReviewDetails({ review, collection }: { review: Review; collection: boo
           size="sm"
           mt={4}
         >
-          {review.explanation}
+          {!collection && audiences.some((a) => refusedGames(a.exceptions).length)
+            ? 'This game cannot be allowed in this library.'
+            : review.explanation}
         </Text>
       </div>
       {review.saved && !collection && (
@@ -193,8 +197,7 @@ function ReviewDetails({ review, collection }: { review: Review; collection: boo
             size="xs"
             c="dimmed"
           >
-            Live access stays the same until publication. Tracking stays unchanged.{' '}
-            {!collection && 'Linked library drafts may also update.'}
+            Access and shelves change when the library is published. Tracking stays unchanged.
           </Text>
         </>
       )}
@@ -283,7 +286,7 @@ export function AddTo({ game, onClose, preset, onSaved }: Props) {
       );
       const path = inCollection
         ? `/collections/${targetId}?tab=selection&choiceGame=${game.id}`
-        : `/libraries/${targetId}?tab=sources&choiceGame=${game.id}`;
+        : `/libraries/${targetId}?tab=exceptions&choiceGame=${game.id}`;
       const id = notifications.show({
         color: 'teal',
         icon: <IconCheck size={17} />,
@@ -291,11 +294,7 @@ export function AddTo({ game, onClose, preset, onSaved }: Props) {
         message: (
           <Group gap="xs">
             <Text size="sm">
-              {inCollection
-                ? approved.action.startsWith('Pin')
-                  ? 'Pinned'
-                  : 'Added'
-                : 'Handpicked'}
+              {inCollection ? (approved.action.startsWith('Pin') ? 'Pinned' : 'Added') : 'Allowed'}
             </Text>
             <Anchor
               component="button"
@@ -350,7 +349,7 @@ export function AddTo({ game, onClose, preset, onSaved }: Props) {
       centered
       fullScreen={compact}
       size="md"
-      title={destination ? 'Review addition' : 'Add to'}
+      title={destination ? (collection ? 'Review addition' : 'Review library exception') : 'Add to'}
       classNames={{
         body: classes.body,
       }}
@@ -470,7 +469,11 @@ export function AddTo({ game, onClose, preset, onSaved }: Props) {
             <Button
               {...workspaceActionProps}
               loading={pending}
-              disabled={inspection.isFetching}
+              disabled={
+                inspection.isFetching ||
+                (!collection &&
+                  review.preview.audiences.some((a) => refusedGames(a.exceptions).length > 0))
+              }
               onClick={() => save.mutate(review)}
               leftSection={
                 review.action.startsWith('Pin') ? <IconPinned size={16} /> : <IconPlus size={16} />

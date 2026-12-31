@@ -92,7 +92,12 @@ public sealed partial class LibraryDraftEvaluator : IBundlePlanner
         var proposed = saved with
         {
             Bundles = saved.Bundles.Select(b => b.BundleId == change.BundleId
-                ? b with { Name = change.Name, CollectionIds = change.CollectionIds } : b).ToArray()
+                ? b with
+                {
+                    Name = change.Name,
+                    CollectionIds = change.CollectionIds,
+                    SkippedCollectionIds = b.SkippedCollectionIds.Intersect(change.CollectionIds).ToArray()
+                } : b).ToArray()
         };
         if (LibraryConfigurationValidator.Validate(proposed) is { } error)
             return Error.Conflict("Bundles.InvalidComposition", $"{library.Name} cannot use this bundle. {error}");

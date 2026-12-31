@@ -394,8 +394,9 @@ export function PreviewChanges({
         gap="sm"
       >
         <Text size="sm">
-          {current && `${current.name} · `}Comparing saved rules with{' '}
-          {stats.publishedAt ? 'published access' : 'an empty library'} using today's shelves.
+          {current && `${current.name} · `}Game access changes compared with{' '}
+          {stats.publishedAt ? 'published access' : 'an empty library'}. Review &amp; publish also
+          shows shelf updates.
         </Text>
         <Button
           variant="light"

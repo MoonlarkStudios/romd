@@ -21,7 +21,8 @@ public sealed record UpdateLibraryCommand(
     int LibraryId,
     string Name,
     LibraryConfiguration? Configuration,
-    bool? IsDefault, bool PreserveHandpicks = false, RevisionPrecondition? SetupPrecondition = null) : ICommand<ContractLibrary>;
+    bool? IsDefault, bool PreserveHandpicks = false, RevisionPrecondition? SetupPrecondition = null,
+    IReadOnlyList<LibraryShelf>? Shelves = null) : ICommand<ContractLibrary>;
 
 public sealed record UpdateLibraryPicksCommand(int LibraryId, IReadOnlyList<int> Add, IReadOnlyList<int> Remove,
     RevisionPrecondition Precondition) : ICommand<LibraryPickSummary>;
@@ -53,6 +54,8 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
             return LibraryErrors.InvalidConfiguration();
 
         var config = saved.Configuration;
+        if (config.TitleSelectionMode == Romd.Domain.Libraries.LibraryTitleSelectionMode.Builder && command.Add.Count > 0)
+            return Error.Validation("Libraries.ReviewRequired", "Review game exceptions before allowing them in this library.");
         var picks = config.IncludeTitleIds.ToHashSet();
         if (command.Add.Any(picks.Contains) || !command.Remove.All(picks.Contains) ||
             command.Add.Intersect(config.ExcludeTitleIds).Any())
@@ -61,7 +64,7 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
         var changed = config with { IncludeTitleIds = [.. config.IncludeTitleIds.Except(command.Remove), .. command.Add] };
         var result = await SaveAsync(new(command.LibraryId, saved.Name, changed, null), saved.MaterializationRevision, ct);
         return result.IsError ? result.Errors :
-            new LibraryPickSummary(result.Value.MaterializationRevision.ToString(), changed.IncludeTitleIds.Count);
+            new LibraryPickSummary(result.Value.Library.MaterializationRevision.ToString(), changed.IncludeTitleIds.Count);
     }
 
     private static Error PicksChanged() => Error.Custom(412, "Libraries.PreconditionFailed",
@@ -73,10 +76,15 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
     {
         var systemKeys = await referenceCatalog.GetSystemKeysAsync(ct);
         var receipt = await SaveAsync(command, null, ct);
-        return receipt.IsError ? receipt.Errors : receipt.Value.ToContract(systemKeys, deliveryPolicy, setupOnly: command.SetupPrecondition is not null);
+        if (receipt.IsError)
+            return receipt.Errors;
+        var result = receipt.Value.Library.ToContract(systemKeys, deliveryPolicy, setupOnly: command.SetupPrecondition is not null);
+        return receipt.Value.Shelves is { } layout ? result.WithShelves(layout) : result;
     }
 
-    private async Task<ErrorOr<Library>> SaveAsync(UpdateLibraryCommand command, Guid? expectedRevision, CancellationToken ct)
+    private sealed record DraftReceipt(Library Library, IReadOnlyList<LibraryShelf>? Shelves);
+
+    private async Task<ErrorOr<DraftReceipt>> SaveAsync(UpdateLibraryCommand command, Guid? expectedRevision, CancellationToken ct)
     {
         if (command.SetupPrecondition is null && string.IsNullOrWhiteSpace(command.Name))
         {
@@ -92,17 +100,21 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
         if (command.Configuration is { } proposedConfig && (proposedConfig.Inputs().Any() || proposedConfig.InheritCollections))
             return Error.Validation("Libraries.CollectionRequired", "Choose collections or bundles to share games. Keep shelf layout local.");
 
-        ErrorOr<Library> receipt;
+        ErrorOr<DraftReceipt> receipt;
         try
         {
-            receipt = await unitOfWork.ExecuteInTransactionAsync<Library>(async token =>
+            receipt = await unitOfWork.ExecuteInTransactionAsync<DraftReceipt>(async token =>
             {
-                if (command.Configuration is { } proposed && proposed.CollectionInputs().Length > 0)
-                    await libraryRepository.LockSelectionSourcesAsync(proposed.CollectionInputs(), token);
+                var sources = (command.Configuration?.CollectionInputs() ?? [])
+                    .Union(command.Shelves?.Select(s => s.CollectionId) ?? []).ToArray();
+                if (sources.Length > 0)
+                    await libraryRepository.LockSelectionSourcesAsync(sources, token);
                 if (command.Configuration is { Bundles.Count: > 0 } linked)
                     await libraryRepository.LockBundlesAsync(linked.Bundles.Select(b => b.BundleId).ToArray(), token);
                 await libraryRepository.LockLibraryGraphAsync(command.Configuration?.SourceLibraryId, token,
                     command.Configuration?.LibraryInputs.Select(i => i.LibraryId).ToArray());
+                if (command.SetupPrecondition is not null || expectedRevision.HasValue)
+                    await libraryRepository.LockSelectionAudiencesAsync(command.LibraryId, false, token);
                 var library = await libraryRepository.GetByIdAsync(command.LibraryId, token);
                 if (library is null)
                 {
@@ -115,8 +127,10 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                 var previous = library.Configuration;
                 // An old tab must neither drop a new link nor restore one removed since it loaded.
                 if (command.SetupPrecondition is null && command.Configuration is { } replacement &&
-                    !previous.Bundles.Select(b => b.BundleId).ToHashSet().SetEquals(replacement.Bundles.Select(b => b.BundleId)))
-                    return Error.Conflict("Libraries.BundleChanged", "Review bundle changes in Composition and save the current draft.");
+                    (previous.Bundles.Count != replacement.Bundles.Count ||
+                     previous.Bundles.Zip(replacement.Bundles).Any(p => p.First.BundleId != p.Second.BundleId ||
+                        !p.First.SkippedCollectionIds.SequenceEqual(p.Second.SkippedCollectionIds))))
+                    return Error.Conflict("Libraries.BundleChanged", "Review bundle changes in Edit library and save the current draft.");
                 // Catalog rules are edited only by the reviewed picker. A settings
                 // edit must preserve the current server-owned filters and exceptions.
                 var configuration = (command.Configuration ?? previous) with { CatalogRules = previous.CatalogRules };
@@ -137,6 +151,17 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                     return Error.Validation("Libraries.CollectionRequired", "Create a Dynamic collection to keep a filter updated.");
                 if (configuration.Bundles.Count > 0 && await libraryRepository.HasDerivedLibrariesAsync(library.Id, token))
                     return Error.Conflict("Libraries.Dependents", "Rebuild dependent libraries before adding a bundle.");
+
+                if (configuration.TitleSelectionMode == Romd.Domain.Libraries.LibraryTitleSelectionMode.Builder &&
+                    (previous.TitleSelectionMode != configuration.TitleSelectionMode && configuration.IncludeTitleIds.Count > 0 ||
+                     configuration.IncludeTitleIds.Except(previous.IncludeTitleIds).Any()))
+                    return Error.Validation("Libraries.ReviewRequired", "Review game exceptions before allowing them in this library.");
+
+                if (command.SetupPrecondition is null && !expectedRevision.HasValue && library.HasValidConfiguration &&
+                    previous.TitleSelectionMode == Romd.Domain.Libraries.LibraryTitleSelectionMode.Builder &&
+                    (!previous.IncludeTitleIds.ToHashSet().SetEquals(configuration.IncludeTitleIds) ||
+                     !previous.ExcludeTitleIds.ToHashSet().SetEquals(configuration.ExcludeTitleIds)))
+                    return Error.Conflict("Libraries.ExceptionsChanged", "Review individual exceptions in Edit library before saving.");
 
                 if (command.PreserveHandpicks && !await libraryRepository.PreservesHandpicksAsync(previous, configuration, token))
                     return Error.Conflict("Libraries.SelectionChanged", "The selections changed. Check handpicks against the collections again.");
@@ -171,7 +196,14 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                     await unitOfWork.FlushAsync(token);
                     await libraryRepository.InvalidateLiveDependentsAsync(library.Id, previous, configuration, token);
                 }
-                if (resetShelves)
+                if (command.Shelves is { } layout)
+                {
+                    var updated = await libraryRepository.SetSetupShelvesAsync(library.Id, layout, token);
+                    if (updated.IsError)
+                        return updated.Errors;
+                    await unitOfWork.FlushAsync(token);
+                }
+                else if (resetShelves)
                 {
                     var shelves = await libraryRepository.ResetInheritedShelvesAsync(library.Id, token);
                     if (shelves.IsError)
@@ -184,9 +216,13 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                 // The store issues its own materialization revision when flushing a draft.
                 // Return that exact validator while the transaction still owns the write.
                 if (expectedRevision.HasValue || command.SetupPrecondition is not null)
-                    return await libraryRepository.GetByIdAsync(library.Id, token) ??
+                    library = await libraryRepository.GetByIdAsync(library.Id, token) ??
                         throw new InvalidOperationException("The staged library was not found.");
-                return library;
+                var savedLayout = command.Shelves;
+                if (command.SetupPrecondition is not null && savedLayout is null)
+                    savedLayout = await libraryRepository.GetSetupShelvesAsync(library.Id, library.MaterializationRevision, token) ??
+                        throw new InvalidOperationException("The staged layout was not found.");
+                return new DraftReceipt(library, savedLayout);
             }, logger, ct);
         }
         catch (OperationCanceledException)

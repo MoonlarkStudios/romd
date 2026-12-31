@@ -1,5 +1,6 @@
 using Romd.Contracts.Common.Models;
 using ErrorOr;
+using Romd.Application.Common.Concurrency;
 using Romd.Contracts.Management.Libraries;
 
 namespace Romd.Admin.Application.Libraries;
@@ -13,6 +14,6 @@ public interface ILibraryExperienceRepository
     Task<IReadOnlyList<CollectionLibraryPlacement>> GetCollectionPlacementsAsync(int collectionId, CancellationToken ct);
     Task<IReadOnlyList<LibraryAttachment>> GetAttachmentsAsync(int libraryId, CancellationToken ct);
     /// <summary>Stages a replacement inside the caller-owned transaction. The caller commits.</summary>
-    Task<ErrorOr<Success>> SetAttachmentsAsync(int libraryId, IReadOnlyList<(int CollectionId, bool IsFeatured)> items, CancellationToken ct,
-        IReadOnlyList<int>? confirmedSmart = null);
+    Task<ErrorOr<Success>> SetAttachmentsAsync(int libraryId, IReadOnlyList<(int CollectionId, bool IsFeatured)> items,
+        RevisionPrecondition setupPrecondition, CancellationToken ct, IReadOnlyList<int>? confirmedSmart = null);
 }

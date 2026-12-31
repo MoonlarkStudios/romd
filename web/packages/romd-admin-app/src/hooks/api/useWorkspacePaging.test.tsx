@@ -1,22 +1,10 @@
-import type {
-  CollectionDetail,
-  TitleDetail,
-  TitleMediaRef,
-  TitleRelease,
-} from '@romd/admin-api-client';
-import {
-  listCollectionItems,
-  listTitleMedia,
-  listTitleReleaseSources,
-  listTitleReleases,
-} from '@romd/admin-api-client';
+import type { TitleDetail, TitleMediaRef, TitleRelease } from '@romd/admin-api-client';
+import { listTitleMedia, listTitleReleaseSources, listTitleReleases } from '@romd/admin-api-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { normalizeCollectionDetail } from './useCollectionManagement';
 import { normalizeTitleDetail } from './useTitleDetail';
 
 vi.mock('@romd/admin-api-client', async () => ({
   ...(await vi.importActual('@romd/admin-api-client')),
-  listCollectionItems: vi.fn(),
   listTitleMedia: vi.fn(),
   listTitleReleases: vi.fn(),
   listTitleReleaseSources: vi.fn(),
@@ -178,82 +166,5 @@ describe('workspace complete relationship views', () => {
     await expect(normalizeTitleDetail(wireTitle())).rejects.toThrow(
       'Could not load every title release.',
     );
-  });
-
-  it('completes collection membership before a caller builds a replacement order', async () => {
-    const detail: CollectionDetail = {
-      id: 'collection-1',
-      name: 'All members',
-      items: {
-        items: [
-          {
-            titleId: 'first',
-            titleName: 'First',
-            systemKey: 'snes',
-          },
-        ],
-        nextCursor: 'members-2',
-        hasNextPage: true,
-      },
-    };
-    vi.mocked(listCollectionItems)
-      .mockResolvedValueOnce({
-        data: {
-          items: [],
-          nextCursor: 'members-3',
-          hasNextPage: true,
-        },
-      })
-      .mockResolvedValueOnce({
-        data: {
-          items: [
-            {
-              titleId: 'last',
-              titleName: 'Last',
-              systemKey: 'snes',
-            },
-          ],
-          nextCursor: null,
-          hasNextPage: false,
-        },
-      });
-
-    const result = await normalizeCollectionDetail(detail);
-
-    expect(result.items.map((item) => item.titleId)).toEqual([
-      'first',
-      'last',
-    ]);
-    expect(listCollectionItems).toHaveBeenLastCalledWith({
-      path: {
-        collectionId: 'collection-1',
-      },
-      query: {
-        cursor: 'members-3',
-        limit: 100,
-      },
-    });
-  });
-
-  it('rejects repeated collection cursors instead of returning partial membership', async () => {
-    const detail: CollectionDetail = {
-      id: 'collection-1',
-      name: 'Repeated page',
-      items: {
-        items: [],
-        nextCursor: 'repeat',
-        hasNextPage: true,
-      },
-    };
-    vi.mocked(listCollectionItems).mockResolvedValue({
-      data: {
-        items: [],
-        nextCursor: 'repeat',
-        hasNextPage: true,
-      },
-    });
-
-    await expect(normalizeCollectionDetail(detail)).rejects.toThrow('repeated a page cursor');
-    expect(listCollectionItems).toHaveBeenCalledTimes(1);
   });
 });

@@ -85,6 +85,9 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
             var plan = checkedPlan.Value;
             if (plan.Preview.ReviewKey != command.Request.ReviewKey)
                 return SelectionInput.Changed();
+            if (!input.IsCollection && plan.Preview.Audiences.SelectMany(a => a.Exceptions)
+                .Any(game => game.Reasons.Contains("RefusedClassification")))
+                return Error.Validation("Selection.RefusedClassification", "Remove games with a refused classification before allowing this selection.");
 
             if (input.IsCollection)
             {
@@ -102,16 +105,6 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
                     create is null ? null : IdCoder.Encode(id));
                 if (create is not null)
                 {
-                    if (input.Catalog?.Handpicks is { Replace: true } reuse)
-                    {
-                        var original = await libraries.GetByIdAsync(input.TargetId, token);
-                        if (original is null || original.MaterializationRevision.ToString() != reuse.Version)
-                            return SelectionInput.Changed();
-                        var remove = new SelectionWrite([], plan.Write.Add, [], [], original.Configuration.CatalogRules, [], [], []);
-                        var linked = await SavePicksAsync(original, plan with { Write = remove }, id, token);
-                        if (linked.IsError)
-                            return linked.Errors;
-                    }
                     receipts.Record(create.RequestId, audit.ActorId, intent!, result);
                     await unitOfWork.FlushAsync(token);
                 }

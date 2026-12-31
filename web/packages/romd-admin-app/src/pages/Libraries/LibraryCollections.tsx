@@ -6,6 +6,7 @@ import {
   Group,
   Modal,
   NativeSelect,
+  NumberInput,
   Select,
   Skeleton,
   Stack,
@@ -16,10 +17,10 @@ import {
 import type { LibraryPreviewCollection } from '@romd/admin-api-client';
 import {
   IconArrowDown,
+  IconArrowLeft,
   IconArrowUp,
   IconExternalLink,
   IconLink,
-  IconPlus,
   IconStack2,
   IconUnlink,
 } from '@tabler/icons-react';
@@ -32,7 +33,6 @@ import {
   useSetLibraryAttachments,
 } from '../../hooks/api/useLibraryExperience';
 import { useLibraryPreviewStats } from '../../hooks/api/useLibraryPreview';
-import { CollectionFormModal } from '../Collections/CollectionFormModal';
 import classes from './Libraries.module.css';
 import { previewPath } from './libraryNavigation';
 
@@ -89,7 +89,13 @@ export function LibraryCollections({
   const all = useCollections();
   const save = useSetLibraryAttachments(libraryId);
   const [attaching, setAttaching] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [moving, setMoving] = useState<{
+    collectionId: string;
+    name: string;
+  } | null>(null);
+  const [position, setPosition] = useState(1);
+  const [dragging, setDragging] = useState<string>();
+  const [undo, setUndo] = useState<typeof items>();
   const [approval, setApproval] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const rows = query.data ?? [];
@@ -147,11 +153,13 @@ export function LibraryCollections({
       return;
     }
     try {
-      await save.mutateAsync({
+      const result = await save.mutateAsync({
         append: id,
         created,
         confirmSmart: confirmed,
       });
+      const layout = result?.configuration?.shelves;
+      setUndo(layout?.filter((shelf) => shelf.collectionId !== id));
       setAttaching(false);
       setSelected(null);
     } catch {
@@ -163,13 +171,14 @@ export function LibraryCollections({
       setApproval(ids);
       return;
     }
+    setUndo(items);
     save.mutate({
       expected: items,
       collections: [
         ...items,
         ...ids.map((collectionId) => ({
           collectionId,
-          isFeatured: true,
+          isFeatured: false,
           ...(smartIds.has(collectionId)
             ? {
                 confirmSmart: true,
@@ -183,10 +192,10 @@ export function LibraryCollections({
     const next = [
       ...items,
     ];
-    [next[index], next[index + direction]] = [
-      next[index + direction],
-      next[index],
-    ];
+    if (direction === 0 || index < 0 || index + direction < 0 || index + direction >= items.length)
+      return;
+    next.splice(index + direction, 0, ...next.splice(index, 1));
+    setUndo(items);
     save.mutate({
       expected: items,
       collections: next,
@@ -194,6 +203,52 @@ export function LibraryCollections({
   };
   return (
     <Stack gap="lg">
+      <Group justify="space-between">
+        <Button
+          component={Link}
+          to="?tab=sources"
+          variant="subtle"
+          color="gray"
+          px={0}
+          leftSection={<IconArrowLeft size={15} />}
+        >
+          Back to Edit library
+        </Button>
+        {save.isPending ? (
+          <Text
+            size="sm"
+            role="status"
+          >
+            Saving draft…
+          </Text>
+        ) : (
+          save.isSuccess && (
+            <Group gap="xs">
+              <Text
+                size="sm"
+                role="status"
+              >
+                Draft saved
+              </Text>
+              {undo && save.data?.configuration?.shelves && (
+                <Button
+                  size="compact-sm"
+                  variant="subtle"
+                  onClick={() => {
+                    save.mutate({
+                      expected: save.data?.configuration?.shelves ?? [],
+                      collections: undo,
+                    });
+                    setUndo(undefined);
+                  }}
+                >
+                  Undo
+                </Button>
+              )}
+            </Group>
+          )
+        )}
+      </Group>
       <Group
         justify="space-between"
         align="flex-start"
@@ -203,35 +258,48 @@ export function LibraryCollections({
             order={2}
             className={classes.sectionHeading}
           >
-            Collections for this audience
+            Arrange shelves
           </Title>
           <Text
             c="dimmed"
             mt="xs"
           >
-            Arrange the shelves people see. Adding or removing a shelf leaves game access unchanged.
+            Only games available in {libraryName ?? 'this library'} appear on its shelves. Publish
+            to change what people see.
           </Text>
         </div>
         <Group>
-          <Button
-            variant="subtle"
-            {...workspaceActionProps}
-            leftSection={<IconPlus size={16} />}
-            disabled={unavailable}
-            onClick={() => setCreating(true)}
-          >
-            Create & attach
-          </Button>
           <Button
             {...workspaceActionProps}
             leftSection={<IconLink size={16} />}
             disabled={unavailable}
             onClick={() => setAttaching(true)}
           >
-            Attach collection
+            Add shelf only…
           </Button>
         </Group>
       </Group>
+      {impact.isSuccess && rows.length > 0 && (
+        <div className={classes.panel}>
+          <Text
+            fw={600}
+            size="sm"
+          >
+            Featured on Home
+          </Text>
+          <Text
+            size="sm"
+            mt={4}
+            c="dimmed"
+          >
+            {rows
+              .filter((r) => r.isFeatured && (counts.get(r.collectionId)?.draftCount ?? 0) > 0)
+              .slice(0, 5)
+              .map((r, i) => `${i + 1}. ${r.name}`)
+              .join(' · ') || 'No populated shelves featured in this draft.'}
+          </Text>
+        </div>
+      )}
       {query.isSuccess && suggestions.length > 0 && (
         <Stack gap="xs">
           <Text
@@ -244,7 +312,7 @@ export function LibraryCollections({
             size="xs"
             c="dimmed"
           >
-            New shelves are featured. You can change their order and feature settings below.
+            New shelves are browsable. Feature them individually to show them on Home.
           </Text>
           {suggestions.length > 1 && (
             <Button
@@ -375,9 +443,26 @@ export function LibraryCollections({
         <Text role="status">No collections match this filter.</Text>
       ) : (
         shown.map(({ row, index, shelf }) => (
-          <div
+          <fieldset
             key={row.collectionId}
             className={classes.shelf}
+            style={{
+              minWidth: 0,
+              margin: 0,
+            }}
+            aria-label={row.name}
+            draggable={filter === 'all' && !unavailable}
+            onDragStart={() => setDragging(row.collectionId)}
+            onDragEnd={() => setDragging(undefined)}
+            onDragOver={(event) => {
+              if (dragging) event.preventDefault();
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              const start = rows.findIndex((r) => r.collectionId === dragging);
+              if (filter === 'all' && !unavailable && start >= 0) move(start, index - start);
+              setDragging(undefined);
+            }}
           >
             <Group
               justify="space-between"
@@ -452,12 +537,12 @@ export function LibraryCollections({
                         >
                           Draft {shelf.draftCount} of {shelf.totalCount}
                         </Button>
-                        {shelf.liveCount === null ? (
+                        {!shelf.liveCount ? (
                           <Text
                             size="sm"
                             c="dimmed"
                           >
-                            Live not published
+                            {shelf.liveCount == null ? 'Live not published' : 'No games live'}
                           </Text>
                         ) : (
                           <Button
@@ -472,9 +557,9 @@ export function LibraryCollections({
                               shelf: row.collectionId,
                             })}
                             state={state}
-                            aria-label={`Preview ${row.name} in Live, ${shelf.liveCount} of ${shelf.totalCount}`}
+                            aria-label={`Preview ${row.name} in Live, ${shelf.liveCount} visible`}
                           >
-                            Live {shelf.liveCount} of {shelf.totalCount}
+                            Live {shelf.liveCount} visible
                           </Button>
                         )}
                         {shelf.draftCount === 0 && <Badge color="yellow">Omitted from draft</Badge>}
@@ -486,6 +571,19 @@ export function LibraryCollections({
                 </Stack>
               </Group>
               <Group gap={4}>
+                <Button
+                  size="compact-sm"
+                  variant="subtle"
+                  color="gray"
+                  disabled={filter !== 'all' || unavailable || rows.length < 2}
+                  aria-label={`Move ${row.name} to position`}
+                  onClick={() => {
+                    setPosition(index + 1);
+                    setMoving(row);
+                  }}
+                >
+                  Move to position
+                </Button>
                 <ActionIcon
                   variant="subtle"
                   aria-label={`Move ${row.name} up`}
@@ -507,11 +605,13 @@ export function LibraryCollections({
                   color="gray"
                   aria-label={row.isInherited ? `Hide ${row.name}` : `Detach ${row.name}`}
                   disabled={unavailable}
-                  onClick={() =>
+                  onClick={() => {
+                    setUndo(items);
                     save.mutate({
-                      detach: row.collectionId,
-                    })
-                  }
+                      expected: items,
+                      collections: items.filter((i) => i.collectionId !== row.collectionId),
+                    });
+                  }}
                 >
                   <IconUnlink size={17} />
                 </ActionIcon>
@@ -526,6 +626,7 @@ export function LibraryCollections({
                 checked={row.isFeatured}
                 disabled={unavailable}
                 onChange={(e) => {
+                  setUndo(items);
                   const featured = e.currentTarget.checked;
                   save.mutate({
                     expected: items,
@@ -554,7 +655,7 @@ export function LibraryCollections({
                 Edit shared collection
               </Button>
             </Group>
-          </div>
+          </fieldset>
         ))
       )}
       <Text
@@ -563,17 +664,41 @@ export function LibraryCollections({
       >
         Order applies to this library. Choose all attached collections to reorder. Ottercade shows
         the first five nonempty featured collections. Detaching keeps the shared collection intact.
-        Hide an inherited shelf here and use Attach collection to restore it.
       </Text>
-      {rows.some((row) => row.isInherited) && (
-        <Text
-          size="sm"
-          c="dimmed"
-        >
-          Adding a local shelf can keep the current order and featured settings here when the source
-          changes.
-        </Text>
-      )}
+      <Modal
+        opened={moving !== null}
+        onClose={() => setMoving(null)}
+        title="Move to position"
+        centered
+      >
+        <Stack>
+          <NumberInput
+            label={moving ? `Position for ${moving.name}` : 'Position'}
+            min={1}
+            max={rows.length}
+            allowDecimal={false}
+            value={position}
+            onChange={(value) => setPosition(Number(value))}
+            data-autofocus
+          />
+          <Button
+            disabled={
+              unavailable ||
+              !moving ||
+              !Number.isInteger(position) ||
+              position < 1 ||
+              position > rows.length
+            }
+            onClick={() => {
+              const index = rows.findIndex((r) => r.collectionId === moving?.collectionId);
+              if (index >= 0) move(index, position - 1 - index);
+              setMoving(null);
+            }}
+          >
+            Move shelf
+          </Button>
+        </Stack>
+      </Modal>
       <Modal
         opened={approval.length > 0}
         onClose={() => setApproval([])}
@@ -582,8 +707,8 @@ export function LibraryCollections({
       >
         <Stack>
           <Text size="sm">
-            Dynamic shelves update automatically for games people can already access. Featured
-            shelves can change Home immediately. Attaching a shelf does not grant access.
+            Dynamic collections update this draft automatically. Attaching a shelf leaves game
+            access unchanged. Publish to make it visible.
           </Text>
           <Stack
             gap="xs"
@@ -675,15 +800,6 @@ export function LibraryCollections({
           </Button>
         </Stack>
       </Modal>
-      <CollectionFormModal
-        opened={creating}
-        onClose={() => setCreating(false)}
-        collection={null}
-        onSaved={(id) => {
-          setCreating(false);
-          void attach(id, true);
-        }}
-      />
     </Stack>
   );
 }

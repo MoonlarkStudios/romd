@@ -26,6 +26,9 @@ public sealed partial class LibraryDraftEvaluator
         string? Behavior = null)
     {
         public int[] Blocked => [.. Excluded, .. Rules.Skipped, .. Automatic];
+        public string Observation(long[] versions) => Library is null
+            ? KeysetCursor.Fingerprint(Revision, versions, Picked, Automatic)
+            : KeysetCursor.Fingerprint(Revision, versions);
         public string RuleKey(CatalogFilter filter) =>
             Rules.RuleKeys?[Rules.Filters.IndexOf(filter)] ?? KeysetCursor.Fingerprint("catalog-rule.v1", filter);
         public HashSet<int> CurrentMatches() => Matches.Values.SelectMany(ids => ids).Except(Rules.Skipped).ToHashSet();
@@ -106,7 +109,7 @@ public sealed partial class LibraryDraftEvaluator
             return cursor.Errors;
 
         var versions = await BrowseVersionsAsync(ct);
-        string observation = KeysetCursor.Fingerprint(destination.Revision, versions);
+        string observation = destination.Observation(versions);
         var picked = destination.Picked;
         var excluded = destination.Blocked;
         var automatic = destination.Automatic;
@@ -121,7 +124,9 @@ public sealed partial class LibraryDraftEvaluator
                 return selection.Errors;
             index = selection.Value;
             var scope = index.ScopeIds;
-            titles = titles.Where(t => scope.Contains(t.Id));
+            titles = index.ScopeQuery is { } scoped
+                ? titles.Where(t => scoped.Contains(t.Id))
+                : titles.Where(t => scope.Contains(t.Id));
         }
         titles = query.Scope switch
         {

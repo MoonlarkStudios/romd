@@ -4,7 +4,7 @@ export const labels: Record<string, string> = {
   OnShelf: 'Will appear on shelf',
   LeavingShelf: 'Will leave shelf',
   UnchangedShelf: 'Already on shelf',
-  OutsideLive: 'Hidden from this shelf',
+  OutsideDraft: 'Hidden from this shelf',
   NewlyIncluded: 'New in draft',
   AlreadyIncluded: 'Already in draft',
   ContentRating: 'Above rating limit',

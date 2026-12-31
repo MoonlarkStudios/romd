@@ -25,6 +25,10 @@ public sealed partial record SelectionInput
     {
         int id = 0, audience = 0;
         bool collection = batch.Target == GameSelectionTarget.Collection;
+        if (batch.Target == GameSelectionTarget.Library && batch.Scope is not null)
+            return Error.Validation("Selection.CollectionRequired", "Add all matching games to a collection. Choose individual games for a library exception.");
+        if (batch.Handpicks is { Replace: true })
+            return Error.Validation("Selection.CannotReplace", "Copy games into a collection without removing this library’s exceptions.");
         if (request.Selection is not null || !request.Review || request.Direction is not null || request.VisibleIds is not null ||
             !Enum.IsDefined(batch.Target) || !Decode(batch.Titles, 1000, out var titles) || !Decode(batch.Except, 1000, out var except) ||
             (batch.Scope is null ? batch.MatchKey is not null || batch.Handpicks is null && titles.Length == 0 : batch.MatchKey is not { Length: 32 } || titles.Length > 0) ||

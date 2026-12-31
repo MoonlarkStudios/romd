@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   previewGameSelection: vi.fn(),
   getTitle: vi.fn(),
   getLibrary: vi.fn(),
+  getLibraryPreviewStats: vi.fn(),
   getLibrarySetup: vi.fn(),
   listLibraries: vi.fn(),
   listCollections: vi.fn(),
@@ -29,18 +30,6 @@ vi.mock('../../hooks/api/useManagedSystems', () => ({
         enabled: true,
         name: 'Super Nintendo',
         shortName: 'SNES',
-      },
-    ],
-  }),
-}));
-vi.mock('../../hooks/api/useLibraryExperience', () => ({
-  useLibraryAttachments: () => ({
-    data: [
-      {
-        collectionId: 'night',
-        name: 'Family Night',
-        visibleCount: 128,
-        isFeatured: true,
       },
     ],
   }),
@@ -92,6 +81,20 @@ function open(search = '') {
 beforeEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
+  api.getLibraryPreviewStats.mockResolvedValue({
+    data: {
+      observationId: 'live',
+      collections: [
+        {
+          collectionId: 'night',
+          name: 'Family Night',
+          liveCount: 128,
+          draftCount: 345,
+          isFeatured: true,
+        },
+      ],
+    },
+  });
   api.previewGameSelection.mockImplementation(
     ({ body: { selection, visibleIds = [], review } }) => {
       const bulk = selection.filters.length > 0;
@@ -196,17 +199,23 @@ it('shows the first Live page before counts and keeps directory filters separate
       name: 'All libraries',
     }),
   ).toHaveAttribute('href', '/libraries?q=House&status=unpublished');
+  expect(api.getLibraryPreviewStats).toHaveBeenCalledWith(
+    expect.objectContaining({
+      query: {
+        view: 'Live',
+      },
+    }),
+  );
+  expect(
+    screen.getByRole('tab', {
+      name: 'Edit library',
+    }),
+  ).toBeVisible();
+  expect(screen.getByText('128')).toBeVisible();
   expect(
     screen
       .getByRole('link', {
-        name: 'Audience limits',
-      })
-      .getAttribute('href'),
-  ).toContain('tab=limits');
-  expect(
-    screen
-      .getByRole('link', {
-        name: 'Add collection',
+        name: 'Add collections…',
       })
       .getAttribute('href'),
   ).toContain('tab=sources&choose=1');
@@ -313,7 +322,7 @@ it('bounds results to one page and remembers shelf layout independently of Catal
   expect(
     screen
       .getByRole('link', {
-        name: 'Audience limits',
+        name: 'Add collections…',
       })
       .getAttribute('href'),
   ).toContain('layout=list');
@@ -354,8 +363,9 @@ it('accepts abbreviated systems and ignores results from a superseded game searc
       value: 'current',
     },
   });
+  await screen.findByText('current');
   expect(
-    await screen.findByRole('link', {
+    screen.getByRole('link', {
       name: 'current',
     }),
   ).toBeVisible();
@@ -523,7 +533,7 @@ it('explains a Live result with current Draft sources, both filters and a rating
   expect(modal.getByText('Live · Included')).toBeVisible();
   expect(
     modal.getAllByRole('link', {
-      name: /Open shared Selection/,
+      name: /Open collection rules/,
     })[1],
   ).toHaveAttribute('href', '/collections/snes?tab=selection&choiceGame=a');
   expect(api.listLibraryPicks.mock.calls[0][0].query).toEqual({
@@ -538,303 +548,23 @@ it('explains a Live result with current Draft sources, both filters and a rating
   expect(screen.getByDisplayValue('Solar')).toBeVisible();
   expect(api.getLibrary).not.toHaveBeenCalled();
 });
-it('stages a library-only exclusion, switches sources and undoes without loading the library editor', async () => {
-  api.listLibraryPicks.mockResolvedValue(savedSources());
-  open('&tab=sources&choice=Selected');
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: 'Exclude G00001 from Household only',
-    }),
-  );
-  await waitFor(() => expect(api.previewGameSelection).toHaveBeenCalled());
-  expect(api.previewGameSelection.mock.calls[0][0].body.selection).toMatchObject({
-    target: 'Library',
-    targetId: 'home',
-    rules: {
-      exclude: [
-        'a',
-      ],
-    },
-    remove: [],
-  });
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: /SNES racers 223/,
-    }),
-  );
-  expect(
-    await screen.findByRole('link', {
-      name: 'Open shared Selection',
-    }),
-  ).toHaveAttribute('href', '/collections/snes?tab=selection');
-  expect(api.listLibraryPicks.mock.calls.at(-1)[0].query).toMatchObject({
-    scope: 'Source',
-    sourceId: 'snes',
-    limit: 24,
-  });
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: 'Undo change to G00001',
-    }),
-  );
-  expect(
-    screen.queryByRole('button', {
-      name: 'Review changes',
-    }),
-  ).toBeNull();
-  expect(api.applyGameSelection).not.toHaveBeenCalled();
-  expect(api.getLibrary).not.toHaveBeenCalled();
-});
-it('opens a filtered handpick link to a bounded catalog and reviews only edits across filters and pages', async () => {
-  api.listLibraryPicks.mockImplementation(({ query }) => {
-    if (query.scope === 'Picked')
-      return picks(
-        [
-          'Echo',
-        ],
-        true,
-      );
-    if (query.query)
-      return picks([
-        'Dune',
-      ]);
-    return query.cursor
-      ? picks([
-          'River',
-        ])
-      : picks(
-          [
-            'Solar',
-            'Moon',
-          ],
-          false,
-          'next',
-        );
-  });
-  api.applyGameSelection.mockResolvedValue({
-    data: {
-      pickedCount: 30001,
-      revision: 'draft-4',
-    },
-  });
-  open('&tab=picks&systemKey=snes&genre=Racing');
-  expect(
-    await screen.findByRole('button', {
-      name: /Add Solar/,
-    }),
-  ).toBeVisible();
-  expect(api.listLibraryPicks.mock.calls[0][0].query).toMatchObject({
-    scope: 'Available',
-    limit: 24,
-    systemKey: 'snes',
-    genre: 'Racing',
-  });
-  expect(
-    screen
-      .getByRole('link', {
-        name: 'Back to Live',
-      })
-      .getAttribute('href'),
-  ).toContain('tab=browse&systemKey=snes&genre=Racing');
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Add 2 on page',
-    }),
-  );
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: /Undo Moon/,
-    }),
-  );
-  fireEvent.click(
-    screen.getAllByRole('button', {
-      name: 'Next page',
-    })[0],
-  );
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: /Add River/,
-    }),
-  );
-  fireEvent.change(
-    screen.getByRole('textbox', {
-      name: 'Search games',
-    }),
-    {
-      target: {
-        value: 'Dune',
-      },
-    },
-  );
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: /Add Dune/,
-    }),
-  );
-  expect(api.listLibraryPicks.mock.calls.at(-1)?.[0].query.cursor).toBeUndefined();
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Clear filters',
-    }),
-  );
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: /Handpicked/,
-    }),
-  );
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: /Remove Echo/,
-    }),
-  );
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Review changes',
-    }),
-  );
-  const dialog = within(await screen.findByRole('dialog'));
-  expect(dialog.getByText('3 to add · 1 to remove')).toBeVisible();
-  fireEvent.click(
-    await dialog.findByRole('button', {
-      name: 'Undo change to River',
-    }),
-  );
-  expect(api.applyGameSelection).not.toHaveBeenCalled();
-  await dialog.findByText('Dune');
-  fireEvent.click(
-    await dialog.findByRole('button', {
-      name: 'Save to draft',
-    }),
-  );
-  expect(await screen.findByText(/Draft saved · 30,001 handpicked/)).toBeVisible();
-  expect(api.applyGameSelection).toHaveBeenCalledWith({
-    body: {
-      reviewKey: 'checked',
-      selection: {
-        target: 'Library',
-        targetId: 'home',
-        revision: 'draft-3',
-        filters: [],
-        except: [],
-        add: [
-          'Solar',
-          'Dune',
-        ],
-        remove: [
-          'Echo',
-        ],
-      },
-    },
-  });
-  expect(api.getLibrary).not.toHaveBeenCalled();
-  expect(api.previewLibraryConfiguration).not.toHaveBeenCalled();
-  expect(api.getTitle).not.toHaveBeenCalled();
-});
-
-it.each([
-  'IncludeOnly',
-  'Rules',
-])('offers one-time picks from the %s library URL without creating a library rule', async (mode) => {
-  const catalog = picks([
-    'Solar',
-    'Moon',
-  ]);
-  catalog.data.selectionMode = mode;
-  api.listLibraryPicks.mockResolvedValue(catalog);
-  api.applyGameSelection.mockResolvedValue({
-    data: {
-      pickedCount: 31841,
-    },
-  });
-  open('&tab=picks&systemKey=snes');
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: 'Add all 1,842 matching',
-    }),
-  );
-  await screen.findByText('1,842 to add');
-  expect(screen.queryByText('Keep updated')).toBeNull();
-  expect(screen.getByText(/Use a Dynamic collection to follow future matches/)).toBeVisible();
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: /Undo Solar/,
-    }),
-  );
-  await screen.findByText('1,841 to add');
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Review changes',
-    }),
-  );
-  const dialog = within(await screen.findByRole('dialog'));
-  expect(
-    await dialog.findByRole('button', {
-      name: /Above rating limit/,
-    }),
-  ).toBeVisible();
-  fireEvent.click(
-    dialog.getByRole('button', {
-      name: 'Save to draft',
-    }),
-  );
-  await screen.findByText(/Draft saved/);
-  const approved = api.applyGameSelection.mock.calls[0][0].body;
-  expect(approved).toMatchObject({
-    reviewKey: 'checked',
-    selection: {
-      target: 'Library',
-      filters: [
-        {
-          systemKey: 'snes',
-        },
-      ],
-      except: [
-        'Solar',
-      ],
-      add: [],
-      remove: [],
-    },
-  });
-  expect(approved.selection.filters[0].keepUpdated).toBeUndefined();
-  expect(approved.selection.source).toBeUndefined();
-});
-
-it('does not offer a standing filter for an empty legacy library result', async () => {
-  const empty = picks([], true);
-  empty.data.matchCount = 0;
-  api.listLibraryPicks.mockResolvedValue(empty);
-  open('&tab=picks&systemKey=snes');
-  await screen.findByText('No games match these filters');
-  expect(
-    screen.queryByRole('button', {
-      name: 'Follow future matches',
-    }),
-  ).toBeNull();
-  expect(api.previewGameSelection).not.toHaveBeenCalled();
-});
-
 it('can follow future matches in a new collection even before any games are available', async () => {
   setupBuilder();
   const empty = picks([], true);
   empty.data.matchCount = 0;
   empty.data.selectionMode = 'Builder';
   api.listLibraryPicks.mockResolvedValue(empty);
-  open('&tab=picks&systemKey=snes');
+  open('&tab=picks&create=1&from=sources&systemKey=snes');
   fireEvent.click(
     await screen.findByRole('button', {
       name: 'Follow future matches',
     }),
   );
   expect(
-    screen.getByRole('radio', {
-      name: 'Keep updated',
-    }),
-  ).toBeChecked();
-  expect(
-    screen.getByRole('radio', {
+    screen.queryByRole('radio', {
       name: 'Add once',
     }),
-  ).toBeDisabled();
+  ).toBeNull();
   expect(screen.getByLabelText(/Collection name/)).toBeVisible();
   await waitFor(() =>
     expect(api.previewGameSelection.mock.calls.at(-1)?.[0].body.selection).toMatchObject({
@@ -882,27 +612,25 @@ function setupBuilder() {
   });
 }
 
-it('keeps Add once local and reviews a named collection with its exceptions before creating it', async () => {
+it('reviews a named collection with its exceptions before creating it', async () => {
   setupBuilder();
-  open('&tab=picks&from=sources&systemKey=snes');
+  open('&tab=picks&from=sources&create=1&systemKey=snes');
   fireEvent.click(
     await screen.findByRole('button', {
       name: 'Add all 1,842 matching',
     }),
   );
-  await screen.findByText('1,842 to add');
+  await screen.findByText('1,842 selected · Dynamic');
   expect(
-    screen.getByRole('radio', {
+    screen.queryByRole('radio', {
       name: 'Add once',
     }),
-  ).toBeChecked();
-  expect(screen.queryByLabelText(/Collection name/)).toBeNull();
+  ).toBeNull();
   fireEvent.click(
     screen.getByRole('button', {
       name: /Undo Solar/,
     }),
   );
-  fireEvent.click(screen.getByText('Keep updated'));
   await screen.findByText('1,841 selected · Dynamic');
   const name = screen.getByLabelText(/Collection name/);
   const reads = api.previewGameSelection.mock.calls.length;
@@ -1064,33 +792,26 @@ it('starts with a collection on the direct path and requires review of differenc
   ).toBeDisabled();
 });
 
-it('keeps a title or alias search local even when entering through Create collection', async () => {
+it('does not turn a title search into library exceptions inside collection creation', async () => {
   setupBuilder();
   open('&tab=picks&from=sources&create=1&find=Highway');
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: 'Add all 1,842 matching',
-    }),
-  );
-  await screen.findByText('1,842 to add');
-  expect(screen.getByText(/Title searches can only be added once/)).toBeVisible();
-  expect(screen.queryByText('Keep updated')).toBeNull();
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Review changes',
-    }),
-  );
-  const dialog = within(await screen.findByRole('dialog'));
-  expect(dialog.getByText(/These picks will stay in this library/)).toBeVisible();
+  expect(await screen.findByText(/Clear the title search/)).toBeVisible();
   expect(
-    dialog.getByRole('button', {
-      name: 'Save to draft',
+    await screen.findByRole('button', {
+      name: /Add Solar/,
     }),
-  ).toBeVisible();
-  const selection = api.previewGameSelection.mock.calls.at(-1)?.[0].body.selection;
-  expect(selection.source).toBeUndefined();
-  expect(selection.filters[0].keepUpdated).toBeFalsy();
-  expect(selection.filters[0].query).toBe('Highway');
+  ).toBeDisabled();
+  expect(
+    screen.queryByRole('button', {
+      name: /Add all/,
+    }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole('button', {
+      name: /Add .*on page/,
+    }),
+  ).toBeNull();
+  expect(api.applyGameSelection).not.toHaveBeenCalled();
 });
 
 it('counts the whole collection even when some matches are already handpicked or excluded here', async () => {
@@ -1117,275 +838,4 @@ it('counts the whole collection even when some matches are already handpicked or
   expect(api.previewGameSelection).toHaveBeenCalledTimes(1);
   expect(api.previewGameSelection.mock.calls[0][0].body.selection.source).toBeDefined();
   expect(screen.getByText(/1,800 available here/)).toBeVisible();
-});
-
-it('undoes an overlapping local handpick without creating a shared skip', async () => {
-  setupBuilder();
-  open('&tab=picks&from=sources&create=1&systemKey=snes');
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: /Add Solar/,
-    }),
-  );
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Add all 1,842 matching',
-    }),
-  );
-  await screen.findByText('1,842 in filters · 1 local');
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Review collection',
-    }),
-  );
-  const dialog = within(await screen.findByRole('dialog'));
-  expect(await dialog.findByText('1 handpick added only to this library')).toBeVisible();
-  fireEvent.click(
-    dialog.getByRole('button', {
-      name: 'Undo change to Solar',
-    }),
-  );
-  await waitFor(() =>
-    expect(
-      api.previewGameSelection.mock.calls.filter(([request]) => request.body.review).at(-1)?.[0]
-        .body,
-    ).toMatchObject({
-      review: true,
-      selection: {
-        add: [],
-        except: [],
-        source: {
-          behavior: 'Smart',
-        },
-      },
-    }),
-  );
-  expect(await dialog.findByText(/1,842 games in collection · 0 skipped/)).toBeVisible();
-  expect(dialog.queryByText(/handpick added only/)).toBeNull();
-});
-
-it('captures a whole system, skips and restores games and saves only the reviewed filter and exceptions', async () => {
-  api.listLibraryPicks.mockResolvedValue(
-    picks([
-      'Solar',
-      'Moon',
-    ]),
-  );
-  api.applyGameSelection.mockResolvedValue({
-    data: {
-      pickedCount: 31841,
-    },
-  });
-  open('&tab=picks&systemKey=snes&from=sources');
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: 'Add all 1,842 matching',
-    }),
-  );
-  await screen.findByText('1,842 to add');
-  expect(screen.queryByText('Keep updated')).toBeNull();
-  expect(screen.getByText(/Use a Dynamic collection to follow future matches/)).toBeVisible();
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: /Undo Solar/,
-    }),
-  );
-  await screen.findByText('1,841 to add');
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: '1 skipped',
-    }),
-  );
-  const exceptions = within(await screen.findByRole('dialog'));
-  fireEvent.click(
-    exceptions.getByRole('button', {
-      name: 'Restore',
-    }),
-  );
-  await screen.findByText('1,842 to add');
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Review changes',
-    }),
-  );
-  const dialog = within(await screen.findByRole('dialog'));
-  expect(
-    await dialog.findByText(/Allows ratings up to 10\+ · Unrated held for review/),
-  ).toBeVisible();
-  fireEvent.click(
-    await dialog.findByRole('button', {
-      name: /Above rating limit/,
-    }),
-  );
-  await waitFor(() =>
-    expect(api.previewGameSelection.mock.calls.at(-1)?.[0].body).toMatchObject({
-      audienceId: 'home',
-      outcome: 'ContentRating',
-    }),
-  );
-  fireEvent.click(
-    await dialog.findByRole('button', {
-      name: 'Undo change to Moon',
-    }),
-  );
-  await dialog.findByText('Solar');
-  fireEvent.click(
-    dialog.getByRole('button', {
-      name: 'Save to draft',
-    }),
-  );
-  await screen.findByText(/Draft saved/);
-  expect(api.applyGameSelection).toHaveBeenCalledWith({
-    body: {
-      reviewKey: 'checked',
-      selection: {
-        target: 'Library',
-        targetId: 'home',
-        revision: 'draft-3',
-        add: [],
-        remove: [],
-        except: [
-          'Moon',
-        ],
-        filters: [
-          {
-            matchKey: 'capture',
-            query: null,
-            systemKey: 'snes',
-            genre: null,
-            localFilesOnly: false,
-          },
-        ],
-      },
-    },
-  });
-});
-
-it('preserves the basket on a stale draft and requires an explicit reload', async () => {
-  const original = picks([
-    'Copper',
-  ]);
-  const updated = picks([
-    'Copper',
-  ]);
-  updated.data.revision = 'draft-4';
-  api.listLibraryPicks.mockResolvedValueOnce(original).mockResolvedValue(updated);
-  api.applyGameSelection.mockResolvedValue({
-    error: {
-      detail: 'The selection or audience changed. Review again before saving.',
-    },
-    response: {
-      status: 409,
-    },
-  });
-  open('&tab=picks');
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: /Add Copper/,
-    }),
-  );
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Review changes',
-    }),
-  );
-  const dialog = within(await screen.findByRole('dialog'));
-  await dialog.findByText('Copper');
-  fireEvent.click(
-    await dialog.findByRole('button', {
-      name: 'Save to draft',
-    }),
-  );
-  const discard = await dialog.findByRole('button', {
-    name: 'Discard and reload',
-  });
-  expect(dialog.getByText('Copper')).toBeVisible();
-  expect(
-    dialog.queryByRole('button', {
-      name: 'Save to draft',
-    }),
-  ).toBeNull();
-  fireEvent.click(discard);
-  expect(
-    await screen.findByRole('button', {
-      name: /Add Copper/,
-    }),
-  ).toBeVisible();
-  expect(api.applyGameSelection).toHaveBeenCalledOnce();
-});
-
-it('opens Manage picks on the saved selection and keeps individual exclusions out of page additions', async () => {
-  api.listLibraryPicks.mockImplementation(({ query }) => {
-    if (query.scope === 'Picked')
-      return picks(
-        [
-          'Moon',
-        ],
-        true,
-      );
-    const catalog = picks([
-      'Echo',
-      'Sun',
-      'Moon',
-    ]);
-    Object.assign(catalog.data.titles.items[1], {
-      isExcluded: true,
-    });
-    Object.assign(catalog.data.titles.items[2], {
-      isPicked: true,
-    });
-    return catalog;
-  });
-  open('&tab=picks&from=games&picks=selected');
-  expect(
-    await screen.findByRole('button', {
-      name: /Remove Moon/,
-    }),
-  ).toBeVisible();
-  expect(api.listLibraryPicks.mock.calls[0][0].query.scope).toBe('Picked');
-  const back = screen
-    .getByRole('link', {
-      name: 'Back to game access',
-    })
-    .getAttribute('href');
-  expect(back).toContain('tab=games');
-  expect(back).not.toContain('picks=');
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'All games',
-    }),
-  );
-  expect(
-    await screen.findByRole('button', {
-      name: /Excluded Sun/,
-    }),
-  ).toBeDisabled();
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Add 1 on page',
-    }),
-  );
-  expect(
-    screen.getByRole('button', {
-      name: /Undo Echo/,
-    }),
-  ).toBeVisible();
-  expect(
-    screen.getByRole('button', {
-      name: /Remove Moon/,
-    }),
-  ).toBeVisible();
-  expect(screen.getByText('1 to add')).toBeVisible();
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Clear page additions',
-    }),
-  );
-  expect(
-    screen.queryByRole('button', {
-      name: 'Review changes',
-    }),
-  ).toBeNull();
-  expect(api.applyGameSelection).not.toHaveBeenCalled();
 });

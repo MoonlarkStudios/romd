@@ -50,14 +50,14 @@ public sealed partial class CollectionRepository : ISmartCollectionRefreshStore
         var matches = rules.Filters.Select(f => context.MatchingTitles(f).Select(t => t.Id))
             .Aggregate((left, right) => left.Union(right)).Where(key => !skipped.Contains(key));
         var members = context.CollectionItems.Where(i => i.CollectionId == id);
-        var leaving = members.Where(i => i.FollowsRule && i.Note == null && !matches.Contains(i.TitleId));
+        var leaving = members.Where(i => i.FollowsRule && !matches.Contains(i.TitleId));
         bool compact = false;
         while (true)
         {
             var batch = await leaving.OrderBy(i => i.Id).Select(i => i.Id).Take(batchSize).ToArrayAsync(ct);
             if (batch.Length == 0)
                 break;
-            int removed = await members.Where(i => batch.Contains(i.Id) && i.FollowsRule && i.Note == null).ExecuteDeleteAsync(ct);
+            int removed = await members.Where(i => batch.Contains(i.Id) && i.FollowsRule).ExecuteDeleteAsync(ct);
             if (removed != batch.Length)
                 return false;
             compact = true;

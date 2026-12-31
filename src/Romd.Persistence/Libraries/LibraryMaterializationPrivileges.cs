@@ -19,6 +19,11 @@ internal static class LibraryMaterializationPrivileges
                 WHERE rolname IN ('romd_admin', 'romd_worker', 'romd_consumer')
             LOOP
                 EXECUTE format('REVOKE ALL ON FUNCTION %s FROM %I', functions, runtime);
+                EXECUTE format('REVOKE ALL ON romd."PublishedLibraryShelves", romd."PublishedLibraryShelfItems" FROM %I', runtime);
+                EXECUTE format('GRANT SELECT ON romd."PublishedLibraryShelves", romd."PublishedLibraryShelfItems" TO %I', runtime);
+                IF runtime = 'romd_worker' THEN
+                    GRANT INSERT, UPDATE, DELETE ON romd."PublishedLibraryShelves", romd."PublishedLibraryShelfItems" TO romd_worker;
+                END IF;
                 IF runtime IN ('romd_admin', 'romd_worker') THEN
                     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I', functions, runtime);
                 END IF;

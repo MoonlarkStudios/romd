@@ -1,6 +1,6 @@
 # Library cutover rehearsal
 
-Use this checklist for the one test installation moving to independent
+Use this optional pre-alpha exercise to compare two independent
 [libraries](../features/library-audience-workspace.md) and shared
 [collections](../features/collection-workspace.md). Keep all inventories,
 account mappings and recovery evidence private.
@@ -32,9 +32,9 @@ account mappings and recovery evidence private.
    filters and their skips in Dynamic collections. Check the exact games
    before replacing a rule, including any picks that used to bypass limits.
 2. Rebuild each draft from its bundles and direct collections. Restore
-   local picks, exclusions and audience limits. Recreate shelf placement
-   and featuring per library. A shelf change can already affect people
-   with access. A missing source or failed refresh must block publication.
+   audience limits and exclusions. Review individual allowances separately,
+   since they bypass audience limits. Recreate placement and featuring per
+   library. Access and shelf changes stay in Draft until publication.
 3. Compare exact visible and playable IDs, release eligibility, duplicate
    paths, notes and layouts against the inventory. Verify a blocked game
    stays blocked through every path. Check accounts still see their previous

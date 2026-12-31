@@ -190,6 +190,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/CollectionRepository.Smart.cs", "CollectionRepository", "StageRefreshAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/CollectionRepository.Smart.cs", "CollectionRepository", "RecordFailureAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "CompactOrderAsync", "ExecuteSqlInterpolatedAsync"),
+        // Re-rank only changed positions under the collection lock, without materializing the full list.
+        Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "MoveItemStagedAsync", "ExecuteSqlInterpolatedAsync"),
         // Lock mode depends on which titles need protection against FK inserts.
         Sql(Persistence + "Repositories/TitleRepository.cs", "TitleRepository", "LockMergeSnapshotAsync", "SqlQuery", 2),
         // Merge and lifecycle apply lock links and entries against BIOS unlinks and new DAT game references.
@@ -262,6 +264,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/LibraryMaterializationClaim.cs", "LibraryMaterializationClaim", "GetRevisionAsync", "SqlQuery"),
         // Parameterized claim tuples preserve the member scope. Disc-set deltas run in the caller's publication transaction.
         Sql(Persistence + "Catalog/DiscSetService.ReadFacts.cs", "DiscSetService", "ReadPublicationClaimsAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/LibraryRepository.Shelves.cs", "LibraryRepository", "PublishShelvesAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.DiscSets.cs", "LibraryRepository", "PublishDiscSetsAsync", "ExecuteSqlInterpolatedAsync", 2),
         // Serialize graph edits with a fixed advisory key and hold a shared lock on the proposed source row.
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockLibraryGraphAsync", "ExecuteSqlRawAsync"),

@@ -48,8 +48,7 @@ Check the rejected and skipped counts even when the upload completed.
 
 Open **Catalog → Tracked titles** to review your collection. Use **All titles**
 to find more games to track. Tracking marks games you want to collect. A
-tracked game may still need files. Most new libraries start with tracked
-titles only.
+tracked game may still need files. New libraries start with tracked titles only.
 
 See [Importing ROMs](archive-imports.md),
 [tracked-title imports](tracked-title-imports.md) and
@@ -72,44 +71,51 @@ Use [artwork completion](unified-artwork-completion.md) and
 
 ## 4. Choose the audience's games
 
-On a fresh installation, **All Titles** is already assigned to the initial
-administrator as a draft. It includes owned games from every system, even
-untracked and unrated games and refused classifications. If that suits your
-audience, open **Libraries → All Titles → Preview** and check the games.
+On a fresh installation, the initial administrator already has a draft
+library named **All Titles**. Its settings allow owned games across all
+systems, including untracked and unrated games and refused classifications.
+Check **Libraries → All Titles → Preview draft** before sharing it.
 
-For a smaller library, try a collection of SNES games.
+For a narrower audience, try building a library of SNES games.
 
-1. In **Catalog → All titles**, filter to SNES. Check one game, then
-   choose **Select all … matches** to include the whole result. Uncheck
-   any games to skip.
-2. Choose **Add to… → New collection** and give it a name. Use **Curated ·
-   Add once** for today's picks, **Curated · Review suggestions** to
-   approve future matches or **Dynamic · Update automatically** to keep
-   the selection up to date. Choose **Review collection**, check the
-   games and select **Create collection**.
-3. Open **Libraries → New library**, name it **Living room** and select
-   **Choose collections and bundles**. Pick the collection and set the
-   maximum age. **Flag for review** keeps unrated games hidden. Choose
-   **Show** only if this audience should see them. Select **Create draft**.
-4. In **Composition → Sources**, choose **Games only**, **Browsable shelf**
-   or **Featured on Home** for this collection. To add a favorite just
-   for this audience, choose **Add individual games**.
-5. Open **Audience limits**. Tracking, ratings and other limits also apply
-   to handpicks. **Include untracked titles** allows untracked games from
-   your sources. **Include missing games** allows eligible games without
-   downloadable files. Check **Game results** for exclusion reasons and
-   choose **Save and preview** after edits.
+1. In **Catalog → All titles**, filter to SNES. Check a game and choose
+   **Select all … matches** to include the entire result. Uncheck games
+   to skip them.
+2. Choose **Add to… → New collection** and name the list. **Curated ·
+   Add once** keeps today's games. **Curated · Review suggestions** saves
+   the rule for your review. **Dynamic · Update automatically** follows
+   new matches and drops games that stop matching. Choose **Review
+   collection**, check the games and select **Create collection**.
+3. Open **Libraries → New library**, name it **Living room** and choose
+   **Create draft**. In **Edit library**, choose **Add collections…**.
+   Find and check your SNES collection.
+4. Pick **Games only** to include the games, **Browsable shelf** to let
+   people browse the collection or **Featured on Home** to promote it too.
+   Check the predicted game count and choose **Add 1 to draft**.
+5. Open **Audience limits**. New libraries start with tracked games only.
+   Set the maximum age and decide how to handle unrated games. **Flag for
+   review** keeps them hidden. Choose the **owned games in draft**
+   count to check exclusions and missing files. These edits save
+   automatically to Draft.
 
-You can also start with **Empty library** or **All tracked games**. To
-reuse several collections across audiences, [create a bundle](collection-workspace.md#group-collections-in-a-bundle)
-and link it to each library. Give each audience its own limits and shelves.
+For a broader lineup, the same picker includes **All tracked games** and
+**All titles**. Both follow future additions and respect the limits you
+set. To reuse several collections across audiences,
+[create a bundle](collection-workspace.md#group-collections-in-a-bundle).
+
+To make a deliberate exception, open **Exceptions → Find a game**.
+**Allow** can admit a game outside the collection or above the age limit.
+**Exclude** blocks it across all sources here. Review the named game and
+audience before confirming. [Library exceptions](library-audience-workspace.md#allow-or-exclude-a-game)
+leave global tracking and shared collections unchanged.
 
 ## 5. Publish and assign people
 
-Choose **Review & publish**, check the projected changes and confirm with
-**Publish library**. After later edits or imports, confirm with **Publish
-changes**. People keep seeing the previous published games until the new
-publication succeeds.
+Choose **Preview draft**, then **Review & publish**. Check games entering
+or leaving, allowances that bypass limits and any shelf changes. Confirm
+the requested approvals and choose **Publish library**. After later edits
+or imports, choose **Publish changes**. People keep their published games
+and shelves until the new publication succeeds.
 
 The library list and **Settings** show both games and releases. One game can have
 several releases, such as regional versions or revisions.
@@ -123,11 +129,10 @@ library** in its **Library details**. You can choose **All Titles** or a library
 with narrower rules for family and guests. This setting leaves existing
 assignments in place.
 
-Changes to shared shelves can appear immediately for games people already
-have access to. See [audience libraries](library-audience-workspace.md)
-and [collections](collection-workspace.md) for the details. The existing
-test installation needs an [isolated cutover rehearsal](../development/library-cutover.md)
-before replacing older library dependencies.
+A shared or Dynamic collection can change several drafts. Publish each
+library separately to update its games, shelf order, featured collections
+and shelf details. See [audience libraries](library-audience-workspace.md)
+and [collections](collection-workspace.md) for the details.
 
 ## 6. Browse and play
 
@@ -149,6 +154,6 @@ Continue with [Browsing and playing](browsing-and-playing.md),
 | --- | --- |
 | The first library has not been published | Choose **Review & publish**, confirm and inspect the job outcome. |
 | The wrong audience is assigned | Check the library's **People** tab and the person's account. |
-| Ratings or tracking exclude games | Check exclusion reasons under **Composition → Audience limits** and review the unrated-game policy. |
+| Ratings or tracking exclude games | Check exclusion reasons under **Edit library → Audience limits** and review the unrated-game policy. |
 | Catalog entries exist but no files are owned | Review import outcomes in **Jobs** and the title's files. |
 | Imports or rule edits are newer than publication | After saving and letting the catalog settle, choose **Review & publish**. |

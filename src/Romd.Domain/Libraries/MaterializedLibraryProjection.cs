@@ -164,19 +164,35 @@ public static class MaterializedLibraryProjectionBuilder
 
     public static string? GetTitleBlockReason(TitleCandidates title, LibraryConfiguration config)
     {
+        if (config.TitleSelectionMode == LibraryTitleSelectionMode.Builder && config.ExcludeTitleIds.Contains(title.TitleId))
+            return "ManualExclude";
+        if (IsAllowance(title.TitleId, config))
+        {
+            // Keep existing source restrictions and hard classifications. Release and file
+            // eligibility are still evaluated by the same projection as every other game.
+            return GetScopeBlockReason(title, config, allowance: true) ?? GetRatingBlockReason(title, config, allowance: true);
+        }
+
         if (!config.IncludeUntrackedTitles && !title.IsTracked)
             return "Untracked";
 
         return GetScopeBlockReason(title, config) ?? GetRatingBlockReason(title, config) ?? GetGenreBlockReason(title, config);
     }
 
-    /// <summary>Editorial selection precedes tracking, rating and release availability checks.</summary>
-    public static bool IsSelected(TitleCandidates title, LibraryConfiguration config) =>
-        GetScopeBlockReason(title, config) is null && GetGenreBlockReason(title, config) is null;
+    public static bool IsAllowance(int titleId, LibraryConfiguration config) =>
+        config.TitleSelectionMode == LibraryTitleSelectionMode.Builder && config.IncludeTitleIds.Contains(titleId) &&
+        !config.ExcludeTitleIds.Contains(titleId);
 
-    private static string? GetScopeBlockReason(TitleCandidates title, LibraryConfiguration config)
+    /// <summary>Editorial selection precedes tracking, rating and release availability checks.</summary>
+    public static bool IsSelected(TitleCandidates title, LibraryConfiguration config)
     {
-        if (config.TitleSelectionMode != LibraryTitleSelectionMode.IncludeOnly &&
+        bool allowance = IsAllowance(title.TitleId, config);
+        return GetScopeBlockReason(title, config, allowance) is null && (allowance || GetGenreBlockReason(title, config) is null);
+    }
+
+    private static string? GetScopeBlockReason(TitleCandidates title, LibraryConfiguration config, bool allowance = false)
+    {
+        if (!allowance && config.TitleSelectionMode != LibraryTitleSelectionMode.IncludeOnly &&
             config.AllowedPlatformIds.Count > 0 && !config.AllowedPlatformIds.Contains(title.PlatformId))
             return "SystemScope";
 
@@ -195,7 +211,7 @@ public static class MaterializedLibraryProjectionBuilder
                 return "ExcludedCollection";
             if (title.MatchedInputs.Any(i => i.Role == LibraryInputRole.Exclude))
                 return "ExcludedLibrary";
-            if (!config.IncludeTitleIds.Contains(title.TitleId) && !title.CollectionIds.Any(config.IncludesCollection) &&
+            if (!allowance && !config.IncludeAllTitles && !title.CollectionIds.Any(config.IncludesCollection) &&
                 !(config.IncludeAllTrackedGames && title.IsTracked) &&
                 !title.MatchedInputs.Any(i => i.Role == LibraryInputRole.Include) && !MatchesRule(title, config))
                 return "OutsideSourceCollections";
@@ -212,12 +228,12 @@ public static class MaterializedLibraryProjectionBuilder
         return null;
     }
 
-    private static string? GetRatingBlockReason(TitleCandidates title, LibraryConfiguration config)
+    private static string? GetRatingBlockReason(TitleCandidates title, LibraryConfiguration config, bool allowance = false)
     {
         var ratingVerdict = ContentRatingPolicyEvaluator.Evaluate(
             config.ContentRatingPolicy,
             title.ContentRatings);
-        if (ratingVerdict.Outcome != RatingOutcome.Allowed)
+        if (ratingVerdict.Outcome != RatingOutcome.Allowed && !(allowance && ratingVerdict.CanOverride))
             return ratingVerdict.Reason;
 
         return null;

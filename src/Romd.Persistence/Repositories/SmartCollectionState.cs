@@ -42,8 +42,8 @@ internal static class SmartCollectionState
     internal static Task ClearAsync(RomdDbContext db, int id, CancellationToken ct) =>
         db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM romd.smart_collection_refresh WHERE collection_id = {id}", ct);
 
-    // Include all three collection roles and follow only Live rules edges. A shelf by itself
-    // does not participate in access. A Published edge consumes the parent's fixed snapshot.
+    // Follow Live rules for access. Only the publishing audience's own shelves
+    // supply presentation, including Dynamic shelves which grant no access.
     internal static async Task<bool> ReadyAsync(RomdDbContext db, int libraryId, bool guard, CancellationToken ct)
     {
         var ids = await db.Database.SqlQuery<int>($"""
@@ -58,9 +58,13 @@ internal static class SmartCollectionState
                         THEN "ConfigurationJson"::jsonb->'SourceMode' = '1'::jsonb ELSE false END
                 ) edge ON edge.child_id = inputs.id
             )
-            SELECT DISTINCT c."Id" AS "Value" FROM inputs i
+            SELECT c."Id" AS "Value" FROM inputs i
             JOIN romd."EffectiveLibraryCollectionSources" s ON s."LibraryId" = i.id
             JOIN romd."Collections" c ON c."Id" = s."CollectionId" WHERE c."Behavior" = 'Smart'
+            UNION
+            SELECT c."Id" FROM romd."LibraryCollections" p
+            JOIN romd."Collections" c ON c."Id" = p."CollectionId"
+            WHERE p."LibraryId" = {libraryId} AND c."Behavior" = 'Smart'
             """).ToArrayAsync(ct);
         if (ids.Length == 0)
             return true;

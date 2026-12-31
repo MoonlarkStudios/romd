@@ -3401,6 +3401,13 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "exceptionReviewId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4661,11 +4668,21 @@
         "tags": [
           "Libraries"
         ],
+        "description": "Replace the draft shelf layout using the ETag from GET /api/libraries/{libraryId}/setup.",
         "operationId": "ReplaceLibraryAttachments",
         "parameters": [
           {
             "name": "libraryId",
             "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.",
             "required": true,
             "schema": {
               "type": "string"
@@ -4698,6 +4715,26 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11287,6 +11324,20 @@
             }
           },
           {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "automatic",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "schema": {
@@ -11499,6 +11550,67 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/collections/{collectionId}/items/{titleId}/position": {
+      "put": {
+        "tags": [
+          "Collections"
+        ],
+        "operationId": "MoveCollectionItem",
+        "parameters": [
+          {
+            "name": "collectionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "titleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveCollectionItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
           },
           "400": {
             "description": "Bad Request",
@@ -22477,6 +22589,9 @@
               "string"
             ]
           },
+          "isAutomatic": {
+            "type": "boolean"
+          },
           "note": {
             "type": [
               "null",
@@ -22508,6 +22623,31 @@
             "type": "string"
           },
           "isFeatured": {
+            "type": "boolean"
+          },
+          "hasShelf": {
+            "type": "boolean"
+          },
+          "publishedShelf": {
+            "type": "boolean"
+          },
+          "publishedFeatured": {
+            "type": "boolean"
+          },
+          "direct": {
+            "type": "boolean"
+          },
+          "bundleNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "liveVisibleCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pendingChanges": {
             "type": "boolean"
           }
         }
@@ -24651,6 +24791,17 @@
           "fromAllTrackedGames": {
             "type": "boolean",
             "default": false
+          },
+          "minimumAge": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "fromAllTitles": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -24869,6 +25020,12 @@
             "type": "integer",
             "format": "int32",
             "default": 0
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryExceptionReview"
+            }
           }
         }
       },
@@ -27185,6 +27342,15 @@
             "items": {
               "type": "string"
             }
+          },
+          "skippedCollectionIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -27274,6 +27440,18 @@
             "items": {
               "$ref": "#/components/schemas/LibraryInput"
             }
+          },
+          "shelves": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/LibraryAttachmentRequest"
+            }
+          },
+          "includeAllTitles": {
+            "type": "boolean"
           },
           "includeAllTrackedGames": {
             "type": "boolean"
@@ -27768,6 +27946,44 @@
             }
           },
           "sourceCollectionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "LibraryExceptionReview": {
+        "required": [
+          "id",
+          "name",
+          "minimumAge",
+          "maximumAge",
+          "reasons"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "minimumAge": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "maximumAge": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "reasons": {
             "type": "array",
             "items": {
               "type": "string"
@@ -28416,6 +28632,99 @@
           },
           "observationId": {
             "type": "string"
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryExceptionReview"
+            }
+          },
+          "exceptionReviewId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "shelfChanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LibraryPublicationShelfChange"
+            }
+          }
+        }
+      },
+      "LibraryPublicationShelfChange": {
+        "required": [
+          "collectionId",
+          "name",
+          "change",
+          "liveCount",
+          "draftCount",
+          "orderChanged",
+          "featuredChanged",
+          "contentChanged",
+          "detailsChanged",
+          "livePosition",
+          "draftPosition",
+          "liveFeatured",
+          "draftFeatured"
+        ],
+        "type": "object",
+        "properties": {
+          "collectionId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string"
+          },
+          "liveCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "draftCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "orderChanged": {
+            "type": "boolean"
+          },
+          "featuredChanged": {
+            "type": "boolean"
+          },
+          "contentChanged": {
+            "type": "boolean"
+          },
+          "detailsChanged": {
+            "type": "boolean"
+          },
+          "livePosition": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "draftPosition": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "liveFeatured": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "draftFeatured": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           }
         }
       },
@@ -28699,6 +29008,16 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "exception": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LibraryExceptionReview"
+              }
+            ]
           }
         }
       },
@@ -29112,6 +29431,18 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "MoveCollectionItemRequest": {
+        "required": [
+          "position"
+        ],
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },

@@ -63,10 +63,6 @@ public sealed partial class LibraryDraftEvaluator
             input.Sync && prior.Filters.Count == 0 && input.ReplaceGroups is null)
             return SelectionInput.Changed();
 
-        if (input.IsCollection && input.Release.Length > 0 && await context.CollectionItems.AnyAsync(i =>
-                i.CollectionId == input.TargetId && input.Release.Contains(i.TitleId) && i.Note != null, ct))
-            return Error.Conflict("Selection.HasNote", "Remove the item note in Build before releasing a handpick.");
-
         var matches = new HashSet<int>();
         var followed = new HashSet<int>();
         foreach (var filter in input.Filters)

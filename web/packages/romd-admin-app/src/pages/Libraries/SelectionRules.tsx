@@ -75,13 +75,13 @@ export function RuleChoices({ browser }: { browser: LibraryPicksState }) {
                   (filter.keepUpdated
                     ? collection
                       ? browser.smart
-                        ? 'Future matches update this collection and its shelves automatically.'
-                        : 'Review future changes before updating shelves.'
+                        ? 'Future matches update this collection and its draft shelves automatically.'
+                        : 'Review future changes before updating drafts.'
                       : 'The collection includes every catalog match, even games picked or excluded here. Select a highlighted game to skip it.'
                     : 'Only these games. Select a highlighted game to skip it.')}
               </Text>
             </div>
-            {!reason && (
+            {!reason && !browser.creating && (
               <SegmentedControl
                 aria-label={`How to add ${label}`}
                 value={filter.keepUpdated ? 'rule' : 'once'}
@@ -163,10 +163,10 @@ export function SavedRules({ browser }: { browser: LibraryPicksState }) {
         mt={4}
       >
         {browser.smart
-          ? 'Matches update automatically. Shelves can change immediately. Access changes on publication.'
+          ? 'Matches update automatically. Each library publishes its own games and shelves.'
           : collection
             ? pending
-              ? 'Review these changes before they appear on shelves.'
+              ? 'Review changes before updating library drafts.'
               : 'Up to date. New matches wait here for review.'
             : 'New matches join Draft. Live changes only when you publish.'}{' '}
         Choose an automatic game to skip it or pin it to keep it.

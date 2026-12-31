@@ -1,314 +1,197 @@
-import { ActionIcon, Alert, Button, Checkbox, Group, Stack, Text, TextInput } from '@mantine/core';
-import type { LibraryBundle } from '@romd/admin-api-client';
-import { IconPlus, IconSearch, IconStack2, IconX } from '@tabler/icons-react';
-import { useId, useState } from 'react';
+import { Alert, Button, Group, Loader, Stack, Text, Title, UnstyledButton } from '@mantine/core';
+import type { Library } from '@romd/admin-api-client';
+import {
+  IconAdjustmentsHorizontal,
+  IconBooks,
+  IconChevronRight,
+  IconListCheck,
+  IconPlus,
+} from '@tabler/icons-react';
+import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useCollections } from '../../hooks/api/useCollectionManagement';
-import { collectionBehaviorLabel } from '../Collections/collectionBehavior';
-import classes from './Libraries.module.css';
+import { BundlePicker } from './BundlePicker';
+import classes from './BundlePicker.module.css';
+import workspace from './Libraries.module.css';
+import type { LibraryFormState } from './libraryForm';
 import { SourceCards } from './SourceCards';
 
+function limitsSummary(form: LibraryFormState) {
+  return [
+    form.maxMinimumAge === 'none' ? 'No age limit' : `Up to age ${form.maxMinimumAge}`,
+    form.unknownRatingPolicy === 'NeedsReview'
+      ? 'Review unrated'
+      : form.unknownRatingPolicy === 'Hide'
+        ? 'Hide unrated'
+        : 'Allow unrated',
+    !form.includeUntrackedTitles && 'Tracked only',
+    form.allowedSystemKeys.length > 0 &&
+      `${form.allowedSystemKeys.length} ${form.allowedSystemKeys.length === 1 ? 'system' : 'systems'}`,
+    form.allowedGenres.length > 0 && form.allowedGenres.join(', '),
+    form.excludedDatIds.length > 0 && `${form.excludedDatIds.length} DAT exclusions`,
+    form.showMissingGames && 'Includes missing games',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 export function CollectionSources({
-  value,
-  bundles = [],
+  library,
+  form,
   onChange,
-  shelves,
-  libraryId,
-  libraryName,
-  inheriting,
-  dirty,
+  onTab,
   eligible,
-  unavailable = [],
 }: {
-  value: string[];
-  bundles?: LibraryBundle[];
-  onChange: (ids: string[]) => void;
-  shelves?: string[] | null;
-  libraryId?: string;
-  libraryName?: string;
-  dirty?: boolean;
-  inheriting?: boolean;
+  library: Library;
+  form: LibraryFormState;
+  onChange: (next: LibraryFormState) => void;
+  onTab: (tab: string) => void;
   eligible?: Record<string, number> | null;
-  unavailable?: string[];
 }) {
-  const prefix = useId();
   const query = useCollections();
-  const [search, setSearch] = useState('');
-  const [params, setParams] = useSearchParams();
-  const create = () => {
-    const next = new URLSearchParams(params);
-    for (const key of Array.from(next.keys())) {
-      if (key.startsWith('choice') || key === 'choose' || key === 'picks') next.delete(key);
-    }
-    next.set('tab', 'picks');
-    next.set('from', 'sources');
-    next.set('create', '1');
-    setParams(next, {
-      state: {
-        pickLibraryName: libraryName,
-      },
-    });
-  };
-  const allIds = [
-    ...new Set([
-      ...value,
-      ...bundles.flatMap((bundle) => bundle.collectionIds),
-    ]),
-  ];
-  const paths = (id: string) =>
-    bundles.filter((bundle) => bundle.collectionIds.includes(id)).map((bundle) => bundle.name);
-  const [expanded, setExpanded] = useState(!allIds.length || params.get('choose') === '1');
+  const [params] = useSearchParams();
+  const requested = params.get('addCollection') || undefined;
+  const [initial, setInitial] = useState(requested);
+  const [open, toggle] = useState(params.get('choose') === '1' || !!requested);
   const byId = new Map(
     query.data?.map((c) => [
       c.id,
       c,
     ]),
   );
-  const candidates = (query.data ?? []).filter((c) =>
-    `${c.name} ${c.systemKey ?? ''}`.toLowerCase().includes(search.trim().toLowerCase()),
-  );
-  const toggle = (id: string) =>
-    onChange(
-      value.includes(id)
-        ? value.filter((item) => item !== id)
-        : [
-            ...value,
-            id,
-          ],
-    );
+  const count =
+    form.bundles.length +
+    form.sourceCollectionIds.length +
+    Number(form.includeAllTitles) +
+    Number(form.includeAllTrackedGames);
+  const close = () => {
+    setInitial(undefined);
+    toggle(false);
+  };
   return (
-    <Stack gap="xs">
-      <Group
-        justify="space-between"
-        gap="xs"
-      >
-        <Text
-          size="sm"
-          fw={600}
-          aria-live="polite"
-        >
-          {bundles.length ? 'Direct collections' : 'Collections'} · {value.length} selected
-        </Text>
-        <Group gap="xs">
-          <Button
-            type="button"
-            variant="subtle"
-            size="compact-sm"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
+    <Stack gap="lg">
+      <Stack gap="sm">
+        <Group justify="space-between">
+          <Title
+            order={2}
+            className={workspace.sectionHeading}
           >
-            {expanded ? 'Done choosing' : libraryId ? 'Add collection' : 'Choose collections'}
+            Collections
+          </Title>
+          <Button
+            leftSection={<IconPlus size={16} />}
+            size="sm"
+            disabled={!query.data}
+            aria-label={count ? 'Add collections and bundles' : 'Add collections…'}
+            onClick={() => toggle(true)}
+          >
+            {count ? 'Add…' : 'Add collections…'}
           </Button>
-          {libraryId && (
-            <Button
-              type="button"
-              size="compact-sm"
-              variant="light"
-              leftSection={<IconPlus size={15} />}
-              disabled={dirty || allIds.length + unavailable.length >= 500}
-              onClick={create}
-            >
-              Create collection
-            </Button>
-          )}
         </Group>
-      </Group>
-      {libraryId && dirty && (
-        <Text
-          size="xs"
-          c="dimmed"
-        >
-          Save or discard your draft edits before creating a collection.
-        </Text>
-      )}
-      {!libraryId && (
-        <Text
-          size="xs"
-          c="dimmed"
-        >
-          Choose which collections to display separately in Shelves.
-        </Text>
-      )}
-      {query.isError && (
-        <Alert color="red">
-          Collections could not be loaded.{' '}
-          <Button
-            type="button"
-            variant="subtle"
-            onClick={() => query.refetch()}
+        {query.isError ? (
+          <Alert color="orange">
+            Could not load collections.{' '}
+            <Button
+              variant="subtle"
+              onClick={() => void query.refetch()}
+            >
+              Retry
+            </Button>
+          </Alert>
+        ) : query.isPending ? (
+          <Loader
+            size="sm"
+            aria-label="Loading collections"
+          />
+        ) : count ? (
+          <SourceCards
+            byId={byId}
+            library={library}
+            form={form}
+            onChange={onChange}
+            eligible={eligible}
+          />
+        ) : (
+          <Text
+            c="dimmed"
+            size="sm"
           >
-            Retry
-          </Button>
-        </Alert>
-      )}
-      {expanded && (
-        <>
-          <TextInput
-            type="search"
-            placeholder="Find a collection"
-            aria-label="Search game sources"
-            leftSection={<IconSearch size={16} />}
-            value={search}
-            onChange={(e) => setSearch(e.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.preventDefault();
+            Start with a collection or bundle. Overlapping games count once.
+          </Text>
+        )}
+        {open && query.data && (
+          <BundlePicker
+            byId={byId}
+            form={form}
+            library={library}
+            initialCollectionId={initial}
+            onClose={close}
+            onAdd={(next) => {
+              close();
+              onChange(next);
             }}
           />
-          <fieldset
-            className={classes.sourceList}
-            aria-label="Use collections for games"
+        )}
+        {(count > 0 || form.shelves.length > 0) && (
+          <Group justify="flex-end">
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              leftSection={<IconBooks size={16} />}
+              onClick={() => onTab('collections')}
+            >
+              Arrange shelves
+            </Button>
+          </Group>
+        )}
+      </Stack>
+      <div className={classes.list}>
+        {[
+          {
+            tab: 'limits',
+            label: 'Audience limits',
+            description: limitsSummary(form),
+            icon: IconAdjustmentsHorizontal,
+          },
+          {
+            tab: 'exceptions',
+            label: 'Exceptions',
+            description:
+              library.handpickedCount || library.excludedCount
+                ? `${(library.handpickedCount ?? 0).toLocaleString()} allowed · ${(library.excludedCount ?? 0).toLocaleString()} excluded`
+                : 'Allow or exclude individual games',
+            icon: IconListCheck,
+          },
+        ].map(({ tab, label, description, icon: Icon }) => (
+          <UnstyledButton
+            className={classes.link + ' ' + classes.row}
+            key={tab}
+            onClick={() => onTab(tab)}
           >
-            {query.isPending ? (
+            <Icon
+              size={20}
+              className={classes.icon}
+            />
+            <span className={classes.description}>
               <Text
+                component="span"
+                fw={600}
                 size="sm"
-                p="xs"
               >
-                Loading collections…
+                {label}
               </Text>
-            ) : (
-              !query.isError &&
-              !candidates.length && (
-                <Text
-                  size="sm"
-                  p="xs"
-                >
-                  {search ? 'No matching collections.' : 'Create a collection to get started.'}
-                </Text>
-              )
-            )}
-            {candidates.map((c) => (
-              <label
-                htmlFor={prefix + c.id}
-                className={classes.sourceRow}
-                key={c.id}
+              <Text
+                component="span"
+                c="dimmed"
+                size="xs"
               >
-                <Checkbox
-                  id={prefix + c.id}
-                  aria-label={c.name}
-                  checked={value.includes(c.id)}
-                  disabled={
-                    !value.includes(c.id) &&
-                    (unavailable.includes(c.id) ||
-                      (!allIds.includes(c.id) && allIds.length + unavailable.length >= 500))
-                  }
-                  onChange={() => toggle(c.id)}
-                />
-                {c.coverUrl ? (
-                  <img
-                    src={c.coverUrl}
-                    className={classes.sourceArt}
-                    alt=""
-                  />
-                ) : (
-                  <IconStack2
-                    size={19}
-                    aria-hidden
-                  />
-                )}
-                <Text
-                  size="sm"
-                  className={classes.sourceName}
-                >
-                  {c.name}
-                  {paths(c.id).length > 0 && (
-                    <Text
-                      component="span"
-                      c="dimmed"
-                      size="xs"
-                      display="block"
-                    >
-                      Via {paths(c.id).join(' · ')}
-                    </Text>
-                  )}
-                </Text>
-                <Text
-                  size="xs"
-                  c="dimmed"
-                >
-                  {c.isSystem ? 'System' : collectionBehaviorLabel(c.behavior)} · {c.itemCount ?? 0}{' '}
-                  {c.itemCount === 1 ? 'game' : 'games'}
-                </Text>
-              </label>
-            ))}
-          </fieldset>
-        </>
-      )}
-      {libraryId && allIds.length > 0 && (
-        <SourceCards
-          ids={allIds}
-          direct={value}
-          paths={paths}
-          byId={byId}
-          loading={query.isPending}
-          remove={toggle}
-          libraryName={libraryName}
-          libraryId={libraryId}
-          dirty={dirty}
-          inheriting={inheriting}
-          eligible={eligible}
-        />
-      )}
-      {!libraryId && value.length > 0 && (!expanded || search.trim()) && (
-        <ul
-          className={classes.sourceList}
-          aria-label="Selected game sources"
-        >
-          {value.map((id) => {
-            const c = byId.get(id);
-            const name = c?.name ?? (query.isPending ? 'Loading…' : 'Unavailable collection');
-            return (
-              <li
-                key={id}
-                className={classes.sourceRow}
-              >
-                {c?.coverUrl ? (
-                  <img
-                    src={c.coverUrl}
-                    className={classes.sourceArt}
-                    alt=""
-                  />
-                ) : (
-                  <IconStack2
-                    size={19}
-                    aria-hidden
-                  />
-                )}
-                <Text
-                  className={classes.sourceName}
-                  size="sm"
-                >
-                  {name}
-                </Text>
-                <Text
-                  size="xs"
-                  c="dimmed"
-                >
-                  {c?.itemCount ?? '—'} {c?.itemCount === 1 ? 'game' : 'games'}
-                  {shelves?.includes(id) && ' · Also a shelf'}
-                </Text>
-                <ActionIcon
-                  type="button"
-                  variant="subtle"
-                  color="gray"
-                  aria-label={`Remove ${name} as a game source`}
-                  onClick={() => toggle(id)}
-                >
-                  <IconX size={15} />
-                </ActionIcon>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {allIds.length === 0 && (
-        <Text
-          size="sm"
-          c="dimmed"
-        >
-          New sources supply games only. You can show them as shelves after saving.
-        </Text>
-      )}
-      {value.length >= 500 && <Text size="xs">You can choose up to 500 collections.</Text>}
+                {description}
+              </Text>
+            </span>
+            <IconChevronRight size={17} />
+          </UnstyledButton>
+        ))}
+      </div>
     </Stack>
   );
 }

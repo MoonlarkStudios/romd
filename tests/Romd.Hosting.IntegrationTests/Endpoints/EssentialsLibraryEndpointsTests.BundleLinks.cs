@@ -91,6 +91,53 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var familyPath = $"/api/libraries/{family.Id}";
         (await Review(path)).ProjectedGames.ShouldBe(10);
         var setup = (await admin.GetFromJsonAsync<Library>($"{path}/setup", json)).ShouldNotBeNull();
+        async Task<HttpResponseMessage> SaveLayout(LibraryConfiguration layout, string? version)
+        {
+            using var put = new HttpRequestMessage(HttpMethod.Put, $"{path}/setup") { Content = JsonContent.Create(layout, options: json) };
+            put.Headers.IfMatch.ParseAdd($"\"{version}\"");
+            return await admin.SendAsync(put);
+        }
+        var local = config with
+        {
+            Bundles = [core with { SkippedCollectionIds = [first.PublicId, night.PublicId] }, extra],
+            Shelves = [new(night.PublicId, true), new(third.PublicId, false)]
+        };
+        using (var invalid = await SaveLayout(local with { Shelves = [new(first.PublicId, false), new(first.PublicId, true)] }, setup.Revision))
+            invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using (var foreign = await SaveLayout(config with { Bundles = [core with { SkippedCollectionIds = [third.PublicId] }] }, setup.Revision))
+            foreign.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        // An invalid layout rolls back the source edit and leaves its validator usable.
+        using var configured = await SaveLayout(local, setup.Revision);
+        configured.StatusCode.ShouldBe(HttpStatusCode.OK, await configured.Content.ReadAsStringAsync());
+        var receipt = (await configured.Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+
+        // A second tab cannot undo a newer setup through the standalone shelf endpoint.
+        var clear = new SetLibraryAttachmentsRequest([]);
+        using var missingTag = await admin.PutAsJsonAsync($"{path}/attachments", clear, json);
+        using var required = await ProblemEnvelope.ReadAsync(missingTag, 428, "Libraries.PreconditionRequired");
+        using var staleLayout = new HttpRequestMessage(HttpMethod.Put, $"{path}/attachments")
+        {
+            Content = JsonContent.Create(clear, options: json)
+        };
+        staleLayout.Headers.IfMatch.ParseAdd($"\"{setup.Revision}\"");
+        using var outdated = await admin.SendAsync(staleLayout);
+        using var failed = await ProblemEnvelope.ReadAsync(outdated, 412, "Libraries.PreconditionFailed");
+
+        var readBack = (await admin.GetFromJsonAsync<Library>($"{path}/setup", json)).ShouldNotBeNull();
+        readBack.Revision.ShouldBe(receipt.Revision);
+        readBack.Configuration.ShouldNotBeNull().Shelves.ShouldBe(local.Shelves);
+        readBack.Configuration.Bundles.Single(b => b.Id == core.Id).SkippedCollectionIds
+            .ShouldBe([first.PublicId, night.PublicId], ignoreOrder: true);
+        int mainId = (await db.Libraries.SingleAsync(l => l.Name == "Essentials")).Id;
+        var effectiveSources = await db.EffectiveLibraryCollectionSources.Where(s => s.LibraryId == mainId)
+            .Select(s => s.CollectionId).ToListAsync();
+        effectiveSources.ShouldBe([night.Id, third.Id], ignoreOrder: true);
+        (await Review(familyPath)).ProjectedGames.ShouldBe(16);
+        using var rejectedLayout = await SaveLayout(direct, setup.Revision);
+        rejectedLayout.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
+        setup = readBack;
+        config = config with { Shelves = [] };
         using var request = new HttpRequestMessage(HttpMethod.Put, $"{path}/setup")
         {
             Content = JsonContent.Create(config, options: json)

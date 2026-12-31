@@ -209,7 +209,9 @@ public sealed partial class EssentialsLibraryEndpointsTests
         {
             var swapped = configuration with { IncludeTitleIds = [IdCoder.Encode(68)], ExcludeTitleIds = [IdCoder.Encode(11)] };
             using var saved = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(library.Name, swapped), json);
-            saved.EnsureSuccessStatusCode();
+            saved.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+            (await saved.Content.ReadAsStringAsync()).ShouldContain("Libraries.ReviewRequired");
+            await SaveExceptionsAsync(admin, library.Id, swapped.IncludeTitleIds, swapped.ExcludeTitleIds, json);
         }
         else
         {
@@ -244,7 +246,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         async Task<LibraryDraftHealth> Health() =>
             (await admin.GetFromJsonAsync<LibraryPreviewStats>($"{path}/preview/stats", json)).ShouldNotBeNull().Draft.ShouldNotBeNull();
 
-        using var detach = await admin.PutAsJsonAsync($"{path}/attachments", new SetLibraryAttachmentsRequest(
+        using var detach = await ReplaceAttachmentsAsync(admin, path, new SetLibraryAttachmentsRequest(
             other.Select(s => new LibraryAttachmentRequest(s.PublicId, s.Featured)).ToArray()));
         detach.EnsureSuccessStatusCode();
         var noShelf = await Health();
@@ -326,7 +328,12 @@ public sealed partial class EssentialsLibraryEndpointsTests
         mismatch.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         using var save = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(original.Name,
             converted, PreserveHandpicks: true), json);
-        save.EnsureSuccessStatusCode();
+        save.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await save.Content.ReadAsStringAsync()).ShouldContain("Libraries.ReviewRequired");
+        // A list of picks can become a shared lineup, never a silent set of allowances.
+        var exact = converted with { IncludeTitleIds = [], SourceCollectionIds = Shelves.Select(s => s.PublicId).ToArray() };
+        using var linked = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(original.Name, exact, PreserveHandpicks: true), json);
+        linked.StatusCode.ShouldBe(HttpStatusCode.OK, await linked.Content.ReadAsStringAsync());
         var composed = new LibraryConfiguration
         {
             TitleSelectionMode = LibraryTitleSelectionMode.Builder,
@@ -367,6 +374,18 @@ public sealed partial class EssentialsLibraryEndpointsTests
         (await Review()).ProjectedGames.ShouldBe(8);
     }
 
+    private static async Task<HttpResponseMessage> ReplaceAttachmentsAsync(HttpClient admin, string path,
+        SetLibraryAttachmentsRequest layout, JsonSerializerOptions? json = null)
+    {
+        using var setup = await admin.GetAsync($"{path}/setup");
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"{path}/attachments")
+        {
+            Content = JsonContent.Create(layout, options: json)
+        };
+        request.Headers.IfMatch.Add(setup.EnsureSuccessStatusCode().Headers.ETag.ShouldNotBeNull());
+        return await admin.SendAsync(request);
+    }
+
     private static async Task<Library> CreateEssentialsAsync(HttpClient admin, JsonSerializerOptions json, bool fromCollections = false)
     {
         var configuration = new LibraryConfiguration
@@ -379,7 +398,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Essentials", configuration), json);
         created.StatusCode.ShouldBe(HttpStatusCode.Created);
         var library = (await created.Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
-        using var attached = await admin.PutAsJsonAsync($"/api/libraries/{library.Id}/attachments", new SetLibraryAttachmentsRequest(
+        using var attached = await ReplaceAttachmentsAsync(admin, $"/api/libraries/{library.Id}", new SetLibraryAttachmentsRequest(
             Shelves.Select(s => new LibraryAttachmentRequest(s.PublicId, s.Featured)).ToArray()));
         attached.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         return library;

@@ -348,13 +348,18 @@ it.each([
       }
       return stats('D2');
     }),
-    http.get('*/api/libraries/:libraryId/attachments', () => HttpResponse.json([])),
-    http.put(
-      '*/api/libraries/:libraryId/attachments',
-      () =>
-        new HttpResponse(null, {
-          status: 204,
-        }),
+    http.get('*/api/libraries/:libraryId/setup', () =>
+      HttpResponse.json({
+        revision: 'D1',
+        configuration: {
+          shelves: [],
+        },
+      }),
+    ),
+    http.put('*/api/libraries/:libraryId/setup', () =>
+      HttpResponse.json({
+        revision: 'D2',
+      }),
     ),
   );
   const { cache, wrapper } = harness();

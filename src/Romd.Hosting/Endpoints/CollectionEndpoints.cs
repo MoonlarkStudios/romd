@@ -7,6 +7,7 @@ using Romd.Admin.Application.Collections;
 using Romd.Admin.Application.Collections.Commands.AddTitle;
 using Romd.Admin.Application.Collections.Commands.CreateCollection;
 using Romd.Admin.Application.Collections.Commands.DeleteCollection;
+using Romd.Admin.Application.Collections.Commands.MoveItem;
 using Romd.Admin.Application.Collections.Commands.RemoveTitle;
 using Romd.Admin.Application.Collections.Commands.ReorderItems;
 using Romd.Admin.Application.Collections.Commands.UpdateCollection;
@@ -73,6 +74,12 @@ public static class CollectionEndpoints
             .ProducesProblems(StatusCodes.Status404NotFound)
             .RequireAuthorization(AuthorizationPolicies.RequireContributor);
 
+        group.MapPut("{collectionId}/items/{titleId}/position", MoveItem)
+            .WithName("MoveCollectionItem")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound)
+            .RequireAuthorization(AuthorizationPolicies.RequireContributor);
+
         group.MapPut("{collectionId}/item-order", ReorderItems)
             .WithName("ReplaceCollectionItemOrder")
             .Produces<CollectionDetail>()
@@ -102,10 +109,10 @@ public static class CollectionEndpoints
             errors => errors.ToProblem());
     }
 
-    private static async Task<IResult> ListItems(Sqid collectionId, string? cursor, ICollectionRepository repository,
+    private static async Task<IResult> ListItems(Sqid collectionId, string? cursor, string? search, bool? automatic, ICollectionRepository repository,
         IReferenceCatalogService referenceCatalog, CancellationToken ct, [Range(1, 100)] int limit = 50)
     {
-        var result = await repository.GetItemPageAsync(collectionId.Value, cursor, limit, ct);
+        var result = await repository.GetItemPageAsync(collectionId.Value, cursor, limit, ct, search, automatic);
         if (result.IsError)
             return result.Errors.ToProblem();
         var keys = await referenceCatalog.GetSystemKeysAsync(ct);
@@ -226,6 +233,16 @@ public static class CollectionEndpoints
         return result.Match(
             ok => Results.Ok(ok),
             errors => errors.ToProblem());
+    }
+
+    private static async Task<IResult> MoveItem(Sqid collectionId,
+        Sqid titleId,
+        MoveCollectionItemRequest request,
+        ICommandHandler<MoveCollectionItemCommand, Updated> handler,
+        CancellationToken ct)
+    {
+        var result = await handler.HandleAsync(new MoveCollectionItemCommand(collectionId, titleId, request.Position), ct);
+        return result.Match(_ => Results.NoContent(), errors => errors.ToProblem());
     }
 
     private static async Task<IResult> ReorderItems(Sqid collectionId,

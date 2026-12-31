@@ -37,6 +37,8 @@ public interface ILibraryRepository
     Task<bool> CanUseSourceAsync(int? libraryId, int sourceId, LibrarySourceMode mode, CancellationToken ct);
     Task InvalidateLiveDependentsAsync(int libraryId, LibraryConfiguration previous, LibraryConfiguration current, CancellationToken ct);
     Task<bool> HasDerivedLibrariesAsync(int libraryId, CancellationToken ct);
+    Task<IReadOnlyList<LibraryShelf>?> GetSetupShelvesAsync(int libraryId, Guid revision, CancellationToken ct);
+    Task<ErrorOr<Success>> SetSetupShelvesAsync(int libraryId, IReadOnlyList<LibraryShelf> shelves, CancellationToken ct);
     Task<ErrorOr<Success>> ResetInheritedShelvesAsync(int libraryId, CancellationToken ct);
     Task<bool> DeleteAsync(int id, CancellationToken ct = default);
     Task ClearDefaultAsync(CancellationToken ct = default);
@@ -49,6 +51,7 @@ public interface ILibraryRepository
     /// </summary>
     Task<Library?> FlagForRematerializationAsync(int libraryId, CancellationToken ct = default);
     Task<bool> FlagReviewedPublicationAsync(int libraryId, Guid revision, CancellationToken ct);
+    Task<string?> GetExceptionReviewIdAsync(Library library, CancellationToken ct);
     /// <summary>
     ///     Captures a revision that subsequent input changes must invalidate. Call before reading
     ///     the projection inputs and outside any snapshot or publication transaction.

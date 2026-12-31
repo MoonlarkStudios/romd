@@ -108,6 +108,8 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
     public DbSet<BundleCollectionEntity> BundleCollections => Set<BundleCollectionEntity>();
     public DbSet<LibraryBundleEntity> LibraryBundles => Set<LibraryBundleEntity>();
     public DbSet<EffectiveLibraryCollectionSourceEntity> EffectiveLibraryCollectionSources => Set<EffectiveLibraryCollectionSourceEntity>();
+    public DbSet<PublishedLibraryShelfEntity> PublishedLibraryShelves => Set<PublishedLibraryShelfEntity>();
+    public DbSet<PublishedLibraryShelfItemEntity> PublishedLibraryShelfItems => Set<PublishedLibraryShelfItemEntity>();
     public DbSet<LibraryCollectionEntity> LibraryCollections => Set<LibraryCollectionEntity>();
     public DbSet<CollectionEntity> Collections => Set<CollectionEntity>();
     public DbSet<CollectionItemEntity> CollectionItems => Set<CollectionItemEntity>();
@@ -249,6 +251,8 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
         BundleCollectionEntity.Configure(modelBuilder.Entity<BundleCollectionEntity>());
         LibraryBundleEntity.Configure(modelBuilder.Entity<LibraryBundleEntity>());
         EffectiveLibraryCollectionSourceEntity.Configure(modelBuilder.Entity<EffectiveLibraryCollectionSourceEntity>());
+        PublishedLibraryShelfEntity.Configure(modelBuilder.Entity<PublishedLibraryShelfEntity>());
+        PublishedLibraryShelfItemEntity.Configure(modelBuilder.Entity<PublishedLibraryShelfItemEntity>());
         LibraryCollectionEntity.Configure(modelBuilder.Entity<LibraryCollectionEntity>());
         CollectionEntity.Configure(modelBuilder.Entity<CollectionEntity>());
         CollectionItemEntity.Configure(modelBuilder.Entity<CollectionItemEntity>());

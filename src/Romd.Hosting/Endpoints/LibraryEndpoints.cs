@@ -161,7 +161,8 @@ public static class LibraryEndpoints
             .WithName("ListLibraryAttachments").Produces<IReadOnlyList<LibraryAttachment>>().ProducesProblems(404).WithDescription("At most 500 attachments; the replacement write enforces uniqueness and this bound.");
         group.MapPut("{libraryId}/attachments", SetAttachments)
             .WithName("ReplaceLibraryAttachments").Produces(StatusCodes.Status204NoContent).ProducesProblems(404)
-            .ProducesProblems(StatusCodes.Status400BadRequest);
+            .WithDescription("Replace the draft shelf layout using the ETag from GET /api/libraries/{libraryId}/setup.")
+            .ConditionalWriteWithoutETag();
         group.MapGet("{libraryId}/preview", GetPreview)
             .WithName("ListLibraryPreviewTitles")
             .WithDescription("Defaults to Live. All other views require a Draft observationId from preview/stats. HiddenOnShelf requires collectionId. Only Hidden, HiddenOnShelf and Removed accept a reason.")
@@ -217,16 +218,19 @@ public static class LibraryEndpoints
         return result.Match(Results.Ok, ToLibraryProblem);
     }
 
-    private static async Task<IResult> SetAttachments(Sqid libraryId, SetLibraryAttachmentsRequest request,
+    private static async Task<IResult> SetAttachments(Sqid libraryId, HttpContext context, SetLibraryAttachmentsRequest request,
         ICommandHandler<SetLibraryAttachmentsCommand, Success> handler, CancellationToken ct)
     {
+        var condition = Preconditions.IfMatch(context, "Libraries");
+        if (condition.IsError)
+            return ToLibraryProblem(condition.Errors);
         if (request.Collections is null || request.Collections.Any(c => c is null))
             return ProblemResults.ValidationProblem("Libraries.InvalidAttachments", "collections", "Choose a collection array with no null members.");
         if (RequestBodyIds.DecodeAll(request.Collections.Select(c => c.CollectionId), "collections", InvalidIdCode,
                 out IReadOnlyList<int> ids) is { } problem)
             return problem;
         var result = await handler.HandleAsync(new SetLibraryAttachmentsCommand(libraryId,
-            ids.Select((id, index) => (id, request.Collections[index].IsFeatured)).ToList(),
+            ids.Select((id, index) => (id, request.Collections[index].IsFeatured)).ToList(), condition.Value,
             ids.Where((_, index) => request.Collections[index].ConfirmSmart).ToArray()), ct);
         return result.Match(_ => Results.NoContent(), ToLibraryProblem);
     }
@@ -273,8 +277,18 @@ public static class LibraryEndpoints
         var configuration = await MapConfigFromDto(request, referenceCatalog, failures, ct);
         if (configuration is null || failures.Count > 0)
             return InvalidConfiguration(failures);
+        LibraryShelf[]? shelves = null;
+        if (request.Shelves is { } layout)
+        {
+            if (layout.Any(s => s is null))
+                return ProblemResults.ValidationProblem("Libraries.InvalidAttachments", "shelves", "Choose a valid shelf layout.");
+            if (RequestBodyIds.DecodeAll(layout.Select(s => s.CollectionId), "shelves", InvalidIdCode,
+                    out IReadOnlyList<int> ids) is { } problem)
+                return problem;
+            shelves = ids.Select((id, index) => new LibraryShelf(id, layout[index].IsFeatured)).ToArray();
+        }
         var result = await handler.HandleAsync(new(libraryId, string.Empty, configuration, null,
-            SetupPrecondition: condition.Value), ct);
+            SetupPrecondition: condition.Value, Shelves: shelves), ct);
         return result.Match(library => Results.Ok(library).WithETag(context, library.Revision!), ToLibraryProblem);
     }
 
@@ -393,12 +407,12 @@ public static class LibraryEndpoints
         return result.Match(_ => Results.NoContent(), ToLibraryProblem);
     }
 
-    private static async Task<IResult> ForceMaterialize(Sqid libraryId, Guid? reviewedRevision,
+    private static async Task<IResult> ForceMaterialize(Sqid libraryId, Guid? reviewedRevision, string? exceptionReviewId,
         ICommandHandler<ForceMaterializeLibraryCommand, Guid> handler,
         CancellationToken cancellationToken)
     {
         var result = await handler.HandleAsync(
-            new ForceMaterializeLibraryCommand(libraryId, reviewedRevision),
+            new ForceMaterializeLibraryCommand(libraryId, reviewedRevision, exceptionReviewId),
             cancellationToken);
         return result.Match(
             JobAccepted.Result,
@@ -478,7 +492,8 @@ public static class LibraryEndpoints
                 break;
             }
             var ids = RequestBodyIds.Collect(bundle.CollectionIds, "configuration.bundles.collectionIds", failures);
-            bundles.Add(new(bundleId, bundle.Name, version, ids));
+            var skipped = RequestBodyIds.Collect(bundle.SkippedCollectionIds ?? [], "configuration.bundles.skippedCollectionIds", failures);
+            bundles.Add(new(bundleId, bundle.Name, version, ids) { SkippedCollectionIds = skipped });
         }
         var sourceCollectionIds = RequestBodyIds.Collect(dto.SourceCollectionIds, "configuration.sourceCollectionIds", failures);
         var required = RequestBodyIds.Collect(dto.RequiredCollectionIds, "configuration.requiredCollectionIds", failures);
@@ -517,6 +532,7 @@ public static class LibraryEndpoints
             ExcludedCollectionIds = excluded,
             LibraryInputs = dto.LibraryInputs.Select((i, index) =>
                 new Romd.Domain.Libraries.LibraryInput(inputIds[index], i.Mode.ToDomain(), i.Role.ToDomain())).ToArray(),
+            IncludeAllTitles = dto.IncludeAllTitles,
             IncludeAllTrackedGames = dto.IncludeAllTrackedGames,
             IncludeMatchingGames = dto.IncludeMatchingGames,
             MatchingPlatformIds = matching,

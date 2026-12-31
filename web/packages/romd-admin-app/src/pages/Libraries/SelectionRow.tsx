@@ -9,11 +9,13 @@ import {
   IconPlus,
   IconRotateClockwise2,
 } from '@tabler/icons-react';
-import { Link, useLocation } from 'react-router';
+import { useState } from 'react';
+import { Link } from 'react-router';
 import { GameCover } from '../../components/GameCover';
 import { titleSectionPath } from '../../components/Title/titleSections';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
-import { rememberCatalogPosition } from '../Catalog/catalogNavigation';
+import { useCollectionMember } from '../../hooks/api/useCollectionManagement';
+import { MemberNote } from '../Collections/CollectionItemRow';
 import { GameExplanation } from './GameExplanation';
 import classes from './SelectionWorkspace.module.css';
 import { labels } from './selectionLabels';
@@ -45,19 +47,35 @@ type RowProps = {
   browser: LibraryPicksState;
   targetId: string;
 };
-function NoteLink({ game }: { game: LibraryPickGame }) {
-  const location = useLocation();
+function NoteLink({ game, targetId }: Pick<RowProps, 'game' | 'targetId'>) {
+  const [opened, setOpened] = useState(false);
+  const member = useCollectionMember(targetId, opened ? game.id : undefined);
   return (
-    <Anchor
-      component={Link}
-      size="xs"
-      id={`selection-note-${game.id}`}
-      aria-label={`Edit note for ${game.name} in Build`}
-      to={`?tab=build#note-${game.id}`}
-      onClick={(event) => rememberCatalogPosition(location.pathname + location.search, event)}
-    >
-      Note in Build
-    </Anchor>
+    <>
+      <Anchor
+        component="button"
+        type="button"
+        size="xs"
+        aria-label={`Edit note for ${game.name}`}
+        onClick={() => {
+          if (opened) void member.refetch();
+          else setOpened(true);
+        }}
+      >
+        {opened && member.isPending
+          ? 'Opening note…'
+          : opened && !member.data
+            ? 'Retry note'
+            : 'Edit note'}
+      </Anchor>
+      {opened && member.data && (
+        <MemberNote
+          collectionId={targetId}
+          item={member.data}
+          close={() => setOpened(false)}
+        />
+      )}
+    </>
   );
 }
 
@@ -133,7 +151,6 @@ function Actions({ game, browser }: RowProps) {
         Clear exclusion
       </Button>
     );
-  if (game.selection?.hasNote) return <NoteLink game={game} />;
   return (
     <>
       {game.isAutomatic && (
@@ -289,6 +306,12 @@ export function SelectionRow(props: RowProps) {
         )}
       </div>
       <div className={classes.actions}>
+        {collection && game.selection?.hasNote && (
+          <NoteLink
+            game={game}
+            targetId={targetId}
+          />
+        )}
         <Actions {...props} />
       </div>
     </li>

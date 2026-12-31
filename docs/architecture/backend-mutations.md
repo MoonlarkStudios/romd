@@ -126,7 +126,9 @@ worker runtime needs `TEMP` privilege on the database.
 After acquiring the fence, a materialization job locks its execution row and
 revalidates the lease. Cancellation and lease renewal can proceed while the
 worker queues for the fence. The revision check then locks and updates the
-library row before the projection writes. The factory returns the transaction
+library row before the projection writes. The worker snapshots the shelf
+layout, shared copy, eligible items and exception review baseline with
+the newly materialized titles. The factory returns the transaction
 and whether that check accepted the candidate. The caller commits publication,
 the job outcome, and the outbox event in one transaction. Invalidating a
 candidate likewise executes its SQL inside the caller's transaction.
@@ -207,18 +209,15 @@ prevents a concurrent media deletion from invalidating the accepted foreign key
 before commit. Missing media is a field error; deletion after commit keeps the
 existing foreign-key behavior of clearing the cover.
 
-Add, remove, reorder and item-note commands run in one
-`ExecuteInTransactionAsync` callback each. The callback first calls
-`LockForItemMutationStagedAsync`, which takes `SELECT ... FOR UPDATE` on the
-collection row and only then reads details and membership. Item mutations on one
-collection therefore serialize, and each decides from committed state. The
-callback then stages one purpose-specific write: insert one item, delete one
-item and compact the remaining order, set one note, or apply an ordering. None
-of these writes deletes or recreates items absent from a snapshot, and none
-writes collection details. Removing an automatic item saves a rule exception,
-adding a skipped item clears its exception and saving a note pins the item.
-The [reviewed selection](library-publication.md#reviewed-catalog-selections)
-batch takes the same lock and removes only automatic items without notes.
+Item writes share a transaction lock on the collection. Note edits and a
+move to one position use `LockForAppendStagedAsync` and
+`GetMemberForUpdateAsync` to read the target without loading every member.
+The move updates the affected range and preserves the other entries' order.
+A note changes neither membership nor automatic status. Pinning is explicit.
+Removing an automatic game records a skip. The
+[reviewed selection](library-publication.md#reviewed-catalog-selections)
+binds relevant notes and membership before applying removals. Notes leave
+with their membership row.
 
 Concurrent operations have these outcomes.
 
@@ -230,7 +229,7 @@ Concurrent operations have these outcomes.
 | Remove of an already-removed title | `Collections.TitleNotInCollection` (404); nothing is written. |
 | Note on a removed title | `Collections.TitleNotInCollection` (404); nothing is written. |
 | Reorder whose title set differs from current membership | Rejected with `Collections.ReorderMismatch` (400) and nothing is written. Orderings are not merged; the client reloads and reorders. |
-| Note and reorder | Both persist. A note pins the item and updates `Note`. Ordering changes only `SortOrder`. |
+| Note and reorder | Both persist. A note changes only `Note`. Ordering changes only `SortOrder`. |
 | Item mutation and details edit | Both persist. The row lock serializes them, and neither writes the other's columns. |
 
 Item IDs, `AddedAt` and unrelated notes are preserved. Business errors,
@@ -539,13 +538,16 @@ contention. A positive collection input uses the allowed systems as a
 conservative bound. This covers a concurrent collection addition even when
 a title was absent when tracking changed, at the cost of occasional extra reviews.
 
-Additive invalidation takes shared transaction advisory locks for the changed
+Both additive and access-narrowing writes take shared transaction advisory locks for the changed
 platform and the wildcard, even when it finds no eligible library. This also
 covers a configuration edit that makes an in-flight writer relevant to a
 subsequent claim. The two-integer advisory family 153 reserves key 0 for the
 wildcard and uses platform IDs for filtered policies. A claim tries the relevant
-platform keys exclusively, or the wildcard for all-system and handpicked
-policies. It confirms the revision used to choose that scope and clears the
+platform keys exclusively, or the wildcard for all-system policies and
+individual allowances. Reviewed Builder publication with allowances also
+tries the wildcard without waiting after locking the target library. This
+covers the first off-system allowance even when the rating writer saw no
+affected libraries. It confirms the revision used to choose that scope and clears the
 flag when it is set. A claim tries its advisory and row locks without joining
 a wait queue and finishes outside the caller's snapshot or topology fence.
 Activation and review acceptance require the claimed revision to still match.

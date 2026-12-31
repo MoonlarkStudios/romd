@@ -24,7 +24,11 @@ public enum LibraryInputRole { Include, Require, Exclude }
 
 public sealed record LibraryInput(int LibraryId, LibrarySourceMode Mode, LibraryInputRole Role);
 
-public sealed record LibraryBundleInput(int BundleId, string Name, Guid Revision, IReadOnlyList<int> CollectionIds);
+public sealed record LibraryBundleInput(int BundleId, string Name, Guid Revision, IReadOnlyList<int> CollectionIds)
+{
+    public IReadOnlyList<int> SkippedCollectionIds { get; init; } = [];
+    public IEnumerable<int> ActiveCollections() => CollectionIds.Except(SkippedCollectionIds);
+}
 
 public enum LibraryConfigurationState
 {
@@ -106,6 +110,8 @@ public sealed record LibraryConfiguration
 
     public CatalogRuleSet CatalogRules { get; init; } = CatalogRuleSet.Empty;
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeAllTitles { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool IncludeAllTrackedGames { get; init; }
     public bool IncludeMatchingGames { get; init; }
     public IReadOnlyList<int> MatchingPlatformIds
@@ -126,14 +132,18 @@ public sealed record LibraryConfiguration
     {
         get => _bundles;
         init => _bundles = Array.AsReadOnly(value.OrderBy(b => b.BundleId)
-            .Select(b => b with { CollectionIds = Array.AsReadOnly(b.CollectionIds.Order().ToArray()) }).ToArray());
+            .Select(b => b with
+            {
+                CollectionIds = Array.AsReadOnly(b.CollectionIds.Order().ToArray()),
+                SkippedCollectionIds = Array.AsReadOnly(b.SkippedCollectionIds.Order().ToArray())
+            }).ToArray());
     }
 
-    public bool IncludesCollection(int id) => SourceCollectionIds.Contains(id) || Bundles.Any(b => b.CollectionIds.Contains(id));
+    public bool IncludesCollection(int id) => SourceCollectionIds.Contains(id) || Bundles.Any(b => b.ActiveCollections().Contains(id));
 
     public int[] DirectCollections() => [.. SourceCollectionIds, .. RequiredCollectionIds, .. ExcludedCollectionIds];
 
-    public int[] IncludedCollections() => SourceCollectionIds.Union(Bundles.SelectMany(b => b.CollectionIds)).Order().ToArray();
+    public int[] IncludedCollections() => SourceCollectionIds.Union(Bundles.SelectMany(b => b.ActiveCollections())).Order().ToArray();
 
     public int[] CollectionInputs() => [.. IncludedCollections(), .. RequiredCollectionIds, .. ExcludedCollectionIds];
 
@@ -149,10 +159,10 @@ public sealed record LibraryConfiguration
         CatalogRules.Filters.Count > 0;
 
     public bool CanBoundSelection() => TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
-        CatalogRules.Filters.Count == 0 && !IncludeAllTrackedGames && !IncludeMatchingGames && !LibraryInputs.Any(i => i.Role == LibraryInputRole.Include && i.Mode == LibrarySourceMode.LiveRules);
+        CatalogRules.Filters.Count == 0 && !IncludeAllTitles && !IncludeAllTrackedGames && !IncludeMatchingGames && !LibraryInputs.Any(i => i.Role == LibraryInputRole.Include && i.Mode == LibrarySourceMode.LiveRules);
 
     public bool HasOpenSelection() => TitleSelectionMode == LibraryTitleSelectionMode.Rules ||
-        CatalogRules.Filters.Count > 0 || IncludeAllTrackedGames || IncludeMatchingGames || LibraryInputs.Any(input => input.Role == LibraryInputRole.Include);
+        CatalogRules.Filters.Count > 0 || IncludeAllTitles || IncludeAllTrackedGames || IncludeMatchingGames || LibraryInputs.Any(input => input.Role == LibraryInputRole.Include);
 
     // Scope
     public int? SourceLibraryId { get; init; }
@@ -273,6 +283,7 @@ public static class LibraryConfigurationValidator
             config.Bundles.Count > 100 || config.Bundles.Select(b => b.BundleId).Distinct().Count() != config.Bundles.Count ||
             config.Bundles.Count > 0 && config.TitleSelectionMode != LibraryTitleSelectionMode.Builder ||
             config.Bundles.Any(b => b.BundleId <= 0 || b.Revision == Guid.Empty || string.IsNullOrWhiteSpace(b.Name) ||
+                b.SkippedCollectionIds.Intersect(b.CollectionIds).Count() != b.SkippedCollectionIds.Count ||
                 b.CollectionIds.Count is 0 or > 500 || b.CollectionIds.Distinct().Count() != b.CollectionIds.Count))
             return "Choose distinct collections and up to 100 current bundles in the library builder.";
 
@@ -297,7 +308,7 @@ public static class LibraryConfigurationValidator
             return "Choose valid matching rules.";
 
         if (config.TitleSelectionMode != LibraryTitleSelectionMode.Builder &&
-            (collections.Length > 0 || config.LibraryInputs.Count > 0 || config.IncludeAllTrackedGames || config.IncludeMatchingGames))
+            (collections.Length > 0 || config.LibraryInputs.Count > 0 || config.IncludeAllTitles || config.IncludeAllTrackedGames || config.IncludeMatchingGames))
             return "Choose the builder to combine game sources.";
 
         if (config.TitleSelectionMode == LibraryTitleSelectionMode.Builder &&

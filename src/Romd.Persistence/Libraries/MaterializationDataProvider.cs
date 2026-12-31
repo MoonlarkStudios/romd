@@ -56,8 +56,12 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
         int? libraryId, LibraryConfiguration config, CancellationToken ct)
     {
         var titlesQuery = context.Titles.AsNoTracking().AsQueryable();
+        var allowances = config.TitleSelectionMode == LibraryTitleSelectionMode.Builder
+            ? config.IncludeTitleIds.ToArray() : [];
 
-        if (!config.IncludeUntrackedTitles)
+        if (!config.IncludeUntrackedTitles && allowances.Length > 0)
+            titlesQuery = titlesQuery.Where(t => allowances.Contains(t.Id) || context.TrackedTitles.Any(s => s.TitleId == t.Id));
+        else if (!config.IncludeUntrackedTitles)
         {
             // TitleId is unique in TrackedTitles. An explicit early join keeps this selective
             // relation inside PostgreSQL's join search before the child aggregate joins.
@@ -70,7 +74,7 @@ public sealed class MaterializationDataProvider(RomdDbContext context) : IMateri
             config.AllowedPlatformIds.Count > 0)
         {
             var platformIds = config.AllowedPlatformIds.ToList();
-            titlesQuery = titlesQuery.Where(t => platformIds.Contains(t.PlatformId));
+            titlesQuery = titlesQuery.Where(t => platformIds.Contains(t.PlatformId) || allowances.Contains(t.Id));
         }
 
         if (config.CanBoundSelection())

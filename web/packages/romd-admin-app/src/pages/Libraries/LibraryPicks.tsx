@@ -201,7 +201,8 @@ function GameTile({ browser, game }: { browser: LibraryPicksState; game: Library
     !!browser.matchError ||
     browser.save.isPending ||
     browser.stale ||
-    browser.updating;
+    browser.updating ||
+    (!browser.collection && !changed && !skipped);
   return (
     <div className={classes.cell}>
       <UnstyledButton
@@ -292,7 +293,7 @@ function GameTile({ browser, game }: { browser: LibraryPicksState; game: Library
           </Text>
         </span>
       </UnstyledButton>
-      {game.isAutomatic && (
+      {game.isAutomatic && browser.collection && (
         <ActionIcon
           className={classes.pin}
           variant="default"
@@ -322,7 +323,8 @@ function PickerResults({
 }) {
   const { filters, filter, changes, games, page, eligible, remaining, pages, busy } = browser;
   const [params] = useSearchParams();
-  const fromSources = !browser.collection && params.get('from') === 'sources';
+  const fromSources =
+    !browser.collection && (params.get('from') === 'sources' || params.get('create') === '1');
   const canFollow = browser.collection || browser.inline;
   const filtered = !!(
     filters.search ||
@@ -400,25 +402,26 @@ function PickerResults({
           role="group"
           aria-label="Catalog view"
         >
-          {scopes.map((s) => (
-            <UnstyledButton
-              key={s.value}
-              aria-pressed={filters.scope === s.value}
-              onClick={() =>
-                filter({
-                  scope: s.value,
-                })
-              }
-            >
-              {browser.collection && s.value === 'Picked'
-                ? 'In collection'
-                : browser.collection && s.value === 'Available'
-                  ? 'Available'
-                  : s.label}{' '}
-              {s.value === 'Picked' && page && <span>{page.pickedCount.toLocaleString()}</span>}
-            </UnstyledButton>
-          ))}
-          {(browser.rules.length > 0 || filters.scope === 'Automatic') && (
+          {browser.collection &&
+            scopes.map((s) => (
+              <UnstyledButton
+                key={s.value}
+                aria-pressed={filters.scope === s.value}
+                onClick={() =>
+                  filter({
+                    scope: s.value,
+                  })
+                }
+              >
+                {browser.collection && s.value === 'Picked'
+                  ? 'In collection'
+                  : browser.collection && s.value === 'Available'
+                    ? 'Available'
+                    : s.label}{' '}
+                {s.value === 'Picked' && page && <span>{page.pickedCount.toLocaleString()}</span>}
+              </UnstyledButton>
+            ))}
+          {browser.collection && (browser.rules.length > 0 || filters.scope === 'Automatic') && (
             <UnstyledButton
               aria-pressed={filters.scope === 'Automatic'}
               onClick={() =>
@@ -430,7 +433,7 @@ function PickerResults({
               Automatic <span>{page?.automaticCount?.toLocaleString()}</span>
             </UnstyledButton>
           )}
-          {(!!page?.skippedCount || filters.scope === 'Skipped') && (
+          {browser.collection && (!!page?.skippedCount || filters.scope === 'Skipped') && (
             <UnstyledButton
               aria-pressed={filters.scope === 'Skipped'}
               onClick={() =>
@@ -455,6 +458,14 @@ function PickerResults({
         )}
       </Group>
       <PickerFilters browser={browser} />
+      {fromSources && filters.search.trim() && (
+        <Text
+          size="sm"
+          c="dimmed"
+        >
+          Clear the title search to create a collection from a filter.
+        </Text>
+      )}
       <RuleChoices browser={browser} />
       {browser.source && <InlineSource browser={browser} />}
       <div
@@ -486,28 +497,32 @@ function PickerResults({
                 Follow future matches
               </Button>
             )}
-          {!busy && page && !browser.updating && page.availableCount > 0 && (
-            <Button
-              size="compact-sm"
-              variant={browser.captured ? 'light' : 'filled'}
-              disabled={
-                browser.captured ||
-                browser.checking ||
-                browser.stale ||
-                browser.save.isPending ||
-                browser.captures.length >= 32 ||
-                !!browser.matchError
-              }
-              onClick={() => browser.addAll(label, browser.creating && !filters.search.trim())}
-            >
-              {browser.captured
-                ? 'Matches selected'
-                : browser.collection && browser.currentFollowed
-                  ? `Pin all ${page.availableCount.toLocaleString()} matching`
-                  : `Add all ${page.availableCount.toLocaleString()} matching`}
-            </Button>
-          )}
-          {!browser.updating && eligible.length > 0 && (
+          {!busy &&
+            page &&
+            !browser.updating &&
+            page.availableCount > 0 &&
+            (browser.collection || (browser.inline && !filters.search.trim())) && (
+              <Button
+                size="compact-sm"
+                variant={browser.captured ? 'light' : 'filled'}
+                disabled={
+                  browser.captured ||
+                  browser.checking ||
+                  browser.stale ||
+                  browser.save.isPending ||
+                  browser.captures.length >= 32 ||
+                  !!browser.matchError
+                }
+                onClick={() => browser.addAll(label, browser.creating && !filters.search.trim())}
+              >
+                {browser.captured
+                  ? 'Matches selected'
+                  : browser.collection && browser.currentFollowed
+                    ? `Pin all ${page.availableCount.toLocaleString()} matching`
+                    : `Add all ${page.availableCount.toLocaleString()} matching`}
+              </Button>
+            )}
+          {browser.collection && !browser.updating && eligible.length > 0 && (
             <Button
               size="compact-sm"
               variant="light"
@@ -686,7 +701,7 @@ export function LibraryPicks({
   const fromManagement = params.get('from') === management;
   origin.set(
     'tab',
-    fromManagement ? management : collection ? 'build' : fromGames ? 'games' : 'browse',
+    fromManagement ? management : collection ? 'games' : fromGames ? 'games' : 'browse',
   );
   origin.delete('from');
   origin.delete('picks');
@@ -754,8 +769,8 @@ export function LibraryPicks({
             ? 'All collections'
             : fromManagement
               ? collection
-                ? 'Back to Selection'
-                : 'Back to Sources'
+                ? 'Back to Rules'
+                : 'Back to Edit library'
               : collection
                 ? 'Back to collection'
                 : fromGames
@@ -772,7 +787,7 @@ export function LibraryPicks({
           order={1}
           className={workspace.heading}
         >
-          {browser.creating ? 'Create a collection for' : 'Add games to'} {name}
+          {!collection ? 'Create a collection for' : 'Add games to'} {name}
         </Title>
         <Badge variant="light">{collection ? 'Collection' : 'Draft'}</Badge>
       </Group>
@@ -780,23 +795,9 @@ export function LibraryPicks({
         size="sm"
         c="dimmed"
       >
-        {browser.creating ? (
-          'Filter the catalog, then choose Add all matching. Skip any games you want to leave out. Individual picks stay in this library.'
-        ) : collection ? (
-          'Choose games or keep a filter updated. Review changes to shared shelves and library drafts before saving.'
-        ) : (
-          <>
-            {page?.selectionMode === 'Rules'
-              ? 'Individual picks bypass genre and source filters. Other limits still apply.'
-              : page?.selectionMode === 'Builder'
-                ? 'Add games once or choose Keep updated to use a collection. Individual picks stay in this library.'
-                : 'Choose games from the catalog. Library limits still apply.'}{' '}
-            Live stays the same until you publish.{' '}
-            {page &&
-              !browser.inline &&
-              'These are one-time picks. Use a Dynamic collection to follow future matches.'}
-          </>
-        )}
+        {collection
+          ? 'Choose games once or save a rule. Review the affected drafts before saving.'
+          : 'Filter the catalog, then choose Add all matching. Skip individual games and choose Curated or Dynamic before you link the collection.'}
       </Text>
       {saved && (
         <Alert
@@ -829,7 +830,7 @@ export function LibraryPicks({
         view={view}
         setView={setView}
       />
-      {browser.selection && (
+      {browser.selection && (browser.collection || browser.source) && (
         <ChangeTray
           browser={browser}
           libraryName={name}

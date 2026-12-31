@@ -403,5 +403,6 @@ public sealed class S6ConsumerResourceContractTests
             TitleId = await db.MaterializedLibraryTitles.Where(item => item.LibraryId == libraryId).Select(item => item.TitleId).FirstAsync()
         });
         await db.SaveChangesAsync();
+        await db.SeedPublishedShelvesAsync(libraryId);
     }
 }

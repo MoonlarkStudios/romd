@@ -1928,6 +1928,7 @@ public sealed class LibraryRepositoryTests
         await context.PublishOriginalRomsAsync();
 
         await context.SaveChangesAsync();
+        await context.SeedPublishedShelvesAsync(library.Id);
 
         return new DivergentProjectionSeed(userId, library.Id, 1, 1, 1, 1, 1);
     }
@@ -1989,6 +1990,7 @@ public sealed class LibraryRepositoryTests
         await context.PublishOriginalRomsAsync();
 
         await context.SaveChangesAsync();
+        await context.SeedPublishedShelvesAsync(library.Id);
 
         return new TitleCardinalityDecisionSeed(library.Id, 1, 1);
     }

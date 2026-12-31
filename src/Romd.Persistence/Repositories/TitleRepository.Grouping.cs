@@ -57,7 +57,7 @@ public sealed partial class TitleRepository
                     .Select(source => source.Note).FirstOrDefault()), cancellationToken);
         // A duplicate handpick (including a note) survives a merge with an automatic title.
         await targetItems.Where(item => item.FollowsRule && sourceItems.Any(source =>
-                source.CollectionId == item.CollectionId && (!source.FollowsRule || source.Note != null)))
+                source.CollectionId == item.CollectionId && !source.FollowsRule))
             .ExecuteUpdateAsync(set => set.SetProperty(item => item.FollowsRule, false), cancellationToken);
         await sourceItems.Where(item => targetItems.Any(target => target.CollectionId == item.CollectionId))
             .ExecuteDeleteAsync(cancellationToken);

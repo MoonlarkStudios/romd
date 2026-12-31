@@ -119,13 +119,13 @@ public sealed class ApplicationTransactionSettlementTests
     {
         var work = new Work();
         var experience = Substitute.For<ILibraryExperienceRepository>();
-        experience.SetAttachmentsAsync(1, Arg.Any<IReadOnlyList<(int, bool)>>(), Arg.Any<CancellationToken>())
+        experience.SetAttachmentsAsync(1, Arg.Any<IReadOnlyList<(int, bool)>>(), Arg.Any<RevisionPrecondition>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<ErrorOr<Success>>(Error.Validation("Library.Invalid", "Rejected")));
         var handler = new SetLibraryAttachmentsCommandHandler(experience, work, NullLogger<SetLibraryAttachmentsCommandHandler>.Instance);
         Exception? observed = null;
 
         try
-        { await handler.HandleAsync(new(1, [])); }
+        { await handler.HandleAsync(new(1, [], RevisionPrecondition.For("observed"))); }
         catch (Exception error) { observed = error; }
 
         observed.ShouldBeSameAs(work.Cleanup);
@@ -157,9 +157,9 @@ public sealed class ApplicationTransactionSettlementTests
             case "attachments":
                 {
                     var store = Substitute.For<ILibraryExperienceRepository>();
-                    store.SetAttachmentsAsync(1, Arg.Any<IReadOnlyList<(int, bool)>>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult<ErrorOr<Success>>(Result.Success));
+                    store.SetAttachmentsAsync(1, Arg.Any<IReadOnlyList<(int, bool)>>(), Arg.Any<RevisionPrecondition>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult<ErrorOr<Success>>(Result.Success));
                     var handler = new SetLibraryAttachmentsCommandHandler(store, work, NullLogger<SetLibraryAttachmentsCommandHandler>.Instance);
-                    return ct => Capture(handler.HandleAsync(new(1, []), ct));
+                    return ct => Capture(handler.HandleAsync(new(1, [], precondition), ct));
                 }
             case "igdb-update":
             case "igdb-test":

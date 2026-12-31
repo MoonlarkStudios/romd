@@ -138,6 +138,12 @@ public sealed class BundleRepository(RomdDbContext context, ILibraryRepository l
             int removed = bundle.Members.RemoveAll(link => !additions.Remove(link.CollectionId));
             if (removed == 0 && additions.Count == 0 && bundle.Name == change.Name)
                 return new Staged(bundle);
+            if (removed > 0)
+            {
+                var links = await context.LibraryBundles.AsTracking().Where(l => l.BundleId == id).ToListAsync(ct);
+                foreach (var link in links)
+                    link.SkippedCollectionIds = link.SkippedCollectionIds.Intersect(change.CollectionIds).ToArray();
+            }
             bundle.Name = change.Name;
             bundle.UpdatedAt = now;
             bundle.UpdatedByUserId = actorId;

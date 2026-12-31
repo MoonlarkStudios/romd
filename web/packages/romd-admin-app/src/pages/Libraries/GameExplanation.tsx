@@ -46,7 +46,7 @@ function Explanation({
   ]);
   const policy = summary.ratings;
   const manual = game.isPicked && !game.isAutomatic;
-  const destination = collection ? 'Selection' : 'Sources';
+  const destination = collection ? 'Rules' : 'Sources';
   const state = {
     selectionOrigin: page.name,
   };
@@ -113,7 +113,7 @@ function Explanation({
           fw={650}
           size="sm"
         >
-          {collection ? 'Selection' : 'Draft sources'}
+          {collection ? 'Membership' : 'Draft sources'}
         </Text>
         {manual && (
           <Text size="sm">
@@ -122,7 +122,9 @@ function Explanation({
               : 'Handpicked individually.'}
           </Text>
         )}
-        {detail.hasNote && <Text size="sm">An item note in Build keeps this game pinned.</Text>}
+        {detail.hasNote && (
+          <Text size="sm">A private note is saved. It does not affect membership.</Text>
+        )}
         {game.isSkipped && (
           <Text size="sm">Skipped across all ongoing rules, including future matches.</Text>
         )}
@@ -210,7 +212,7 @@ function Explanation({
                   state={state}
                   to={`/collections/${source.id}?tab=selection&choiceGame=${title}`}
                 >
-                  Open shared Selection →
+                  Open collection rules →
                 </Anchor>
               )}
             </div>
@@ -256,7 +258,7 @@ function Explanation({
         <Button
           component={Link}
           state={state}
-          to={`/${collection ? 'collections' : 'libraries'}/${targetId}?tab=${destination.toLowerCase()}&choiceGame=${title}`}
+          to={`/${collection ? 'collections' : 'libraries'}/${targetId}?tab=${collection ? 'selection' : 'sources'}&choiceGame=${title}`}
           rightSection={<IconArrowRight size={16} />}
           {...workspaceActionProps}
         >

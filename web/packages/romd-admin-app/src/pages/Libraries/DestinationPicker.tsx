@@ -2,7 +2,6 @@ import {
   ActionIcon,
   Button,
   Group,
-  SegmentedControl,
   Skeleton,
   Stack,
   Text,
@@ -34,8 +33,14 @@ export const recentDestinationsKey = (actor: string | undefined) =>
     actor,
   ] as const;
 
-function useDestinations(target: Destination['target'], search: string, actor: string | undefined) {
+function useDestinations(
+  target: Destination['target'],
+  search: string,
+  actor: string | undefined,
+  enabled: boolean,
+) {
   return useInfiniteQuery({
+    enabled,
     queryKey: [
       'add-to',
       target,
@@ -88,13 +93,16 @@ function useDestinations(target: Destination['target'], search: string, actor: s
             target,
             id: l.id,
             name: l.name,
-            readOnly: l.configurationState !== 'Valid',
+            readOnly:
+              l.configurationState !== 'Valid' || l.configuration?.titleSelectionMode !== 'Builder',
             detail:
               l.configurationState !== 'Valid'
                 ? 'Library · Repair settings first'
-                : l.publishedGameCount == null
-                  ? 'Library · Draft'
-                  : `Library · ${games(l.publishedGameCount)} live`,
+                : l.configuration?.titleSelectionMode !== 'Builder'
+                  ? 'Exceptions unavailable'
+                  : l.publishedGameCount == null
+                    ? 'Library · Draft'
+                    : `Library · ${games(l.publishedGameCount)} live`,
           }),
         ),
       };
@@ -204,25 +212,30 @@ export function DestinationPicker({
   choose,
   hidden,
   onCreate,
+  allowExceptions = true,
   actor,
 }: {
   actor?: string;
+  allowExceptions?: boolean;
   choose: (destination: Destination) => void;
   hidden: boolean;
   onCreate?: (suggestion: string) => void;
 }) {
   const [text, setText] = useState('');
   const [search] = useDebouncedValue(text.trim(), 200);
-  const [scope, setScope] = useState('All');
-  const collections = useDestinations('Collection', search, actor);
-  const libraries = useDestinations('Library', search, actor);
+  const [exceptions, setExceptions] = useState(false);
+  const showDrafts = allowExceptions && exceptions;
+  const showLists = !showDrafts;
+  const scope = showDrafts ? 'Libraries' : 'Collections';
+  const collections = useDestinations('Collection', search, actor, showLists);
+  const libraries = useDestinations('Library', search, actor, showDrafts);
   const lists = collections.data?.pages.flatMap((p) => p.items) ?? [];
   const drafts = libraries.data?.pages.flatMap((p) => p.items) ?? [];
   // Store only recent links in this admin's session. Resolve them afresh
   // before every review, including destinations outside the first page.
   const cache = useQueryClient();
   const previous =
-    search || scope !== 'All'
+    search || showDrafts
       ? []
       : (cache.getQueryData<Destination[]>(recentDestinationsKey(actor)) ?? []);
   const recent = previous
@@ -233,11 +246,9 @@ export function DestinationPicker({
           ...drafts,
         ].find((d) => destinationKey(d) === destinationKey(item)) ?? item,
     )
-    .filter((item) => !item.readOnly);
+    .filter((item) => !item.readOnly && item.target === 'Collection');
   const rest = (d: Destination) =>
     !recent.some((item) => destinationKey(item) === destinationKey(d));
-  const showLists = scope !== 'Libraries';
-  const showDrafts = scope !== 'Collections';
   const empty =
     !recent.length &&
     (!showLists || (!lists.length && collections.isSuccess)) &&
@@ -246,8 +257,8 @@ export function DestinationPicker({
     <div hidden={hidden}>
       <TextInput
         data-autofocus
-        aria-label="Search collections and libraries"
-        placeholder="Search collections and libraries"
+        aria-label={showLists ? 'Search collections' : 'Search libraries'}
+        placeholder={showLists ? 'Search collections' : 'Search libraries'}
         leftSection={<IconSearch size={17} />}
         autoComplete="off"
         value={text}
@@ -266,18 +277,15 @@ export function DestinationPicker({
           )
         }
       />
-      <SegmentedControl
-        fullWidth
-        mt="xs"
-        size="sm"
-        data={[
-          'All',
-          'Collections',
-          'Libraries',
-        ]}
-        value={scope}
-        onChange={setScope}
-      />
+      {showDrafts && (
+        <Text
+          mt="sm"
+          size="sm"
+          c="dimmed"
+        >
+          Allow individual games in one library, even when they fall outside its audience limits.
+        </Text>
+      )}
       {showLists && onCreate && (
         <Button
           {...workspaceActionProps}
@@ -304,11 +312,7 @@ export function DestinationPicker({
             c="dimmed"
             role="status"
           >
-            {search
-              ? 'No matches. Try a different name.'
-              : scope === 'All'
-                ? 'No collections or libraries yet.'
-                : `No ${scope.toLowerCase()} yet.`}
+            {search ? 'No matches. Try a different name.' : `No ${scope.toLowerCase()} yet.`}
           </Text>
         ) : (
           <>
@@ -336,6 +340,20 @@ export function DestinationPicker({
           </>
         )}
       </Stack>
+      {allowExceptions && (
+        <Button
+          variant="subtle"
+          color="gray"
+          mt="sm"
+          fullWidth
+          onClick={() => {
+            setText('');
+            setExceptions(!showDrafts);
+          }}
+        >
+          {showDrafts ? 'Back to collections' : 'Make a library exception…'}
+        </Button>
+      )}
     </div>
   );
 }

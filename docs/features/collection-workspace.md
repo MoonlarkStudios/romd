@@ -1,55 +1,57 @@
 # Collections
 
-Collections are ordered lists you can reuse across audience libraries. Open
-**Collections** in the admin app to create one or edit an existing collection.
-A collection can supply games to a library, appear as a shelf or do both.
-Shelf edits appear immediately for games the audience can already access.
-Changes to library access take effect when you publish the library.
+A collection is a shared, ordered list of games. Use it to supply games
+to a library, show a shelf or both. Editing the collection updates the
+drafts that use it. Each audience keeps its published games and shelves
+until an administrator [publishes that library](library-audience-workspace.md#publish-changes).
 
-- **Curated** collections keep the games you choose. Saved rules suggest
-  additions and removals. The directory shows both counts, even when the
-  total stays the same. Choose a count to review **Pending updates**.
-- **Dynamic** collections update membership as the catalog changes. Use
-  [pins and skips](#manage-the-saved-selection) to keep individual choices.
-- A [bundle](#group-collections-in-a-bundle) groups whole collections so
-  several libraries can follow the same lineup.
+- **Curated** collections change when you edit them. You can add rules and
+  review suggested arrivals and departures.
+- **Dynamic** collections apply rule matches automatically. You can still
+  pin or skip individual games.
+- A [bundle](#group-collections-in-a-bundle) groups whole collections for
+  reuse across libraries.
 
-**New collection** in the directory starts a Curated list. You can also
-create a collection [from Catalog](#select-all-matches-in-catalog),
-[from a library](library-audience-workspace.md#create-a-collection-in-a-library)
-or [from its handpicks](library-audience-workspace.md#reuse-handpicks-as-a-collection).
-System collections are read-only. **Selection**, **Audiences** and **Preview**
-require Admin access.
+Open **Collections → New collection** to start a Curated list. You can
+also start [in Catalog](#select-all-matches-in-catalog) or
+[inside a library](library-audience-workspace.md#create-a-collection-in-a-library).
+System collections are read-only. Administrators have additional controls
+for rules, audience impact, library placement and preview.
 
 ## Manage the saved selection
 
-Open **Selection** from the directory or collection to work with existing
-games. The directory shortcut skips loading the ordered list in Build.
-Choose a view at the left or use **Selection view** on a phone. Search
-by name or system and page through the results. **All selected** counts
-each member once.
-**Handpicked** includes direct additions and pins. **Exceptions** keeps
-skipped games even after the last matching rule goes away. Each ongoing
-rule shows all current matches before skips. Two matching rules can supply
-the same game. A rule with zero matches remains active.
+Open a collection in **Games**. The list loads up to 50 games at a time.
+Search by title or filter **Membership** to **Handpicked** or **Automatic**.
+**Why?** explains how a game joined. **Edit details & artwork** changes the
+collection's name, description and cover for drafts using it.
 
-Choose **Why?** beside a game here or in **Build** to see how it joined the
-collection. **Pin** keeps a game through future changes. **Unpin** returns
-a match to automatic selection in its current position. **Remove pick**
-removes an individual game without a matching rule. If a note protects
-a pick, choose **Note in Build** to jump to its editor. Remove the note
-before releasing the pick. **Skip** affects every ongoing rule in this
-collection. **Restore** clears the exception.
+- **Pin** keeps an automatic game when it stops matching. **Skip** keeps
+  it out of all current and future rules in this collection. Use **Rules →
+  Exceptions → Restore** to let rules include it again.
+- Removing a handpick that still matches a rule can return it to automatic
+  membership. Check the review to see whether it stays or leaves.
+- A **Note** is private to the admin workspace. Writing a note leaves
+  automatic membership unchanged. The note goes away if the game leaves,
+  including during a Dynamic refresh. Pin the game explicitly to keep it
+  and its note.
+- Choose **Arrange** to move a game up or down. **Move to…** takes a
+  position in the entire collection, even during a search. Enter a number,
+  choose **Move game**, then **Done** to leave Arrange. This order applies
+  to the collection's draft shelves.
 
-Changes stay in the review tray across searches and pages. Undo a row,
-clear the tray, or choose **Review changes** to check each affected shelf
-and draft. **Keep browsing** leaves edits staged. **Save collection** applies
-them to the shared collection. To hide a game for one audience only, use
-[the library's Sources](library-audience-workspace.md#manage-sources) instead.
+Open **Rules** to review all selected games, handpicks, exceptions,
+pending updates and matches for each saved rule. Search by name or system.
+On a phone, use **Selection view**. Changes stay in the review tray across
+searches and pages. **Review changes** shows affected drafts and shelves.
+**Keep browsing** retains your changes. **Save collection** applies the
+shared edit.
+
+To hide a game from just one audience, use
+[library exceptions](library-audience-workspace.md#allow-or-exclude-a-game).
 
 ## Choose automatic updates
 
-In **Selection**, choose **Make Dynamic** on a collection with saved rules. For
+In **Rules**, choose **Make Dynamic** on a collection with saved rules. For
 a handpicked list, choose **Add rule**, set the conditions and check **Make
 this a Dynamic collection**. Review the arrivals, departures and affected
 libraries. Pin or skip individual games before confirming. If the collection
@@ -59,11 +61,11 @@ game count is unchanged. **Cancel** keeps the saved collection unchanged.
 Choose **Enable Dynamic** to apply the reviewed changes. The worker checks
 for catalog changes in the background. Each successful refresh adds new
 matches and removes games that stop matching their last rule. Handpicks,
-pins, saved skips, notes and the relative order of surviving games stay in
-place. New matches append in title order. A successful refresh can have
+pins and saved skips stay in place. Surviving games keep their order and
+notes. New matches append in title order. A successful refresh can have
 zero matches.
 
-Check the directory or **Selection** for status. **Waiting for refresh**
+Check the directory or **Rules** for status. **Waiting for refresh**
 keeps the last complete list available. **Refresh failed** keeps it too.
 The worker retries automatically. Choose **Review and retry** to inspect
 the changes and retry immediately. Publication waits for a current result
@@ -78,7 +80,7 @@ all current games kept as handpicks. Saved skips remain available under
 
 ## Edit collection rules
 
-In **Selection**, choose **Add rule** for a manual list or **Edit rules** to
+In **Rules**, choose **Add rule** for a manual list or **Edit rules** to
 see all its rules. Choose a rule in the selection view and **Edit rule** to
 open that one first.
 
@@ -104,32 +106,30 @@ discards edits from that visit. Clear the tray to abandon the whole review.
 If someone else changes the collection, **Check latest rules** lets you
 compare your edits with the latest saved rules. Check the pins and skips
 again before choosing **Save collection**. This updates the shared list
-and any affected shelves. Review library access separately before publishing.
+and any affected draft shelves. Review each library before publishing.
 
 ## Add one game from Catalog
 
-As an Admin, open the actions menu on a Catalog row, cover or title page
-and choose **Add to…**. The Catalog inspector offers the same action.
-It uses that one game, even when you have other games checked.
-Search both destinations or select **Collections** or **Libraries**.
-Choose a destination to check current membership and review who will see
-the game. You can change destinations without losing the search.
+As an Admin, choose **Add to…** on a Catalog row, cover, in the inspector
+or on a title page. This action uses that one game even if you checked
+other games. Search collections, choose a recent destination or select
+**New collection** to start a Curated list.
 
 - **Add game** appends a handpick to a Curated collection.
-- **Pin game** keeps a game in a Dynamic collection even if its rules
-  change. **Pin to keep** preserves a rule match in its current position.
-- **Restore and add** clears the saved skip and adds a handpick together.
-  To let the rules decide instead, restore the game in **Selection**.
-- [**Handpick for Draft**](library-audience-workspace.md#add-games-to-a-draft)
-  saves a choice in one library.
+- **Pin game** keeps a game in a Dynamic collection. **Pin to keep**
+  preserves an automatic match in its current position.
+- **Restore and add** clears a saved skip and adds a handpick. To let
+  the rules decide, restore the game under **Rules → Exceptions**.
 
-Choose **New collection** to start a Curated list with this game.
+Check each affected library's draft access and shelf impact before saving.
+If a save is interrupted, **Review again** checks the current membership.
+An existing handpick keeps its position and note.
 
-Check each affected library. A shared shelf can show a game immediately
-to people who already have access. A change to draft access waits for
-publication. Adding a game leaves its tracking status alone. If a save
-is interrupted, choose **Review again** to check membership before retrying.
-An existing handpick keeps its order and notes.
+For a local decision, choose **Make a library exception…**, find the
+audience and review the limits the game will bypass. Confirm **Allow in …**
+only if everyone assigned to that library should get the game after
+publication. This can replace an existing exclusion. See
+[Allow or exclude a game](library-audience-workspace.md#allow-or-exclude-a-game).
 
 ## Select all matches in Catalog
 
@@ -144,97 +144,79 @@ will take into **Add to…**. Changing filters clears the selection. You
 can pick up to 1,000 games individually or skip up to 1,000 games from
 all matches. The full result can be larger.
 
-Choose **Add to…** and a destination.
+Choose **Add to…**. All matches go to a collection.
 
-- **Collections** adds new games once, in title order. Existing games,
-  notes, order, rule matches and saved exceptions stay in place.
-- **Libraries** adds local handpicks to one draft. Its exclusions and
-  audience limits still apply.
+- Choose an existing collection to append new games once in title order.
+  Existing games, notes, order, rule matches and saved exceptions stay
+  in place.
 - **New collection** creates a separate list. **Curated · Add once** saves
   today's choices. For a supported filter, **Curated · Review suggestions**
   and **Dynamic · Update automatically** also save the filter and your skips.
+
+With individual games checked, **Make a library exception…** is available.
+Review games grouped by the limits they bypass. Existing exclusions stay
+in place for a batch. Use **Edit library → Exceptions** to change one.
 
 To follow future SNES matches, select all matches in **All titles** with
 the system filter. You can also specify a genre. Tracking restrictions,
 title searches, release, enrichment and artwork filters support one-time
 additions. Clear those filters before selecting all matches for a rule.
 
-Review the affected audiences, existing picks and blocked games. Use
-**Skip** or **Restore** in review, then **Add games**, **Add to draft**
-or **Create collection**. Closing review keeps your checks and skips in
-Catalog without saving to the destination. Adding games leaves tracking unchanged. If the
-matches have changed, **Check matches again and clear skips** starts a
-fresh selection. If collection creation is unconfirmed, choose **Retry save**
-in the same dialog to recover the result.
+Review the affected audiences, existing picks and blocked games.
+Use **Skip** or **Restore** in review, then choose **Add games** or
+**Create collection**. Tracking stays unchanged. If the matches have changed,
+**Check matches again and clear skips** starts a fresh selection. If
+creation is unconfirmed, choose **Retry save** in the same dialog to
+recover the result.
 
 ## Add games from the catalog
 
-Admins can choose **Add games** on an editable collection in the directory or
-its workspace. The directory shortcut opens the [same paged picker as a
-library](library-audience-workspace.md#add-games-to-a-draft) without loading
-the full ordered collection. Filter by search, system, genre and file
-availability. Selecting one new game and choosing **Review changes** opens
-the same review with this collection already chosen. For a larger selection,
-add a page, choose **Add all … matching**, combine filters,
-or skip and restore individual games. **In collection** shows existing games.
-Use **Build** to remove or reorder them.
+Choose **Add games** on a collection to open the picker with that
+destination selected. As an Admin you can search by title or alias and
+filter by system, genre and local files. Choose individual games, add
+a page or select **Add all … matching** across pages. Combine filters,
+skip individual games and undo choices. Overlaps count once.
 
-**Add once** adds today's matches. Choose **Keep updated** to remember a
-system, genre or local file filter. For example, select all SNES games and
-skip a title. That skip applies to all ongoing filters in this collection.
-Other collections and libraries keep their own choices. Use **Skipped** to
-restore it. Individual additions stay pinned.
+**Add once** adds today's matches. **Keep updated** saves a system, genre
+or local file filter. A skip on an ongoing filter applies to every rule
+in this collection. Title searches are one-time additions. Individual
+additions stay pinned.
 
-**Review changes** shows the impact on each library. A Live shelf can gain
-or lose games immediately where the audience already has access. A game
-source can change draft access, including losses in a library that excludes
-the collection. Choose an outcome to inspect the games behind it. Choose
-**Add to collection** for a one-time batch or **Save collection** for rule
-changes. New games append in title order. Existing order and notes stay
-intact. Publishing a library is a separate step.
+Choose **Review changes**. Check games entering or leaving each affected
+draft and shelf, including games hidden by audience limits. Choose
+**Add to collection** for a one-time batch or **Save collection** for
+rule changes. New games append in title order.
+
+Collection editors without Admin access can add games from the collection
+itself. Their picker starts with local files. If a batch stops, check the
+saved additions and retry the remaining games.
 
 ### Review future matches in Curated collections
 
-Open **Selection** and choose **Pending updates** to see proposed changes.
-**Review updates** shows arrivals and departures together. You
-can skip an addition or pin a departing game to keep it. Nothing changes on
-shared shelves until you save. **Stop following** also offers a review.
-A game covered by another filter stays in place.
-
-In **Selection**, skip an automatic game or pin it individually. Adding
-a note in **Build** pins an automatic game. Removing an automatic game in
-**Build** records a skip. Adding it back clears the skip.
-
-## Build the collection
-
-In **Build**, search beside the ordered collection, add up to 24 games at a
-time, change their order and edit notes. Search starts with local games. Turn
-off **Local files only** to search the full catalog. On smaller screens, switch
-between **Find games** and **Collection**. Both lists show the title's selected
-cover. Edit details and artwork from the workspace header.
-
-Each addition in **Build** saves separately. If a batch stops, successful additions remain
-saved and the remaining games stay selected for retry. If a note fails to save,
-the editor keeps your text and shows the error beside it.
+Choose **Rules → Pending updates** or the arriving and leaving counts
+in the directory. **Review updates** shows both groups, even when the
+total stays the same. Skip an arrival or pin a departure before saving.
+The shared list stays unchanged until you confirm.
 
 ## Use a collection for games
 
-In **All collections**, select rows across searches and choose **Build
-library from …** to start a draft with direct links. The collection
-workspace also offers **Build library** for one list. For an existing
-library, open **Composition → Sources → Add collection**. Each game counts
-once, even when it reaches the library directly and through a bundle.
+As an Admin, open **Used in** to see each library once. **Supplies games**
+shows direct and bundle paths. **Shelf only** means the audience can
+browse games it gets elsewhere. Check display and the Live count alongside
+**Unpublished changes**. A shelf removed from Draft can still appear in
+Live. Use **Check visibility** on a draft shelf to compare the two.
 
-Check **Review shared edit** for gains, losses and unchanged eligibility
-in each affected draft. A second source can keep a game eligible when
-you remove it here. In older setups that exclude a collection, adding
-a game here can remove it from that draft. If comparisons are unavailable,
-retry or explicitly save without a full preview.
+Choose **Use in library…** and search by name. This opens **Edit library**
+with the collection ready to add, or opens the existing lineup when the
+library already uses it. [Choose display](library-audience-workspace.md#choose-display-while-adding)
+and check the game count. For a new draft choose **New library…**.
+You can also select multiple rows in **All collections** and choose
+**Build library from …**.
 
-Publish each affected library separately to change access. **Shown as a
-shelf in** lists display placements. Before deleting a collection, remove
-its direct game links and remove it from every bundle, including unused
-bundles.
+Before deleting a collection, remove it as a direct game source and from
+every bundle, including unused bundles. Deleting it removes remaining
+shelf placements from drafts. Published shelves remain until their
+libraries publish again.
 
 ## Group collections in a bundle
 
@@ -252,29 +234,15 @@ every linked draft. Shelf placement, audience limits and publication
 remain independent. Reload and review again if another editor changed it.
 
 Unlink a bundle from every library before deleting it. Deleting the bundle
-keeps its collections and games. To replace an older library dependency
-on the test installation, follow the
-[isolated cutover rehearsal](../development/library-cutover.md).
-
-## Attach audiences
-
-To show a shelf, choose **Add to libraries** in **Build**, or open **Audiences**. Search by
-library name and select one or more destinations. The workspace confirms how
-many libraries were updated. If some fail, check the message for each library
-and retry the remaining selection.
-
-**Audiences** lists the attached libraries and shows whether each one features
-the collection. Choose **Check visibility** for a library to calculate its
-**Draft** and **Live** counts. Open either count to inspect that shelf. The
-library name opens placement controls. The unlink icon detaches the collection
-from just that library. Other libraries retain their order and featured settings.
+keeps its collections and games.
 
 ## Investigate a missing game
 
 1. In **Preview**, choose an attached **Library**. Use **Draft** to check the
    saved rules before publishing, **Live** for the published audience, or
    **Changes** for games entering or leaving this shelf. The shelf uses the
-   current order and artwork. Empty shelves are omitted from the consumer app.
+   draft order and details in Draft and the last published lineup in Live.
+   Empty shelves are omitted from the consumer app.
    Notes stay private. **Hidden on this shelf** lists games absent from Draft,
    including those outside the library selection.
 2. Under **Game visibility**, choose **Investigate a game**. You can select

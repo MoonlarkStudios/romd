@@ -191,7 +191,12 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var review = await Check(batch);
         review.AddCount.ShouldBe(1);
         review.Catalog.ShouldBe(new CatalogSelectionSummary("School", 1, 0, 1));
-        review.Audiences.Single().Outcomes.Single().Reason.ShouldBe("ContentRating");
+        review.Audiences.Single().Outcomes.Single().Reason.ShouldBe("NewlyIncluded");
+        var exception = review.Audiences.Single().Exceptions.Single();
+        exception.Id.ShouldBe(ids[3]);
+        exception.MinimumAge.ShouldBe(12);
+        exception.MaximumAge.ShouldBe(10);
+        exception.Reasons.ShouldBe(["ContentRating"]);
         using var saved = await admin.PostAsJsonAsync(ApplySelection, new ApplyGameSelectionRequest(null, review.ReviewKey.ShouldNotBeNull(), batch), json);
         saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
         var again = await Check(batch);
@@ -204,11 +209,12 @@ public sealed partial class EssentialsLibraryEndpointsTests
             Create: new(Guid.NewGuid(), "Older games", "Curated", false), Handpicks: new(library.Id, picks.Revision, false));
         var copy = await Check(reuse);
         copy.AddCount.ShouldBe(1);
-        copy.Items.Items.Single(i => i.Id == ids[3]).Reason.ShouldBe("ContentRating");
+        copy.Items.Items.Single(i => i.Id == ids[3]).Reason.ShouldBe("AlreadyIncluded");
         var replace = reuse with { Handpicks = new(library.Id, picks.Revision, true) };
         using var wrong = await admin.PostAsJsonAsync(ApplySelection,
             new ApplyGameSelectionRequest(null, copy.ReviewKey.ShouldNotBeNull(), replace), json);
-        wrong.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        wrong.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await wrong.Content.ReadAsStringAsync()).ShouldContain("Selection.CannotReplace");
         using var copied = await admin.PostAsJsonAsync(ApplySelection,
             new ApplyGameSelectionRequest(null, copy.ReviewKey.ShouldNotBeNull(), reuse), json);
         copied.StatusCode.ShouldBe(HttpStatusCode.OK, await copied.Content.ReadAsStringAsync());
@@ -216,16 +222,14 @@ public sealed partial class EssentialsLibraryEndpointsTests
             .Configuration.ShouldNotBeNull().IncludeTitleIds.Count.ShouldBe(2);
 
         replace = replace with { Create = new(Guid.NewGuid(), "Reusable", "Curated", false) };
-        var rechecked = await Check(replace);
-        using var replaced = await admin.PostAsJsonAsync(ApplySelection,
-            new ApplyGameSelectionRequest(null, rechecked.ReviewKey.ShouldNotBeNull(), replace), json);
-        replaced.StatusCode.ShouldBe(HttpStatusCode.OK, await replaced.Content.ReadAsStringAsync());
+        using var rechecked = await admin.PostAsJsonAsync(PreviewSelection,
+            new PreviewGameSelectionRequest(null, true, Catalog: replace), json);
+        rechecked.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         var after = (await admin.GetFromJsonAsync<Library>($"/api/libraries/{library.Id}", json)).ShouldNotBeNull()
             .Configuration.ShouldNotBeNull();
-        after.IncludeTitleIds.ShouldBe([ids[0]]);
+        after.IncludeTitleIds.ShouldBe([ids[0], ids[3]]);
         after.ExcludeTitleIds.ShouldBe([ids[1]]);
-        after.SourceCollectionIds.Single().ShouldBe((await replaced.Content.ReadFromJsonAsync<LibraryPickSummary>(json))
-            .ShouldNotBeNull().SourceCollectionId);
+        after.SourceCollectionIds.ShouldBeEmpty();
         after.ContentRatingPolicy.ShouldNotBeNull().MaxMinimumAge.ShouldBe(10);
         var shelf = Shelves[0];
         var append = new CatalogSelection(GameSelectionTarget.Collection, ids, [ids[2]], shelf.PublicId);

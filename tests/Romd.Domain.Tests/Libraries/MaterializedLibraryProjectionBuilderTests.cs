@@ -35,17 +35,18 @@ public sealed class MaterializedLibraryProjectionBuilderTests
         MaterializedLibraryProjectionBuilder.IsSelected(title, pin).ShouldBeTrue();
         foreach (var policy in new[] { config, pin })
         {
+            bool allowed = policy == pin && mode == LibraryTitleSelectionMode.Builder;
             MaterializedLibraryProjectionBuilder.GetTitleBlockReason(title with { IsTracked = false }, policy)
-                .ShouldBe("Untracked");
+                .ShouldBe(allowed ? null : "Untracked");
             MaterializedLibraryProjectionBuilder.GetTitleBlockReason(title with { ContentRatings = [] }, policy)
-                .ShouldBe("UnknownRatingNeedsReview");
+                .ShouldBe(allowed ? null : "UnknownRatingNeedsReview");
         }
         LibraryConfigurationValidator.Validate(config with { TitleSelectionMode = LibraryTitleSelectionMode.Rules })
             .ShouldNotBeNull();
     }
 
     [Fact]
-    public void Builder_CombinesGroupsAndAppliesAllLimitsToIndividualAdditions()
+    public void Builder_CombinesGroupsAndAllowsIndividualGenreExceptions()
     {
         var included = new LibraryInput(2, LibrarySourceMode.Published, LibraryInputRole.Include);
         var required = new LibraryInput(3, LibrarySourceMode.LiveRules, LibraryInputRole.Require);
@@ -75,13 +76,13 @@ public sealed class MaterializedLibraryProjectionBuilderTests
         Reason(t with { MatchedInputs = [included] }).ShouldBe("OutsideRequiredLibrary");
         Reason(t with { MatchedInputs = [required, excluded] }).ShouldBe("ExcludedLibrary");
         MaterializedLibraryProjectionBuilder.GetTitleBlockReason(t with { Genre = "Puzzle" },
-            config with { IncludeTitleIds = [100] }).ShouldBe("Genre");
+            config with { IncludeTitleIds = [100] }).ShouldBeNull();
         LibraryConfigurationValidator.Validate(config with { LibraryInputs = [included, included] }).ShouldNotBeNull();
         LibraryConfigurationValidator.Validate(config with { RequiredCollectionIds = [1] }).ShouldNotBeNull();
     }
 
     [Fact]
-    public void Build_Collections_UnionAndOverridesRemainBoundedByParentAndAccessPolicy()
+    public void Build_Collections_AllowancesCrossAudienceLimitsAndRespectRequiredParent()
     {
         var selected = NewTitle(100, NewCandidate(1, 1, true, true)) with { CollectionIds = [1, 2], SourceMemberId = 7 };
         var addition = NewTitle(101, NewCandidate(2, 2, true, true)) with { SourceMemberId = 7 };
@@ -99,14 +100,49 @@ public sealed class MaterializedLibraryProjectionBuilderTests
             MaterializedLibraryProjectionBuilder.GetTitleBlockReason(title with { SourceMemberId = null }, config)
                 .ShouldBe("OutsideSourceLibrary");
             MaterializedLibraryProjectionBuilder.GetTitleBlockReason(title with { IsTracked = false }, config)
-                .ShouldBe("Untracked");
+                .ShouldBe(title == selected ? "Untracked" : null);
             MaterializedLibraryProjectionBuilder.GetTitleBlockReason(title with { ContentRatings = [] }, config)
-                .ShouldBe("UnknownRatingNeedsReview");
+                .ShouldBe(title == selected ? "UnknownRatingNeedsReview" : null);
         }
         MaterializedLibraryProjectionBuilder.GetTitleBlockReason(selected, config with { ExcludeTitleIds = [100] })
             .ShouldBe("ManualExclude");
         MaterializedLibraryProjectionBuilder.GetTitleBlockReason(selected, config with { SourceCollectionIds = [] })
             .ShouldBe("OutsideSourceCollections");
+    }
+
+    [Fact]
+    public void Builder_AllowsOnlyNamedGamesAcrossLimitsWhileEnforcingExclusionsClassificationAndReleaseChecks()
+    {
+        var game = NewTitle(100, NewCandidate(1, 1, true, true)) with
+        {
+            IsTracked = false,
+            ContentRatings = [Rating(RatingBoard.Pegi, "PEGI 12", 12)]
+        };
+        var config = new LibraryConfiguration
+        {
+            TitleSelectionMode = LibraryTitleSelectionMode.Builder,
+            IncludeAllTitles = true,
+            AllowedPlatformIds = [2],
+            AllowedGenres = ["Racing"],
+            ContentRatingPolicy = new ContentRatingPolicy { MaxMinimumAge = 7 },
+            IncludeTitleIds = [100]
+        };
+        MaterializedLibraryProjectionBuilder.AudienceBlocks(game, config)
+            .ShouldBe(["Untracked", "SystemScope", "ContentRating", "Genre"]);
+        MaterializedLibraryProjectionBuilder.Build(9, [game, game with { TitleId = 101 }], config)
+            .Titles.Single().TitleId.ShouldBe(100);
+        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(game with { ContentRatings = [] }, config).ShouldBeNull();
+        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(game with { TitleId = 101 }, config).ShouldBe("Untracked");
+        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(game, config with { ExcludeTitleIds = [100] })
+            .ShouldBe("ManualExclude");
+        var refusal = game.ContentRatings.Single() with { Designation = RatingDesignation.RefusedClassification, MinimumAge = null };
+        MaterializedLibraryProjectionBuilder.GetTitleBlockReason(game with { ContentRatings = [refusal] }, config)
+            .ShouldBe("RefusedClassification");
+        MaterializedLibraryProjectionBuilder.GetExclusionReason(game, config with { ExcludedDatIds = [1] })
+            .ShouldBe("ExcludedDat");
+        MaterializedLibraryProjectionBuilder.GetExclusionReason(game with { Candidates = [] }, config).ShouldBe("NoLinkedRelease");
+        MaterializedLibraryProjectionBuilder.GetExclusionReason(game with { Candidates = [NewCandidate(1, 1, false, false)] }, config)
+            .ShouldBe("MissingRom");
     }
 
     [Fact]

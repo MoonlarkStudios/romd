@@ -3,6 +3,8 @@ using Romd.Domain.Libraries;
 
 namespace Romd.Admin.Application.Libraries;
 
+public sealed record LibraryShelf(int CollectionId, bool IsFeatured);
+
 /// <summary>Setup edits sources and limits without transferring or replacing individual choices.</summary>
 public static class LibrarySetup
 {

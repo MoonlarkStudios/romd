@@ -46,6 +46,7 @@ public sealed class BundleCollectionEntity
 
 public sealed class LibraryBundleEntity
 {
+    public int[] SkippedCollectionIds { get; set; } = [];
     public int LibraryId { get; set; }
     public int BundleId { get; set; }
     public LibraryEntity Library { get; set; } = null!;
@@ -54,6 +55,7 @@ public sealed class LibraryBundleEntity
     public static void Configure(EntityTypeBuilder<LibraryBundleEntity> builder)
     {
         builder.ToTable("LibraryBundles");
+        builder.Property(x => x.SkippedCollectionIds).HasDefaultValueSql("ARRAY[]::integer[]");
         builder.HasKey(x => new { x.LibraryId, x.BundleId });
         builder.HasIndex(x => new { x.BundleId, x.LibraryId });
         builder.HasOne(x => x.Library).WithMany(l => l.Bundles).HasForeignKey(x => x.LibraryId)

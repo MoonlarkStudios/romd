@@ -124,9 +124,9 @@ export function Impact({
           >
             {audience.isShelf
               ? !audience.shelfAdditions && !audience.shelfRemovals
-                ? 'Live shelf · No change'
-                : `Live shelf +${audience.shelfAdditions.toLocaleString()}${audience.shelfRemovals ? ` / −${audience.shelfRemovals.toLocaleString()}` : ''} now`
-              : 'No Live shelf'}
+                ? 'Draft shelf · No change'
+                : `Draft shelf +${audience.shelfAdditions.toLocaleString()}${audience.shelfRemovals ? ` / −${audience.shelfRemovals.toLocaleString()}` : ''}`
+              : 'No draft shelf'}
           </Text>
         )}
       </Group>
@@ -199,7 +199,7 @@ export function Impact({
                 'OnShelf',
                 'LeavingShelf',
                 'UnchangedShelf',
-                'OutsideLive',
+                'OutsideDraft',
                 'NewlyIncluded',
                 'AlreadyIncluded',
               ].includes(o.reason) && 'Hidden · '}
@@ -358,8 +358,8 @@ function Review({
         >
           {collection
             ? browser.updating
-              ? 'Surviving games keep their order. Arrivals append by title. Shared shelves change on save. Access changes on publication.'
-              : 'New games append in title order. Shelves update now for games already accessible. Access changes need publication.'
+              ? 'Surviving games keep their order. Arrivals append by title. Games and shelves change when each library publishes.'
+              : 'New games append in title order. Games and shelves change when each library publishes.'
             : browser.creating
               ? 'These picks will stay in this library. To create a collection, keep browsing and choose Keep updated on a filter.'
               : 'Audience limits still apply. Live access stays the same until you publish.'}
@@ -499,7 +499,7 @@ function Review({
             <Text size="xs">
               {collection
                 ? automatic
-                  ? 'Future changes update the collection and its shelves automatically.'
+                  ? 'Future changes update the collection and its draft shelves automatically.'
                   : 'Review future additions and removals here before saving.'
                 : 'Future matches join Draft automatically. Games that stop matching leave unless another source keeps them.'}
             </Text>
@@ -606,8 +606,8 @@ function Review({
           )}
           {confirmShelves && (
             <Checkbox
-              label="I understand these shelves update automatically"
-              description={`For games people can already access, shelf and Home changes appear immediately in ${shelves.map((a) => a.name).join(', ')}.`}
+              label="Update draft shelves automatically"
+              description={`${shelves.map((a) => a.name).join(', ')} will receive updates in Draft. Publish each library to change Live.`}
               checked={approvedShelves === shelfIds}
               disabled={saving}
               onChange={(e) => setApprovedShelves(e.currentTarget.checked ? shelfIds : undefined)}

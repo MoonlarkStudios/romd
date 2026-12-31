@@ -163,7 +163,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
             (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{path}/publication/review", json)).ShouldNotBeNull();
 
         var main = await Link(false);
-        using var placement = await admin.PutAsJsonAsync($"{main}/attachments",
+        using var placement = await ReplaceAttachmentsAsync(admin, main,
             new SetLibraryAttachmentsRequest([new(ids[1], true)]), json);
         placement.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         var baseline = await Review(main);

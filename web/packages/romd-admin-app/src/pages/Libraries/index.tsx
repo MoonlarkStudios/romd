@@ -5,9 +5,6 @@ import {
   Group,
   Modal,
   NativeSelect,
-  Radio,
-  Select,
-  SimpleGrid,
   Skeleton,
   Stack,
   Text,
@@ -21,18 +18,9 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useCreateLibrary, useLibraries } from '../../hooks/api/useLibraryManagement';
-import { BundlePicker } from './BundlePicker';
-import { CollectionSources } from './CollectionSources';
 import classes from './Libraries.module.css';
-import { TitleOverridePicker, toConfiguration, toFormState } from './libraryForm';
+import { toConfiguration, toFormState } from './libraryForm';
 import { libraryDirectory } from './libraryNavigation';
-import {
-  allTitlesLibraryConfiguration,
-  type MaxMinimumAgeValue,
-  maxMinimumAgeOptions,
-  type UnknownMetadataPolicyValue,
-  unknownMetadataPolicyOptions,
-} from './libraryOptions';
 import { publicationStatus } from './libraryRefresh';
 
 function emptyBuilder(ids: string[] = []): ReturnType<typeof toFormState> {
@@ -46,7 +34,7 @@ function emptyBuilder(ids: string[] = []): ReturnType<typeof toFormState> {
 function sourceSummary(library: Library) {
   const config = library.configuration;
   if (!config) return 'Review library settings';
-  if (config.titleSelectionMode === 'IncludeOnly') return 'Handpicked games';
+  if (config.titleSelectionMode === 'IncludeOnly') return 'Individual exceptions';
   if (config.titleSelectionMode !== 'Builder') {
     const broad =
       config.includeUntrackedTitles &&
@@ -63,10 +51,11 @@ function sourceSummary(library: Library) {
   const bundles = config.bundles?.length ?? 0;
   return (
     [
+      config.includeAllTitles && 'All titles',
       config.includeAllTrackedGames && 'All tracked games',
       bundles && `${bundles} ${bundles === 1 ? 'bundle' : 'bundles'}`,
       direct && `${direct} direct ${direct === 1 ? 'collection' : 'collections'}`,
-      library.handpickedCount && `${library.handpickedCount.toLocaleString()} handpicked`,
+      library.handpickedCount && `${library.handpickedCount.toLocaleString()} allowed`,
       (config.includeMatchingGames || config.sourceLibraryId || config.libraryInputs?.length) &&
         'Existing filters',
     ]
@@ -94,27 +83,35 @@ export function Libraries() {
     });
   };
   const { state } = useLocation();
-  const [sourceIds] = useState<string[]>(() => {
-    const selected: unknown = state?.buildFromCollections;
+  const [sourceIds, setSourceIds] = useState<string[]>(() => {
+    const selected: unknown =
+      params.get('new') === '1'
+        ? params.getAll('collection').filter(Boolean)
+        : state?.buildFromCollections;
     return Array.isArray(selected)
       ? [
           ...new Set(selected.filter((id): id is string => typeof id === 'string')),
         ].slice(0, 500)
       : [];
   });
-  const [opened, setOpened] = useState(sourceIds.length > 0);
+  const [opened, setOpened] = useState(sourceIds.length > 0 || params.get('new') === '1');
   const [name, setName] = useState('');
-  const [form, setForm] = useState(() => emptyBuilder(sourceIds));
-  const [start, setStart] = useState(sourceIds.length > 0 ? 'collections' : 'empty');
-  const all = start === 'all';
-  const selecting = start === 'collections';
-  const distinctCollections = new Set([
-    ...form.sourceCollectionIds,
-    ...form.bundles.flatMap((bundle) => bundle.collectionIds),
-  ]).size;
-  const incomplete =
-    selecting &&
-    (distinctCollections === 0 || distinctCollections > 500 || form.bundles.length > 100);
+  const fromCollection = params.get('new') === '1' || !!state?.buildFromCollections;
+  const close = () => {
+    if (create.isPending) return;
+    setOpened(false);
+    if (!fromCollection) return;
+    const next = new URLSearchParams(params);
+    next.delete('new');
+    next.delete('collection');
+    setParams(next, {
+      replace: true,
+      state: {
+        ...state,
+        buildFromCollections: undefined,
+      },
+    });
+  };
   const filtered = (libraries.data ?? []).filter((library) => {
     if (!library.name.toLowerCase().includes(search.toLowerCase())) return false;
     const state = publicationStatus(library);
@@ -144,8 +141,7 @@ export function Libraries() {
             leftSection={<IconPlus size={18} />}
             onClick={() => {
               setName('');
-              setForm(emptyBuilder());
-              setStart('empty');
+              setSourceIds([]);
               create.reset();
               setOpened(true);
             }}
@@ -341,9 +337,7 @@ export function Libraries() {
       )}
       <Modal
         opened={opened}
-        onClose={() => {
-          if (!create.isPending) setOpened(false);
-        }}
+        onClose={close}
         title="New library"
         xOffset="var(--mantine-spacing-sm)"
         styles={{
@@ -351,29 +345,24 @@ export function Libraries() {
             minWidth: 0,
           },
         }}
-        size="lg"
+        size="md"
         radius="lg"
         centered
       >
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (incomplete || !name.trim() || create.isPending) return;
+            if (!name.trim() || create.isPending) return;
             const library = await create
               .mutateAsync({
                 name: name.trim(),
-                configuration: all
-                  ? allTitlesLibraryConfiguration
-                  : toConfiguration({
-                      ...form,
-                      sourceCollectionIds: selecting ? form.sourceCollectionIds : [],
-                      bundles: selecting ? form.bundles : [],
-                      includeAllTrackedGames: start === 'tracked',
-                      includeTitleIds: start === 'empty' ? form.includeTitleIds : [],
-                    }),
+                configuration: toConfiguration(emptyBuilder(sourceIds)),
               })
               .catch(() => null);
-            if (library) navigate(`/libraries/${library.id}?tab=sources`);
+            if (library)
+              navigate(`/libraries/${library.id}?tab=sources`, {
+                replace: fromCollection,
+              });
           }}
         >
           <Stack>
@@ -385,145 +374,15 @@ export function Libraries() {
               value={name}
               onChange={(e) => setName(e.currentTarget.value)}
             />
-            <Radio.Group
-              label="Starting point"
-              value={start}
-              onChange={(value) => {
-                setStart(value);
-                if (value === 'all' && !name.trim()) setName('All Titles');
-                else if (all && name === 'All Titles') setName('');
-              }}
+            <Text
+              size="sm"
+              c="dimmed"
             >
-              <Stack
-                gap="sm"
-                mt="xs"
-              >
-                <Radio
-                  value="empty"
-                  label="Empty library"
-                  description="Start from scratch. Handpick a game now or add sources later."
-                />
-                <Radio
-                  value="collections"
-                  label="Choose collections and bundles"
-                  description="Follow shared selections with local audience limits and shelf display."
-                />
-                <Radio
-                  value="tracked"
-                  label="All tracked games"
-                  description="Include the games you track now and in the future."
-                />
-                <Radio
-                  value="all"
-                  label="All Titles"
-                  description="Include owned titles across all systems, even untracked and unrated games."
-                />
-              </Stack>
-            </Radio.Group>
-            {all ? (
-              <Alert color="yellow">
-                All Titles allows every content rating, including refused classifications.
-              </Alert>
-            ) : (
-              <>
-                {selecting && (
-                  <>
-                    <BundlePicker
-                      bundles={form.bundles}
-                      onChange={(bundles) =>
-                        setForm((current) => ({
-                          ...current,
-                          bundles,
-                        }))
-                      }
-                    />
-                    <CollectionSources
-                      value={form.sourceCollectionIds}
-                      bundles={form.bundles}
-                      onChange={(sourceCollectionIds) =>
-                        setForm((current) => ({
-                          ...current,
-                          sourceCollectionIds,
-                        }))
-                      }
-                    />
-                    <Text
-                      role="status"
-                      size="sm"
-                      c={incomplete && distinctCollections > 0 ? 'orange' : 'dimmed'}
-                    >
-                      {incomplete
-                        ? distinctCollections
-                          ? 'Choose up to 500 distinct collections and 100 bundles.'
-                          : 'Choose at least one collection or bundle.'
-                        : `${distinctCollections} distinct ${distinctCollections === 1 ? 'collection' : 'collections'} · Overlapping games count once.`}
-                    </Text>
-                  </>
-                )}
-                {start === 'empty' && (
-                  <TitleOverridePicker
-                    label="Include specific games"
-                    description="Optional. Handpicked games still follow tracking and rating limits."
-                    value={form.includeTitleIds}
-                    localFirst
-                    withinPortal={false}
-                    onChange={(includeTitleIds) =>
-                      setForm((current) => ({
-                        ...current,
-                        includeTitleIds,
-                      }))
-                    }
-                  />
-                )}
-                <SimpleGrid
-                  cols={{
-                    base: 1,
-                    sm: 2,
-                  }}
-                  spacing="sm"
-                >
-                  <Select
-                    label="Maximum content-rating age"
-                    data={maxMinimumAgeOptions}
-                    comboboxProps={{
-                      withinPortal: false,
-                    }}
-                    value={form.maxMinimumAge}
-                    allowDeselect={false}
-                    onChange={(value) => {
-                      if (value)
-                        setForm((current) => ({
-                          ...current,
-                          maxMinimumAge: value as MaxMinimumAgeValue,
-                        }));
-                    }}
-                  />
-                  <Select
-                    label="Unrated games"
-                    data={unknownMetadataPolicyOptions}
-                    comboboxProps={{
-                      withinPortal: false,
-                    }}
-                    value={form.unknownRatingPolicy}
-                    allowDeselect={false}
-                    onChange={(value) => {
-                      if (value)
-                        setForm((current) => ({
-                          ...current,
-                          unknownRatingPolicy: value as UnknownMetadataPolicyValue,
-                        }));
-                    }}
-                  />
-                </SimpleGrid>
-                <Text
-                  size="xs"
-                  c="dimmed"
-                >
-                  Tracked games only. Adjust systems, genres and other limits in Composition before
-                  publishing.
-                </Text>
-              </>
-            )}
+              {sourceIds.length
+                ? `Start with ${sourceIds.length} selected ${sourceIds.length === 1 ? 'collection' : 'collections'}. `
+                : 'Add collections and bundles next. '}
+              Only you and other administrators can see the draft until it’s published.
+            </Text>
             {create.isError && <Alert color="red">{create.error.message}</Alert>}
             <Group
               justify="flex-end"
@@ -533,14 +392,14 @@ export function Libraries() {
                 variant="subtle"
                 color="gray"
                 disabled={create.isPending}
-                onClick={() => setOpened(false)}
+                onClick={close}
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
                 {...workspaceActionProps}
-                disabled={incomplete || !name.trim()}
+                disabled={!name.trim()}
                 loading={create.isPending}
               >
                 Create draft

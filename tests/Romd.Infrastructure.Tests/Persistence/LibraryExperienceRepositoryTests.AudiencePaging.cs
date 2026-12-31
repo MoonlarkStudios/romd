@@ -193,7 +193,7 @@ public sealed partial class LibraryExperienceRepositoryTests
     }
 
     [Fact]
-    public async Task GetPreviewPageAsync_ShelfReorderAndPublication_ExpirePinnedReadsAndUnpinnedContinuations()
+    public async Task GetPreviewPageAsync_ShelfReorder_ExpiresDraftImmediatelyAndLiveOnlyAfterPublication()
     {
         await SeedAudienceAsync();
         await using var context = CreateContext();
@@ -210,16 +210,17 @@ public sealed partial class LibraryExperienceRepositoryTests
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.SortOrder, 10));
 
         var after = await context.Libraries.SingleAsync();
-        after.MaterializationRevision.ShouldBe(before.MaterializationRevision);
-        after.UpdatedAt.ShouldBe(before.UpdatedAt);
-        (await pages.HandleAsync(query with { Cursor = cursor })).FirstError.Code.ShouldBe("Libraries.PreviewExpired");
-        (await pages.HandleAsync(query with { ObservationId = live.ObservationId })).FirstError.Code.ShouldBe("Libraries.PreviewExpired");
+        after.MaterializationRevision.ShouldNotBe(before.MaterializationRevision);
+        after.UpdatedAt.ShouldNotBeNull().ShouldBeGreaterThan(after.LastMaterializedAt.ShouldNotBeNull());
+        (await pages.HandleAsync(query with { Cursor = cursor })).Value.Items.ShouldHaveSingleItem().Name.ShouldBe("Game 0002");
+        (await pages.HandleAsync(query with { ObservationId = live.ObservationId })).Value.Items
+            .ShouldHaveSingleItem().Name.ShouldBe("Game 0005");
         (await pages.HandleAsync(query with { View = LibraryPreviewView.Draft, ObservationId = draft.ObservationId }))
             .FirstError.Code.ShouldBe("Libraries.PreviewExpired");
         var fresh = (await pages.HandleAsync(query)).Value;
-        fresh.Items.ShouldHaveSingleItem().Name.ShouldBe("Game 0002");
-        await context.Libraries.ExecuteUpdateAsync(update => update
-            .SetProperty(library => library.MaterializationGeneration, library => library.MaterializationGeneration + 1));
+        fresh.Items.ShouldHaveSingleItem().Name.ShouldBe("Game 0005");
+        await PublishSeedAsync(context, 1);
+        (await pages.HandleAsync(query)).Value.Items.ShouldHaveSingleItem().Name.ShouldBe("Game 0002");
         (await pages.HandleAsync(query with { Cursor = fresh.NextCursor.ShouldNotBeNull() }))
             .FirstError.Code.ShouldBe("Libraries.PreviewExpired");
     }

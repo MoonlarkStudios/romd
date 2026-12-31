@@ -73,12 +73,14 @@ public sealed class LibraryEndpointsTests
     {
         var handler = Substitute.For<ICommandHandler<SetLibraryAttachmentsCommand, Success>>();
         handler.HandleAsync(Arg.Any<SetLibraryAttachmentsCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success);
-        var response = await InvokeAsync("SetAttachments", new Sqid(7),
+        var context = new DefaultHttpContext();
+        context.Request.Headers.IfMatch = "\"observed\"";
+        var response = await InvokeAsync("SetAttachments", new Sqid(7), context,
             new SetLibraryAttachmentsRequest([new(IdCoder.Encode(12), false), new(IdCoder.Encode(9), true)]),
             handler, CancellationToken.None);
         response.ShouldBeOfType<NoContent>();
         await handler.Received(1).HandleAsync(Arg.Is<SetLibraryAttachmentsCommand>(c =>
-            c.LibraryId == 7 && c.Collections[0].CollectionId == 12 && !c.Collections[0].IsFeatured &&
+            c.LibraryId == 7 && c.SetupPrecondition.IsSatisfiedBy("observed") && c.Collections[0].CollectionId == 12 && !c.Collections[0].IsFeatured &&
             c.Collections[1].CollectionId == 9 && c.Collections[1].IsFeatured), Arg.Any<CancellationToken>());
     }
 
@@ -132,7 +134,9 @@ public sealed class LibraryEndpointsTests
     public async Task Attachments_InvalidCollectionId_IsRejectedWithItsField()
     {
         var handler = Substitute.For<ICommandHandler<SetLibraryAttachmentsCommand, Success>>();
-        var result = await InvokeAsync("SetAttachments", new Sqid(7),
+        var context = new DefaultHttpContext();
+        context.Request.Headers.IfMatch = "\"observed\"";
+        var result = await InvokeAsync("SetAttachments", new Sqid(7), context,
             new SetLibraryAttachmentsRequest([new(IdCoder.Encode(12), false), new("not-a-sqid", true)]),
             handler, CancellationToken.None);
         AssertFieldProblem(result, "Libraries.InvalidId", "collections");
@@ -510,7 +514,7 @@ public sealed class LibraryEndpointsTests
         [
             new("/libraries/{libraryId}/configuration/preview", "POST", "PreviewLibraryConfiguration", [200, 400, 404, 409], typeof(LibraryEvaluation)),
             new("/libraries/{libraryId}/attachments", "GET", "ListLibraryAttachments", [200, 404], typeof(IReadOnlyList<LibraryAttachment>)),
-            new("/libraries/{libraryId}/attachments", "PUT", "ReplaceLibraryAttachments", [204, 400, 404], typeof(void)),
+            new("/libraries/{libraryId}/attachments", "PUT", "ReplaceLibraryAttachments", [204, 400, 404, 412, 428], typeof(void)),
             new("/collections/{collectionId}/picks", "GET", "ListCollectionPicks", [200, 400, 404, 409], typeof(LibraryPickPage)),
             new("/game-selections/preview", "POST", "PreviewGameSelection", [200, 400, 404, 409], typeof(GameSelectionPreview)),
             new("/game-selections/batch-apply", "POST", "ApplyGameSelection", [200, 400, 404, 409], typeof(LibraryPickSummary)),

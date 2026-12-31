@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
@@ -33,6 +35,9 @@ public sealed partial class LibraryDraftEvaluator
         var destination = result.Value;
         if (input.Catalog is null && destination.Revision != input.Revision)
             return SelectionInput.Changed();
+        if (destination.Library?.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
+            input.Filters.Any(filter => input.Source is null || !filter.KeepUpdated))
+            return Error.Validation("Selection.CollectionRequired", "Add all matching games to a collection. Choose individual games for a library exception.");
         Library? sourceLibrary = null;
         if (input.Catalog?.Handpicks is { } picks)
         {
@@ -41,15 +46,13 @@ public sealed partial class LibraryDraftEvaluator
                 sourceLibrary.MaterializationRevision.ToString() != picks.Version)
                 return SelectionInput.Changed();
             var config = sourceLibrary.Configuration;
-            if (picks.Replace && (config.TitleSelectionMode != LibraryTitleSelectionMode.Builder || config.CollectionInputs().Length >= 500))
-                return Error.Validation("Selection.CannotReplace", "Choose a library with room to link a collection.");
             if (input.Add.Except(config.IncludeTitleIds).Any())
                 return SelectionInput.Changed();
             if (input.Add.Length == 0)
                 input = input with { Add = config.IncludeTitleIds.ToArray() };
         }
         var versions = await BrowseVersionsAsync(ct);
-        var observation = KeysetCursor.Fingerprint(destination.Revision, versions);
+        var observation = destination.Observation(versions);
         var resolution = input.Catalog is null
             ? await ResolveChangesAsync(input, destination, observation, ct)
             : await ResolveCatalogAsync(input, destination, ct);
@@ -95,7 +98,7 @@ public sealed partial class LibraryDraftEvaluator
         var impacted = input.Catalog is null ? ordered : write.Add;
         if (sourceLibrary is not null)
             targets.Add((sourceLibrary, false, true));
-        if (targets.Any(t => t.Source))
+        if (targets.Count > 0)
         {
             var dirty = (await catalog.GetPlatformIdsNeedingRebuildAsync(ct)).ToArray();
             if (dirty.Length > 0 && await context.Titles.AnyAsync(t => impacted.Contains(t.Id) && dirty.Contains(t.PlatformId), ct))
@@ -103,8 +106,7 @@ public sealed partial class LibraryDraftEvaluator
         }
         foreach (var (library, shelf, source) in targets)
         {
-            // A handpick is replaced by the same game through an unrated, unfiltered
-            // collection before the existing library limits run. Show the current outcomes.
+            // Copying titles never transfers the allowance or changes the library's draft.
             var impact = sourceLibrary is null
                 ? await SelectionImpactAsync(library, input, impacted, write, shelf, source, sourcePlan, ct)
                 : await SelectionImpactAsync(library, input with { IsCollection = false }, impacted,
@@ -121,7 +123,10 @@ public sealed partial class LibraryDraftEvaluator
             return SelectionInput.Changed();
 
         // Recompute this receipt at apply, including per-game outcomes, not just aggregate counts.
-        var key = KeysetCursor.Fingerprint("review.v3", input.ActorId, input.TargetId, input.IsCollection,
+        var notes = input.IsCollection && input.Catalog?.Create is null
+            ? await NoteObservationAsync(input.TargetId, ct)
+            : null;
+        var key = KeysetCursor.Fingerprint("review.v4", input.ActorId, input.TargetId, input.IsCollection, notes,
             observation, destination.Name, destination.Picked, destination.Excluded, destination.Automatic,
             input.Filters, input.Add, input.Remove, input.Except, input.Skip, input.Pin, input.Restore,
             destination.Behavior, destination.Rules, input.ReplaceGroups, input.Behavior, input.StopKey, input.Sync,
@@ -170,6 +175,18 @@ public sealed partial class LibraryDraftEvaluator
             input.Catalog is null ? null : CatalogSummary(destination, changes)), write, sourcePlan);
     }
 
+    // A changed private note should invalidate a pending collection edit, but
+    // must not affect a library publication or expire another audience's Live page.
+    private async Task<byte[]> NoteObservationAsync(int collectionId, CancellationToken ct)
+    {
+        var notes = context.CollectionItems.Where(i => i.CollectionId == collectionId && i.Note != null)
+            .OrderBy(i => i.TitleId).Select(i => new { i.TitleId, i.Note });
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await foreach (var row in notes.AsAsyncEnumerable().WithCancellation(ct))
+            hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(row));
+        return hash.GetHashAndReset();
+    }
+
     private async Task<List<(Library Library, bool Shelf, bool Source)>> AffectedAudiencesAsync(
         SelectionInput input, PickDestination destination, CancellationToken ct)
     {
@@ -211,18 +228,7 @@ public sealed partial class LibraryDraftEvaluator
             .Select(t => t.TitleId).ToArrayAsync(ct)).ToHashSet();
         var entering = write.Add.ToHashSet();
         var leaving = write.Remove.ToHashSet();
-        int shelfAdditions = shelf ? live.Count(entering.Contains) : 0;
-        int shelfRemovals = shelf ? live.Count(leaving.Contains) : 0;
-        if (!source)
-        {
-            var placement = selected.ToDictionary(id => id, id =>
-                !live.Contains(id) ? "OutsideLive" : leaving.Contains(id) ? "LeavingShelf" :
-                entering.Contains(id) ? "OnShelf" : "UnchangedShelf");
-            var summary = new GameSelectionAudience(IdCoder.Encode(library.Id), library.Name, true, shelfAdditions, false,
-                0, 0, 0, 0, OutcomeGroups(placement), null, shelfRemovals);
-            return new SelectionImpact(summary, placement,
-                KeysetCursor.Fingerprint(summary, library.MaterializationRevision, library.MaterializationGeneration, live.Order()));
-        }
+        int shelfAdditions = 0, shelfRemovals = 0;
         var saved = library.Configuration;
         var proposed = input.IsCollection ? saved : write.Apply(saved);
         // Project the new edge on this audience only. A new collection has no persisted ID yet.
@@ -237,6 +243,7 @@ public sealed partial class LibraryDraftEvaluator
         var include = new CollectionChange(input.TargetId, write.Add, true);
         var exclude = new CollectionChange(input.TargetId, write.Remove, false);
         var reasons = new Dictionary<int, string>();
+        var exceptions = new List<LibraryExceptionReview>();
         int gains = 0, losses = 0, gainsVsLive = 0, lossesVsLive = 0;
         var before = new HashSet<int>();
         await foreach (var batch in ReadPreviewBatchesAsync(saved, proposed, plan, plan, false, null, ct, selected))
@@ -244,18 +251,36 @@ public sealed partial class LibraryDraftEvaluator
             var games = await dataProvider.GetPreviewGamesAsync(batch.Select(r => r.Id).ToArray(), ct);
             var facts = batch.Select(t => t.Metadata with { Candidates = games.GetValueOrDefault(t.Id) ?? [] }).ToArray();
             var current = facts.Select(t => plan.Apply(t)).ToArray();
-            var next = !input.IsCollection ? current : facts.Select(t => plan.Apply(ChangeMembership(t,
+            var next = !input.IsCollection || !source ? current : facts.Select(t => plan.Apply(ChangeMembership(t,
                 entering.Contains(t.TitleId) ? include : leaving.Contains(t.TitleId) ? exclude : null))).ToArray();
             if (supplied is not null)
                 next = current.Select(t => supplied.Contains(t.TitleId) ? ChangeMembership(t, link) : t).ToArray();
             before.UnionWith(MaterializedLibraryProjectionBuilder.Build(library.Id, current, saved)
                 .Titles.Where(t => t.IsOwned).Select(t => t.TitleId));
-            var after = MaterializedLibraryProjectionBuilder.Build(library.Id, next, proposed)
-                .Titles.Where(t => t.IsOwned).Select(t => t.TitleId).ToHashSet();
-            foreach (var title in next)
+            var after = source
+                ? MaterializedLibraryProjectionBuilder.Build(library.Id, next, proposed)
+                    .Titles.Where(t => t.IsOwned).Select(t => t.TitleId).ToHashSet()
+                : before;
+            for (int index = 0; index < next.Length; index++)
             {
+                var title = next[index];
                 int id = title.TitleId;
+                if (!input.IsCollection && MaterializedLibraryProjectionBuilder.IsAllowance(id, proposed) &&
+                    !MaterializedLibraryProjectionBuilder.IsAllowance(id, saved))
+                    exceptions.Add(LibraryExceptionPublication.Describe(batch[index].Name, title, proposed));
                 bool was = before.Contains(id), now = after.Contains(id), published = live.Contains(id);
+                // The edit affects this draft. A source can grant access to the same
+                // game it adds to the shelf; a shelf-only edit cannot grant access.
+                if (shelf && entering.Contains(id) && now)
+                    shelfAdditions++;
+                if (shelf && leaving.Contains(id) && was)
+                    shelfRemovals++;
+                if (!source)
+                {
+                    reasons[id] = !now ? "OutsideDraft" : leaving.Contains(id) ? "LeavingShelf" :
+                        entering.Contains(id) ? "OnShelf" : "UnchangedShelf";
+                    continue;
+                }
                 if (now && !was)
                     gains++;
                 if (!now && was)
@@ -273,7 +298,8 @@ public sealed partial class LibraryDraftEvaluator
             return SelectionInput.Changed();
         var audience = new GameSelectionAudience(IdCoder.Encode(library.Id), library.Name, shelf,
             shelfAdditions, source, gains, losses, gainsVsLive, lossesVsLive, OutcomeGroups(reasons),
-            saved.ContentRatingPolicy.ToContract(), shelfRemovals);
+            saved.ContentRatingPolicy.ToContract(), shelfRemovals)
+        { Exceptions = exceptions };
         var signature = KeysetCursor.Fingerprint(audience, library.MaterializationRevision, library.MaterializationGeneration,
             plan.Inputs, live.Order(), before.Order(), reasons.OrderBy(r => r.Key));
         return new SelectionImpact(audience, reasons, signature);

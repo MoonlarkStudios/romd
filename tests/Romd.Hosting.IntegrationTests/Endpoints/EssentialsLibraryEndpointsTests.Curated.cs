@@ -146,7 +146,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         {
             using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest(name, configuration), json);
             var library = (await created.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
-            using var attach = await admin.PutAsJsonAsync($"/api/libraries/{library.Id}/attachments",
+            using var attach = await ReplaceAttachmentsAsync(admin, $"/api/libraries/{library.Id}",
                 new SetLibraryAttachmentsRequest([new LibraryAttachmentRequest(shelf.PublicId, true)]), json);
             attach.EnsureSuccessStatusCode();
             return library;
@@ -234,7 +234,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
             var extra = (await created.Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
             foreach (bool confirm in new[] { false, true })
             {
-                using var attached = await admin.PutAsJsonAsync($"/api/libraries/{extra.Id}/attachments",
+                using var attached = await ReplaceAttachmentsAsync(admin, $"/api/libraries/{extra.Id}",
                     new SetLibraryAttachmentsRequest([new LibraryAttachmentRequest(shelf.PublicId, false, confirm)]), json);
                 attached.StatusCode.ShouldBe(confirm ? HttpStatusCode.NoContent : HttpStatusCode.BadRequest,
                     await attached.Content.ReadAsStringAsync());
@@ -262,9 +262,9 @@ public sealed partial class EssentialsLibraryEndpointsTests
         (await Review(sync, "Leaving")).Items.Items.Single().Id.ShouldBe(eleven);
         (await Review(sync, "Arriving")).Items.Items.Single().Id.ShouldBe(last);
         var all = swap.Audiences.Single(a => a.Id == essentials.Id);
-        (all.DraftGains, all.DraftLosses, all.ShelfAdditions, all.ShelfRemovals).ShouldBe((1, 1, 0, 1));
+        (all.DraftGains, all.DraftLosses, all.ShelfAdditions, all.ShelfRemovals).ShouldBe((1, 1, 1, 1));
         var restricted = swap.Audiences.Single(a => a.Id == together.Id);
-        (restricted.DraftGains, restricted.DraftLosses, restricted.ShelfRemovals).ShouldBe((0, 1, 1));
+        (restricted.DraftGains, restricted.DraftLosses, restricted.ShelfAdditions, restricted.ShelfRemovals).ShouldBe((0, 1, 0, 1));
         restricted.Outcomes.ShouldContain(o => o.Reason == "ContentRating" && o.Count == 1);
         var shelfOnly = swap.Audiences.Single(a => a.Id == guests.Id);
         (shelfOnly.IsSource, shelfOnly.ShelfAdditions, shelfOnly.ShelfRemovals).ShouldBe((false, 1, 1));
@@ -285,8 +285,10 @@ public sealed partial class EssentialsLibraryEndpointsTests
             entry.RefreshState.ShouldBe("Pending");
             using var blocked = await admin.GetAsync($"/api/libraries/{together.Id}/publication/review");
             blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-            using var independent = await admin.GetAsync($"/api/libraries/{guests.Id}/publication/review");
-            independent.EnsureSuccessStatusCode();
+            using var shelfReview = await admin.GetAsync($"/api/libraries/{guests.Id}/publication/review");
+            shelfReview.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+            using var stillLive = await admin.GetAsync($"/api/libraries/{guests.Id}/preview/stats?view=Live");
+            stillLive.EnsureSuccessStatusCode();
             await using var scope = host.Services.CreateAsyncScope();
             var store = scope.ServiceProvider.GetRequiredService<ISmartCollectionRefreshStore>();
             var request = (await store.PendingAsync(DateTimeOffset.UtcNow, default)).Single(r => r.Id == shelf.Id);
@@ -350,7 +352,28 @@ public sealed partial class EssentialsLibraryEndpointsTests
             result.Single(i => i.TitleId == 11).FollowsRule.ShouldBeFalse();
         var stats = (await admin.GetFromJsonAsync<LibraryPreviewStats>($"/api/libraries/{together.Id}/preview/stats", json)).ShouldNotBeNull();
         stats.LiveCount.ShouldBe(10);
+        stats.Collections.ShouldHaveSingleItem().LiveCount.ShouldBe(10);
         stats.Draft!.VisibleCount.ShouldBe(keepBothChoices ? 10 : 9);
+        if (!keepBothChoices)
+        {
+            string pathToGuests = $"/api/libraries/{guests.Id}";
+            var shelfChange = (await admin.GetFromJsonAsync<LibraryPublicationReview>(
+                $"{pathToGuests}/publication/review", json)).ShouldNotBeNull();
+            shelfChange.AddedGames.ShouldBe(0);
+            shelfChange.RemovedGames.ShouldBe(0);
+            var changed = shelfChange.ShelfChanges.ShouldHaveSingleItem();
+            changed.LiveCount.ShouldBe(1);
+            changed.DraftCount.ShouldBe(1);
+            changed.ContentChanged.ShouldBeTrue();
+            async Task<string> LiveGame() => (await ReadPagesAsync<LibraryPreviewTitle>(admin,
+                $"{pathToGuests}/preview?collectionId={shelf.PublicId}", 1)).Single().Id;
+            (await LiveGame()).ShouldBe(eleven);
+            await Publish(guests);
+            (await LiveGame()).ShouldBe(last);
+            var untouched = (await admin.GetFromJsonAsync<LibraryPreviewStats>(
+                $"/api/libraries/{together.Id}/preview/stats?view=Live", json)).ShouldNotBeNull();
+            untouched.Collections.ShouldHaveSingleItem().LiveCount.ShouldBe(10);
+        }
         if (smart)
         {
             await check.Titles.Where(t => t.Id == 11 || t.Id == 68).ExecuteUpdateAsync(x =>

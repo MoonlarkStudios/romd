@@ -1,21 +1,111 @@
-.link {
-  padding: var(--mantine-spacing-sm);
-  border: 1px solid var(--mantine-color-default-border);
-  border-radius: var(--mantine-radius-md);
+.editor {
+  max-inline-size: 58rem;
+  inline-size: 100%;
+  margin-inline: auto;
+  min-width: 0;
 }
+
+.list {
+  min-width: 0;
+  padding: 0;
+  list-style: none;
+  margin: 0;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-lg);
+  background: var(--mantine-color-default);
+}
+
+.list > * + *, .members > * {
+  border-block-start: 1px solid var(--mantine-color-default-border);
+}
+
+.list > :first-child { border-start-start-radius: inherit; border-start-end-radius: inherit; }
+.list > :last-child { border-end-start-radius: inherit; border-end-end-radius: inherit; }
+
 .row {
   display: flex;
-  inline-size: 100%;
   align-items: center;
   gap: var(--mantine-spacing-sm);
-  padding-block: 0.3rem;
-  border-radius: var(--mantine-radius-sm);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  min-width: 0;
 }
-.row:hover { background-color: var(--mantine-color-default-hover); }
+
+.content, .option {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  gap: var(--mantine-spacing-sm);
+  text-align: start;
+  color: inherit;
+}
+
+.content > svg, .row > svg, .option > svg { flex-shrink: 0; }
+.option { cursor: pointer; padding-block: var(--mantine-spacing-sm); }
 .description { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.options { max-height: 14rem; overflow-y: auto; overflow-wrap: anywhere; }
-.stack { display: flex; align-items: center; justify-content: center; min-width: 3.5rem; }
-.stack img { width: 2rem; height: 2.75rem; border-radius: 0.24rem; object-fit: cover; border: 1px solid var(--mantine-color-body); }
-.stack img + img { margin-inline-start: -1.3rem; }
-.stack img:first-child:not(:last-child) { transform: rotate(-9deg); }
-.stack img:last-child:not(:first-child) { transform: rotate(8deg); }
+.description > * { display: block; }
+.icon { color: var(--mantine-primary-color-light-color); }
+.art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.25rem;
+  flex-shrink: 0;
+}
+
+.art img {
+  width: 2.2rem;
+  height: 2.85rem;
+  border-radius: var(--mantine-radius-xs);
+  object-fit: cover;
+  border: 1px solid var(--mantine-color-default);
+}
+
+.art img + img { margin-inline-start: -1.85rem; }
+.art img:first-child:not(:last-child) { transform: rotate(-8deg); }
+.art img:last-child:not(:first-child) { transform: rotate(7deg); }
+.art > svg { color: var(--mantine-color-dimmed); }
+
+.members { padding-inline-start: var(--mantine-spacing-xl); }
+.link {
+  width: 100%;
+  text-decoration: none;
+  color: inherit;
+  text-align: start;
+}
+
+.link:hover, .choice:hover, .expand:hover { background: var(--mantine-color-default-hover); }
+.choice { padding-block: 0; }
+.choice[data-chosen] { background: var(--mantine-primary-color-light); }
+
+.options {
+  max-block-size: min(48dvh, 30rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.display { max-inline-size: 12.5rem; }
+.summary {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--mantine-color-body);
+  border-top: 1px solid var(--mantine-color-default-border);
+  padding-block: var(--mantine-spacing-sm);
+}
+
+@media (max-width: 38em) {
+  .row { padding-inline: var(--mantine-spacing-sm); gap: var(--mantine-spacing-xs); }
+  .member { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .member .display { grid-column: 1 / -1; grid-row: 2; inline-size: 100%; max-inline-size: none; }
+  .member .art { width: 2.25rem; }
+  .member .content:only-child { grid-column: 1 / -1; }
+  .member > button { min-height: 2.25rem; }
+  .member > .description { grid-column: 1 / -1; }
+  .members { padding-inline-start: var(--mantine-spacing-sm); }
+  .picker { display: flex; flex-direction: column; block-size: 100dvh; }
+  .pickerFrame, .pickerBody { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
+  .picker > .pickerFrame { padding-bottom: max(var(--mantine-spacing-md), env(safe-area-inset-bottom)); }
+  .pickerBody > * { flex-shrink: 0; }
+  .pickerBody .options { min-block-size: 7rem; flex: 1; max-block-size: none; }
+}

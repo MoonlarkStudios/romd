@@ -63,20 +63,23 @@ public sealed partial class EssentialsLibraryEndpointsTests
         }
 
         var original = await Evaluate(config, revision);
-        original.MatchingCount.ShouldBe(16);
+        original.MatchingCount.ShouldBe(17);
         original.EligibleByCollection.ShouldNotBeNull()[Shelves[0].PublicId].ShouldBe(8);
         original.EligibleByCollection[Shelves[1].PublicId].ShouldBe(9);
         var picks = config with { SourceCollectionIds = [] };
         var alone = await Evaluate(picks, revision);
-        alone.MatchingCount.ShouldBe(1);
-        alone.Page.Items.Single(t => t.IsEligible).Id.ShouldBe(IdCoder.Encode(35));
-        alone.Page.Items.Single(t => t.Id == IdCoder.Encode(68)).Reason.ShouldBe("ContentRating");
+        alone.MatchingCount.ShouldBe(2);
+        var allowed = alone.Page.Items.Single(t => t.Id == IdCoder.Encode(68));
+        allowed.Reason.ShouldBeNull();
+        allowed.AudienceBlocks.ShouldContain("ContentRating");
         var broad = picks with { IncludeAllTrackedGames = true, AllowedSystemKeys = ["snes"], IncludeUntrackedTitles = true };
         var result = await Evaluate(broad, revision);
-        result.MatchingCount.ShouldBe(32);
-        result.VisibleOwnedCount.ShouldBe(32);
-        result.PlayableCount.ShouldBe(32);
-        result.Page.Items.Single(t => t.Id == IdCoder.Encode(35)).Reason.ShouldBe("SystemScope");
+        result.MatchingCount.ShouldBe(34);
+        result.VisibleOwnedCount.ShouldBe(34);
+        result.PlayableCount.ShouldBe(34);
+        var outsideSystem = result.Page.Items.Single(t => t.Id == IdCoder.Encode(35));
+        outsideSystem.Reason.ShouldBeNull();
+        outsideSystem.AudienceBlocks.ShouldContain("SystemScope");
         result.Page.Items.Single(t => t.Id == IdCoder.Encode(7)).FromAllTrackedGames.ShouldBeFalse();
         result.Page.Items.Single(t => t.Id == IdCoder.Encode(9)).Reason.ShouldBe("ManualExclude");
 
@@ -113,10 +116,10 @@ public sealed partial class EssentialsLibraryEndpointsTests
         await db.SaveChangesAsync();
         var latest = (await admin.GetFromJsonAsync<Library>(path + "/setup", json)).ShouldNotBeNull();
         var tracked = await Evaluate(broad, latest.Revision.ShouldNotBeNull());
-        tracked.MatchingCount.ShouldBe(33);
+        tracked.MatchingCount.ShouldBe(35);
         tracked.Page.Items.Single(t => t.Id == IdCoder.Encode(7)).FromAllTrackedGames.ShouldBeTrue();
         var empty = await Evaluate(broad with { IncludeAllTrackedGames = false }, latest.Revision);
-        empty.MatchingCount.ShouldBe(0);
+        empty.MatchingCount.ShouldBe(2);
     }
 
     [Fact]
@@ -203,7 +206,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Shelf only",
             new LibraryConfiguration { TitleSelectionMode = LibraryTitleSelectionMode.IncludeOnly }), json);
         var display = (await created.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
-        using var attach = await admin.PutAsJsonAsync($"/api/libraries/{display.Id}/attachments",
+        using var attach = await ReplaceAttachmentsAsync(admin, $"/api/libraries/{display.Id}",
             new SetLibraryAttachmentsRequest([new LibraryAttachmentRequest(night.PublicId, false)]), json);
         attach.EnsureSuccessStatusCode();
         string path = $"/api/collections/{night.PublicId}/picks";
@@ -222,7 +225,9 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var placement = review.Audiences.Single(x => x.Id == display.Id);
         placement.IsSource.ShouldBeFalse();
         placement.IsShelf.ShouldBeTrue();
-        placement.Outcomes.Single().Reason.ShouldBe("OutsideLive");
+        audience.ShelfAdditions.ShouldBe(57);
+        placement.ShelfAdditions.ShouldBe(0);
+        placement.Outcomes.Single().Reason.ShouldBe("OutsideDraft");
         placement.Outcomes.Single().Count.ShouldBe(57);
         var save = new ApplyGameSelectionRequest(selection, review.ReviewKey.ShouldNotBeNull());
         using var other = host.CreateClient().WithTestUser(Guid.NewGuid(), "other@localhost", [RomdRoleType.Admin]);

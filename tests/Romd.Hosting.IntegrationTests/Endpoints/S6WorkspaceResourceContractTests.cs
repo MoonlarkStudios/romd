@@ -354,8 +354,13 @@ public sealed class S6WorkspaceResourceContractTests(IntegrationTestFixture fixt
         child.RootElement.GetProperty("id").GetString().ShouldBe(childId);
         string childPath = $"/api/libraries/{childId}";
         var collection = await SeedCollectionAsync(1);
-        using var attached = await client.PutAsJsonAsync($"/api/libraries/{parentId}/attachments",
-            new { collections = new[] { new { collection.CollectionId, isFeatured = true } } });
+        using var setup = await client.GetAsync($"/api/libraries/{parentId}/setup");
+        using var placement = new HttpRequestMessage(HttpMethod.Put, $"/api/libraries/{parentId}/attachments")
+        {
+            Content = JsonContent.Create(new { collections = new[] { new { collection.CollectionId, isFeatured = true } } })
+        };
+        placement.Headers.IfMatch.Add(setup.EnsureSuccessStatusCode().Headers.ETag.ShouldNotBeNull());
+        using var attached = await client.SendAsync(placement);
         attached.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         using var shelves = JsonDocument.Parse(await client.GetStringAsync($"{childPath}/attachments"));
         var shelf = shelves.RootElement.EnumerateArray().Single();

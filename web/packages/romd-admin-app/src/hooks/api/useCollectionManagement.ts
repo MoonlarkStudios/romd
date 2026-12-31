@@ -13,9 +13,10 @@ import {
   deleteCollection,
   deleteCollectionItem,
   getCollection,
+  getCollectionItem,
   listCollectionItems,
   listCollections,
-  replaceCollectionItemOrder,
+  moveCollectionItem,
   updateCollection,
   updateCollectionItemNote,
 } from '@romd/admin-api-client';
@@ -25,40 +26,19 @@ import { invalidateLibraries } from './useLibraryManagement';
 
 export type CollectionDetailView = Omit<CollectionDetail, 'items'> & {
   items: CollectionDetail['items']['items'];
+  nextCursor?: string | null;
 };
 
-export async function normalizeCollectionDetail(
-  detail: CollectionDetail,
-): Promise<CollectionDetailView> {
-  const items = await collectPages(async (cursor) => {
-    const response = await listCollectionItems({
-      path: {
-        collectionId: detail.id,
-      },
-      query: {
-        cursor,
-        limit: 100,
-      },
-    });
-    if (response.error || !response.data)
-      throw new ApiClientError('Could not load every collection member', response.response?.status);
-    return response.data;
-  }, detail.items);
-  return {
-    ...detail,
-    items,
-  };
-}
-
-export async function loadCollectionDetail(collectionId: string): Promise<CollectionDetailView> {
+async function fetchCollection(collectionId: string, signal?: AbortSignal) {
   const response = await getCollection({
+    signal,
     path: {
       collectionId,
     },
   });
   if (response.error || !response.data)
     throw new ApiClientError('Failed to fetch collection', response.response?.status);
-  return normalizeCollectionDetail(response.data);
+  return response.data;
 }
 
 export const collectionKeys = {
@@ -133,14 +113,81 @@ export function useCollections(systemKey?: string, enabled = true) {
 export function useCollection(collectionId: string | null) {
   return useQuery({
     queryKey: collectionKeys.detail(collectionId ?? ''),
-    queryFn: async () => {
+    queryFn: async ({ signal }): Promise<CollectionDetailView> => {
       if (!collectionId) {
         throw new ApiClientError('Collection ID is required');
       }
 
-      return loadCollectionDetail(collectionId);
+      const detail = await fetchCollection(collectionId, signal);
+      return {
+        ...detail,
+        items: detail.items.items,
+        nextCursor: detail.items.hasNextPage ? detail.items.nextCursor : undefined,
+      };
     },
     enabled: collectionId !== null,
+  });
+}
+
+export function useMemberPage(
+  collectionId: string,
+  search: string,
+  cursor?: string,
+  automatic?: boolean,
+) {
+  const term = search.trim();
+  return useQuery({
+    queryKey: [
+      ...collectionKeys.detail(collectionId),
+      'members',
+      term,
+      cursor,
+      automatic,
+    ],
+    enabled: !!collectionId && (!!cursor || !!term || automatic !== undefined),
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const result = await listCollectionItems({
+        signal,
+        path: {
+          collectionId,
+        },
+        query: {
+          cursor,
+          search: term || undefined,
+          automatic,
+          limit: 50,
+        },
+      });
+      if (result.error || !result.data)
+        throw new ApiClientError('Could not load these games.', result.response?.status);
+      return result.data;
+    },
+  });
+}
+
+export function useCollectionMember(collectionId: string, titleId?: string | null) {
+  return useQuery({
+    queryKey: [
+      ...collectionKeys.detail(collectionId),
+      'member',
+      titleId,
+    ],
+    enabled: !!titleId,
+    queryFn: async ({ signal }) => {
+      if (!titleId) throw new ApiClientError('A game is required.');
+      const result = await getCollectionItem({
+        path: {
+          collectionId,
+          titleId,
+        },
+        signal,
+      });
+      if (result.response?.status === 404) return null;
+      if (result.error || !result.data)
+        throw new ApiClientError('Could not load this game.', result.response?.status);
+      return result.data;
+    },
   });
 }
 
@@ -234,28 +281,21 @@ export function useDeleteCollection() {
   });
 }
 
-/**
- * The accepted wire response determines write success. Hydration must finish before
- * replacing the complete local detail view, and its failure belongs to the read query.
- */
+// A committed edit remains successful even if reloading the open page fails.
+// Prefix invalidation refreshes only active pages, never every member.
 function useItemMutation<
   TVars extends {
     collectionId: string;
   },
->(mutationFn: (vars: TVars) => Promise<CollectionDetail>) {
+  TResult,
+>(mutationFn: (vars: TVars) => Promise<TResult>) {
   const queryClient = useQueryClient();
-
   return useMutation({
     mutationFn,
-    onSuccess: async (detail, vars) => {
-      try {
-        const complete = await normalizeCollectionDetail(detail);
-        queryClient.setQueryData(collectionKeys.detail(vars.collectionId), complete);
-      } catch {
-        void queryClient.invalidateQueries({
-          queryKey: collectionKeys.detail(vars.collectionId),
-        });
-      }
+    onSuccess: (_result, { collectionId }) => {
+      void queryClient.invalidateQueries({
+        queryKey: collectionKeys.detail(collectionId),
+      });
       void queryClient.invalidateQueries({
         queryKey: collectionKeys.lists(),
       });
@@ -264,11 +304,38 @@ function useItemMutation<
   });
 }
 
-export function useAddCollectionItem() {
-  const queryClient = useQueryClient();
+export function useMoveCollectionItem() {
+  return useItemMutation(
+    async ({
+      collectionId,
+      titleId,
+      position,
+    }: {
+      collectionId: string;
+      titleId: string;
+      position: number;
+    }) => {
+      const result = await moveCollectionItem({
+        path: {
+          collectionId,
+          titleId,
+        },
+        body: {
+          position,
+        },
+      });
+      if (result.error)
+        throw new ApiClientError(
+          getApiErrorMessage(result.error, 'Could not move this game.'),
+          result.response?.status,
+        );
+    },
+  );
+}
 
-  return useMutation({
-    mutationFn: async ({
+export function useAddCollectionItem() {
+  return useItemMutation(
+    async ({
       collectionId,
       request,
     }: {
@@ -290,23 +357,7 @@ export function useAddCollectionItem() {
 
       return response.data as CollectionItem;
     },
-    onSuccess: async (_item, { collectionId }) => {
-      try {
-        const detail = await loadCollectionDetail(collectionId);
-        queryClient.setQueryData(collectionKeys.detail(collectionId), detail);
-      } catch {
-        // The membership is committed. Let the parent query report a refresh failure
-        // without treating the accepted POST as a write that should be retried.
-        void queryClient.invalidateQueries({
-          queryKey: collectionKeys.detail(collectionId),
-        });
-      }
-      void queryClient.invalidateQueries({
-        queryKey: collectionKeys.lists(),
-      });
-      void invalidateLibraries(queryClient);
-    },
-  });
+  );
 }
 
 export function useRemoveCollectionItem() {
@@ -321,30 +372,6 @@ export function useRemoveCollectionItem() {
       if (response.error) {
         throw new ApiClientError(
           getApiErrorMessage(response.error, 'Failed to remove title from collection'),
-          response.response?.status,
-        );
-      }
-
-      if (!response.data) throw new ApiClientError('The collection response was empty');
-      return response.data;
-    },
-  );
-}
-
-export function useReorderCollectionItems() {
-  return useItemMutation(
-    async ({ collectionId, titleIds }: { collectionId: string; titleIds: string[] }) => {
-      const response = await replaceCollectionItemOrder({
-        path: {
-          collectionId,
-        },
-        body: {
-          titleIds,
-        },
-      });
-      if (response.error) {
-        throw new ApiClientError(
-          getApiErrorMessage(response.error, 'Failed to reorder collection'),
           response.response?.status,
         );
       }

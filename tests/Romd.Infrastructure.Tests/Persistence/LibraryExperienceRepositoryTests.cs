@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using OpenIddict.EntityFrameworkCore;
 using Romd.Admin.Application.Libraries.Commands.SetLibraryAttachments;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryExperience;
+using Romd.Application.Common.Concurrency;
 using Romd.Application.Common.Ids;
 using Romd.Application.Common.Pagination;
 using Romd.Consumer.Application.Browse;
@@ -41,6 +42,8 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         await SetAsync(seed.First, [(seed.Collection, false)]);
         await SetAsync(seed.Second, [(seed.Collection, true)]);
         await using var context = CreateContext();
+        await PublishSeedAsync(context, seed.First);
+        await PublishSeedAsync(context, seed.Second);
         var repository = new LibraryExperienceRepository(context);
         var first = await repository.GetAttachmentsAsync(seed.First, default);
         first.Single().VisibleCount.ShouldBe(1);
@@ -71,17 +74,22 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Detach_RemovesConsumerVisibilityWithoutDeletingSharedCuration()
+    public async Task Detach_PreservesLiveShelfUntilPublicationAndKeepsSharedCuration()
     {
         var seed = await SeedAsync();
         await SetAsync(seed.First, [(seed.Collection, true)]);
         await SetAsync(seed.Second, [(seed.Collection, true)]);
-        await SetAsync(seed.First, []);
         await using var context = CreateContext();
+        await PublishSeedAsync(context, seed.First);
+        await PublishSeedAsync(context, seed.Second);
+        await SetAsync(seed.First, []);
         (await context.Collections.CountAsync()).ShouldBe(1);
         (await context.CollectionItems.CountAsync()).ShouldBe(2);
         (await context.LibraryCollections.CountAsync()).ShouldBe(1);
         var consumer = new CollectionRepository(context, new ConsumerReleaseSelector());
+        (await consumer.GetCollectionByIdAsync(new ConsumerLibraryScope(seed.User), seed.Collection))
+            .ShouldBeOfType<ConsumerLibraryReadResult<ConsumerCollectionReadModel>.Found>().Value.ItemCount.ShouldBe(1);
+        await PublishSeedAsync(context, seed.First);
         (await consumer.GetCollectionByIdAsync(new ConsumerLibraryScope(seed.User), seed.Collection))
             .ShouldBeOfType<ConsumerLibraryReadResult<ConsumerCollectionReadModel>.ItemNotFound>();
         var pages = LivePreviewPages(context);
@@ -98,7 +106,8 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         {
             await using var context = CreateContext();
             var handler = new SetLibraryAttachmentsCommandHandler(new LibraryExperienceRepository(context), new EfUnitOfWork(context), Microsoft.Extensions.Logging.Abstractions.NullLogger<SetLibraryAttachmentsCommandHandler>.Instance);
-            (await handler.HandleAsync(new(seed.First, invalid))).IsError.ShouldBeTrue();
+            var condition = await SetupConditionAsync(context, seed.First);
+            (await handler.HandleAsync(new(seed.First, invalid, condition))).FirstError.Type.ShouldBe(ErrorOr.ErrorType.Validation);
         }
         await using var read = CreateContext();
         (await read.LibraryCollections.SingleAsync()).CollectionId.ShouldBe(seed.Collection);
@@ -122,6 +131,7 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         var seed = await SeedAsync();
         await SetAsync(seed.Second, [(seed.Collection, true)]);
         await using var context = CreateContext();
+        await PublishSeedAsync(context, seed.Second);
         await context.Libraries.Where(l => l.Id == seed.Second).ExecuteUpdateAsync(s => s.SetProperty(l => l.NeedsMaterialization, true));
         var pages = LivePreviewPages(context);
         var query = new GetLibraryPreviewQuery(seed.Second, seed.Collection, Limit: 1);
@@ -140,6 +150,7 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         var seed = await SeedAsync();
         await SetAsync(seed.Second, [(seed.Collection, true)]);
         await using var context = CreateContext();
+        await PublishSeedAsync(context, seed.Second);
         var titles = await context.Titles.ToDictionaryAsync(title => title.Name);
         int firstTitle = titles["First Game"].Id;
         int secondTitle = titles["Second Game"].Id;
@@ -355,11 +366,33 @@ public sealed partial class LibraryExperienceRepositoryTests : IAsyncLifetime
         return provider;
     }
 
+    // Republish the fixture's game selection unchanged through the real activation transaction.
+    private static async Task PublishSeedAsync(RomdDbContext context, int libraryId)
+    {
+        var repository = new LibraryRepository(context);
+        var library = (await repository.GetByIdAsync(libraryId)).ShouldNotBeNull();
+        var titles = await context.MaterializedLibraryTitles.Where(t => t.LibraryId == libraryId)
+            .Select(t => new MaterializedLibraryTitle(t.LibraryId, t.TitleId, t.PlatformId, t.Genre, t.IsVisible,
+                t.IsOwned, t.IsPlayable, t.EligibleReleaseCount, t.PlayableReleaseCount, t.ExposedReleaseCount,
+                LibraryTitleAvailability.Playable)).ToArrayAsync();
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        (await repository.StageMaterializedProjectionsAndActivateAsync(
+            libraryId, new(titles, []), titles.Length, library.MaterializationRevision)).ShouldBeTrue();
+        await transaction.CommitAsync();
+    }
+
+    private static async Task<RevisionPrecondition> SetupConditionAsync(RomdDbContext db, int libraryId)
+    {
+        var revision = await db.Libraries.Where(l => l.Id == libraryId).Select(l => l.MaterializationRevision).SingleAsync();
+        return RevisionPrecondition.For(revision.ToString());
+    }
+
     private async Task SetAsync(int libraryId, IReadOnlyList<(int, bool)> items)
     {
         await using var context = CreateContext();
         var handler = new SetLibraryAttachmentsCommandHandler(new LibraryExperienceRepository(context), new EfUnitOfWork(context), Microsoft.Extensions.Logging.Abstractions.NullLogger<SetLibraryAttachmentsCommandHandler>.Instance);
-        var result = await handler.HandleAsync(new(libraryId, items));
+        var condition = await SetupConditionAsync(context, libraryId);
+        var result = await handler.HandleAsync(new(libraryId, items, condition));
         result.IsError.ShouldBeFalse();
     }
 

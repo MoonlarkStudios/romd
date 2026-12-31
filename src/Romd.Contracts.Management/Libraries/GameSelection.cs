@@ -49,7 +49,10 @@ public sealed record GameSelectionOutcome(string Reason, int Count);
 
 public sealed record GameSelectionAudience(string Id, string Name, bool IsShelf, int ShelfAdditions, bool IsSource,
     int DraftGains, int DraftLosses, int GainsVsLive, int LossesVsLive, IReadOnlyList<GameSelectionOutcome> Outcomes,
-    ContentRatingPolicy? Ratings, int ShelfRemovals = 0);
+    ContentRatingPolicy? Ratings, int ShelfRemovals = 0)
+{
+    public IReadOnlyList<LibraryExceptionReview> Exceptions { get; init; } = [];
+}
 
 public sealed record GameSelectionItem(string Id, string Name, SystemSummary System, string? CoverUrl,
     bool Removing, bool Matched, string? Reason, string? RuleAction = null);

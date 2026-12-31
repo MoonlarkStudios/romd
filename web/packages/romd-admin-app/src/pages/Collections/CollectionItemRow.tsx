@@ -1,225 +1,365 @@
 import {
   ActionIcon,
-  Box,
   Button,
   Group,
-  Paper,
-  Popover,
+  Modal,
+  NumberInput,
   Stack,
   Text,
   Textarea,
   Tooltip,
 } from '@mantine/core';
 import type { CollectionItem } from '@romd/admin-api-client';
-import { IconArrowDown, IconArrowUp, IconNote, IconTrash } from '@tabler/icons-react';
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconNote,
+  IconPin,
+  IconSortAscendingNumbers,
+  IconTrash,
+} from '@tabler/icons-react';
 import { useState } from 'react';
+import { Link, useLocation } from 'react-router';
 import { GameCover } from '../../components/GameCover';
+import { titleSectionPath } from '../../components/Title/titleSections';
+import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
+import { useUpdateCollectionItemNote } from '../../hooks/api/useCollectionManagement';
+import { rememberCatalogPosition } from '../Catalog/catalogNavigation';
 import { GameExplanation } from '../Libraries/GameExplanation';
+import classes from './Collections.module.css';
+import type { Decision } from './MemberDecision';
 
-interface CollectionItemRowProps {
-  explainIn?: string;
+export function MemberNote({
+  collectionId,
+  item,
+  close,
+}: {
+  collectionId: string;
   item: CollectionItem;
+  close: () => void;
+}) {
+  const [note, setNote] = useState(item.note ?? '');
+  const save = useUpdateCollectionItemNote();
+  return (
+    <Modal
+      opened
+      centered
+      title={item.titleName}
+      onClose={() => {
+        if (!save.isPending) close();
+      }}
+    >
+      <Stack gap="sm">
+        <Textarea
+          label="Note"
+          description="Private to the admin workspace. It won’t pin this game. If the game leaves the collection, its note goes with it."
+          disabled={save.isPending}
+          error={save.error?.message}
+          autosize
+          minRows={3}
+          maxRows={8}
+          maxLength={500}
+          value={note}
+          onChange={(e) => setNote(e.currentTarget.value)}
+          data-autofocus
+        />
+        <Group justify="flex-end">
+          <Button
+            variant="subtle"
+            disabled={save.isPending}
+            onClick={close}
+          >
+            Cancel
+          </Button>
+          <Button
+            {...workspaceActionProps}
+            loading={save.isPending}
+            onClick={() =>
+              save.mutate(
+                {
+                  collectionId,
+                  titleId: item.titleId,
+                  note: note.trim() || null,
+                },
+                {
+                  onSuccess: close,
+                },
+              )
+            }
+          >
+            Save
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
+type MemberProps = {
+  item: CollectionItem;
+  collectionId: string;
+  systemName: string;
   index: number;
   total: number;
   canEdit: boolean;
+  canReview: boolean;
+  managed: boolean;
   busy: boolean;
-  onMove: (index: number, direction: -1 | 1) => void;
-  onRemove: (titleId: string) => void;
-  onSaveNote: (note: string | null) => Promise<unknown>;
-}
+  arranging: boolean;
+  onMove: (item: CollectionItem, position: number) => Promise<void>;
+  decide: (decision: Decision) => void;
+};
 
 export function CollectionItemRow({
   item,
-  explainIn,
+  collectionId,
+  systemName,
   index,
   total,
   canEdit,
+  canReview,
+  managed,
   busy,
+  arranging,
   onMove,
-  onRemove,
-  onSaveNote,
-}: CollectionItemRowProps) {
+  decide,
+}: MemberProps) {
   const [noteOpen, setNoteOpen] = useState(false);
-  const [noteDraft, setNoteDraft] = useState(item.note ?? '');
-  const [noteError, setNoteError] = useState<string>();
-  const [savingNote, setSavingNote] = useState(false);
-
-  const handleSaveNote = async () => {
-    setNoteError(undefined);
-    setSavingNote(true);
-    try {
-      await onSaveNote(noteDraft.trim() || null);
-      setNoteOpen(false);
-    } catch (error) {
-      setNoteError(error instanceof Error ? error.message : 'Failed to save the note.');
-    } finally {
-      setSavingNote(false);
-    }
-  };
-
+  const [position, setPosition] = useState<number | string>();
+  const [moveError, setMoveError] = useState<string>();
+  const location = useLocation();
+  const name = item.titleName;
   return (
-    <Paper
-      withBorder
-      p="xs"
-    >
-      <Group
-        gap="sm"
-        wrap="nowrap"
+    <li className={classes.member}>
+      <Text
+        size="sm"
+        c="dimmed"
+        className={classes.rank}
       >
+        {index + 1}
+      </Text>
+      <GameCover url={item.posterUrl} />
+      <div className={classes.memberName}>
         <Text
+          component={Link}
+          to={titleSectionPath(item.titleId)}
           size="sm"
-          c="dimmed"
-          w={20}
-          ta="center"
-          style={{
-            fontVariantNumeric: 'tabular-nums',
-          }}
+          fw={600}
+          onClick={(event) => rememberCatalogPosition(location.pathname + location.search, event)}
         >
-          {index + 1}
+          {name}
         </Text>
-
-        <GameCover url={item.posterUrl} />
-
-        <Box
-          style={{
-            flex: 1,
-            minWidth: 0,
-          }}
-        >
+        <Group gap="xs">
           <Text
-            size="sm"
-            fw={500}
-            lineClamp={2}
+            size="xs"
+            c="dimmed"
           >
-            {item.titleName}
+            {systemName}
+            {!managed && (item.isAutomatic ? ' · Automatic' : ' · Handpicked')}
           </Text>
-          {explainIn && (
+          {canReview && (
             <GameExplanation
               compact
               collection
-              targetId={explainIn}
+              targetId={collectionId}
               gameId={item.titleId}
-              name={item.titleName}
+              name={name}
             />
           )}
-          {item.note && (
-            <Text
-              size="xs"
-              c="dimmed"
-              lineClamp={1}
-            >
-              {item.note}
-            </Text>
-          )}
-        </Box>
-
-        {canEdit && (
-          <Group
-            gap={2}
-            wrap="nowrap"
+        </Group>
+        {item.note && (
+          <Text
+            size="xs"
+            c="dimmed"
+            lineClamp={1}
           >
-            <Tooltip label="Move up">
+            {item.note}
+          </Text>
+        )}
+      </div>
+      {canEdit && (
+        <Group
+          gap={4}
+          className={classes.memberActions}
+        >
+          {arranging ? (
+            <>
               <ActionIcon
                 variant="subtle"
                 color="gray"
-                disabled={index === 0 || busy}
-                aria-label={`Move ${item.titleName} up`}
-                onClick={() => onMove(index, -1)}
+                size="lg"
+                disabled={index <= 0 || busy}
+                aria-label={`Move ${name} up`}
+                onClick={() => void onMove(item, index).catch(() => undefined)}
               >
-                <IconArrowUp size={16} />
+                <IconArrowUp size={17} />
               </ActionIcon>
-            </Tooltip>
-            <Tooltip label="Move down">
               <ActionIcon
                 variant="subtle"
                 color="gray"
-                disabled={index === total - 1 || busy}
-                aria-label={`Move ${item.titleName} down`}
-                onClick={() => onMove(index, 1)}
+                size="lg"
+                disabled={index + 1 >= total || busy}
+                aria-label={`Move ${name} down`}
+                onClick={() => void onMove(item, index + 2).catch(() => undefined)}
               >
-                <IconArrowDown size={16} />
+                <IconArrowDown size={17} />
               </ActionIcon>
-            </Tooltip>
-
-            <Popover
-              opened={noteOpen}
-              onChange={setNoteOpen}
-              closeOnClickOutside={!savingNote}
-              closeOnEscape={!savingNote}
-              width={280}
-              position="bottom-end"
-              withArrow
-            >
-              <Popover.Target>
-                <Tooltip label={item.note ? 'Edit note' : 'Add note'}>
-                  <ActionIcon
-                    id={`note-${item.titleId}`}
-                    aria-label={`Edit note for ${item.titleName}`}
-                    disabled={busy}
-                    variant="subtle"
-                    color={item.note ? 'blue' : 'gray'}
-                    onClick={() => {
-                      setNoteError(undefined);
-                      setNoteDraft(item.note ?? '');
-                      setNoteOpen(true);
+              <Button
+                variant="light"
+                {...workspaceActionProps}
+                disabled={busy}
+                aria-label={`Move ${name} to position`}
+                leftSection={<IconSortAscendingNumbers size={16} />}
+                onClick={() => {
+                  setMoveError(undefined);
+                  setPosition(index + 1);
+                }}
+              >
+                Move to…
+              </Button>
+              {position !== undefined && (
+                <Modal
+                  opened
+                  onClose={() => {
+                    if (!busy) setPosition(undefined);
+                  }}
+                  centered
+                  title={`Move ${name}`}
+                >
+                  <form
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      if (
+                        typeof position !== 'number' ||
+                        !Number.isInteger(position) ||
+                        position < 1 ||
+                        position > total
+                      ) {
+                        setMoveError(`Choose a position from 1 to ${total}.`);
+                        return;
+                      }
+                      try {
+                        await onMove(item, position);
+                        setPosition(undefined);
+                      } catch (e) {
+                        setMoveError(e instanceof Error ? e.message : 'Could not move this game.');
+                      }
                     }}
                   >
-                    <IconNote size={16} />
+                    <Stack>
+                      <NumberInput
+                        data-autofocus
+                        label="Move to position"
+                        description={`Choose 1–${total.toLocaleString()} in the full collection.`}
+                        min={1}
+                        max={total}
+                        allowDecimal={false}
+                        value={position ?? ''}
+                        disabled={busy}
+                        error={moveError}
+                        onChange={setPosition}
+                        onFocus={(event) => event.currentTarget.select()}
+                      />
+                      <Group justify="flex-end">
+                        <Button
+                          variant="subtle"
+                          disabled={busy}
+                          onClick={() => setPosition(undefined)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          {...workspaceActionProps}
+                          loading={busy}
+                          type="submit"
+                        >
+                          Move game
+                        </Button>
+                      </Group>
+                    </Stack>
+                  </form>
+                </Modal>
+              )}
+            </>
+          ) : (
+            <>
+              {item.isAutomatic && canReview && (
+                <Button
+                  size="compact-sm"
+                  variant="subtle"
+                  {...workspaceActionProps}
+                  leftSection={<IconPin size={15} />}
+                  aria-label={`Pin ${name}`}
+                  disabled={busy}
+                  onClick={() =>
+                    decide({
+                      item,
+                      action: 'Pin',
+                    })
+                  }
+                >
+                  Pin
+                </Button>
+              )}
+              <Tooltip label={item.note ? 'Edit note' : 'Add note'}>
+                <ActionIcon
+                  id={`note-${item.titleId}`}
+                  size="lg"
+                  variant="subtle"
+                  color={item.note ? 'teal' : 'gray'}
+                  aria-label={`Edit note for ${name}`}
+                  disabled={busy}
+                  onClick={() => setNoteOpen(true)}
+                >
+                  <IconNote size={18} />
+                </ActionIcon>
+              </Tooltip>
+              {noteOpen && (
+                <MemberNote
+                  collectionId={collectionId}
+                  item={item}
+                  close={() => setNoteOpen(false)}
+                />
+              )}
+              {item.isAutomatic ? (
+                <Button
+                  variant="subtle"
+                  size="compact-sm"
+                  color="gray"
+                  disabled={busy}
+                  aria-label={`Skip ${name}`}
+                  onClick={() =>
+                    decide({
+                      item,
+                      action: 'Skip',
+                    })
+                  }
+                >
+                  Skip
+                </Button>
+              ) : (
+                <Tooltip label="Remove from collection">
+                  <ActionIcon
+                    size="lg"
+                    variant="subtle"
+                    color="gray"
+                    disabled={busy}
+                    aria-label={`Remove ${name}`}
+                    onClick={() =>
+                      decide({
+                        item,
+                        action: 'Remove',
+                      })
+                    }
+                  >
+                    <IconTrash size={17} />
                   </ActionIcon>
                 </Tooltip>
-              </Popover.Target>
-              <Popover.Dropdown>
-                <Stack gap="xs">
-                  <Textarea
-                    label="Note"
-                    disabled={savingNote}
-                    error={noteError}
-                    autosize
-                    minRows={2}
-                    maxRows={5}
-                    value={noteDraft}
-                    onChange={(e) => setNoteDraft(e.currentTarget.value)}
-                    data-autofocus
-                  />
-                  <Group
-                    gap="xs"
-                    justify="flex-end"
-                  >
-                    <Button
-                      variant="subtle"
-                      size="xs"
-                      disabled={savingNote}
-                      onClick={() => setNoteOpen(false)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      size="xs"
-                      disabled={busy}
-                      loading={savingNote}
-                      onClick={handleSaveNote}
-                    >
-                      Save
-                    </Button>
-                  </Group>
-                </Stack>
-              </Popover.Dropdown>
-            </Popover>
-
-            <Tooltip label="Remove from collection">
-              <ActionIcon
-                aria-label={`Remove ${item.titleName}`}
-                variant="subtle"
-                color="red"
-                disabled={busy}
-                onClick={() => onRemove(item.titleId)}
-              >
-                <IconTrash size={16} />
-              </ActionIcon>
-            </Tooltip>
-          </Group>
-        )}
-      </Group>
-    </Paper>
+              )}
+            </>
+          )}
+        </Group>
+      )}
+    </li>
   );
 }

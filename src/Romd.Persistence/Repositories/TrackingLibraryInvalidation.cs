@@ -50,6 +50,9 @@ internal static class TrackingLibraryInvalidation
                     SELECT (
                         cardinality(@linkedPlatformIds) > 0 AND policy.config IS NOT NULL
                         AND (policy.config->'TitleSelectionMode' = '1'::jsonb
+                             OR policy.config->'TitleSelectionMode' = '2'::jsonb AND EXISTS (
+                                 SELECT 1 FROM romd."Titles" t WHERE t."PlatformId" = ANY(@linkedPlatformIds)
+                                 AND policy.config->'IncludeTitleIds' @> jsonb_build_array(t."Id"))
                              OR COALESCE(policy.config->'AllowedPlatformIds', '[]'::jsonb) = '[]'::jsonb
                              OR EXISTS (
                                  SELECT 1 FROM unnest(@linkedPlatformIds) AS scope(id)
@@ -76,6 +79,10 @@ internal static class TrackingLibraryInvalidation
                                     WHEN reason.tracking_config->'TitleSelectionMode' = '1'::jsonb
                                     THEN COALESCE(reason.tracking_config->'IncludeTitleIds', '[]'::jsonb) @> jsonb_build_array(title."Id")
                                     WHEN reason.tracking_config->'TitleSelectionMode' = '2'::jsonb
+                                        AND reason.tracking_config->'IncludeTitleIds' @> jsonb_build_array(title."Id")
+                                    THEN true
+                                    WHEN reason.tracking_config->'TitleSelectionMode' = '2'::jsonb
+                                        AND NOT COALESCE(reason.tracking_config->'IncludeAllTitles' = 'true'::jsonb, false)
                                         AND NOT COALESCE(reason.tracking_config->'IncludeAllTrackedGames' = 'true'::jsonb, false)
                                         AND NOT COALESCE(reason.tracking_config->'IncludeMatchingGames' = 'true'::jsonb, false)
                                         AND NOT EXISTS (SELECT 1 FROM romd."LibraryDependencies" d WHERE d."LibraryId" = library."Id")

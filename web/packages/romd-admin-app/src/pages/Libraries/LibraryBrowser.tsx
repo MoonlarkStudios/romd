@@ -17,7 +17,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { useElementSize, useHotkeys, useLocalStorage, useMergedRef } from '@mantine/hooks';
-import type { LibraryAttachment, LibraryPreviewTitle } from '@romd/admin-api-client';
+import type { LibraryPreviewCollection, LibraryPreviewTitle } from '@romd/admin-api-client';
 import {
   IconArrowLeft,
   IconBooks,
@@ -41,7 +41,7 @@ import {
   useInspectorSize,
 } from '../../components/Workspace/useInspectorSelection';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
-import { useLibraryAttachments } from '../../hooks/api/useLibraryExperience';
+import { useLibraryPreviewStats } from '../../hooks/api/useLibraryPreview';
 import { useManagedSystems } from '../../hooks/api/useManagedSystems';
 import { GENRES } from '../Catalog/CatalogFilters';
 import { type CatalogView, GameResults } from '../Catalog/CatalogGrid';
@@ -84,13 +84,13 @@ function ScopeRail({
   arrange,
 }: {
   browser: LibraryBrowserState;
-  shelves: ReturnType<typeof useLibraryAttachments>;
+  shelves: ReturnType<typeof useLibraryPreviewStats>;
   arrange: string;
 }) {
   const [search, setSearch] = useState('');
   const { filters, scope } = browser;
   const active = filters.collectionId ? `s:${filters.collectionId}` : (filters.coverage ?? 'All');
-  const options = shelves.data ?? [];
+  const options = shelves.data?.collections ?? [];
   const shown = options.filter((s) =>
     s.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
   );
@@ -172,7 +172,7 @@ function ScopeRail({
               <IconBooks size={15} />
             )}
             <span>{s.name}</span>
-            <span className={classes.tally}>{s.visibleCount.toLocaleString()}</span>
+            <span className={classes.tally}>{s.liveCount?.toLocaleString() ?? '—'}</span>
           </UnstyledButton>
         ))}
       </nav>
@@ -324,7 +324,7 @@ function ShelfHeading({
   shelf,
   titles,
 }: {
-  shelf: LibraryAttachment;
+  shelf: LibraryPreviewCollection;
   titles: LibraryPreviewTitle[];
 }) {
   const art = shelf.coverUrl
@@ -351,7 +351,7 @@ function ShelfHeading({
           >
             {shelf.isFeatured ? 'Featured shelf' : 'Shelf'}
           </Text>
-          <Text size="xs">{shelf.visibleCount.toLocaleString()} games</Text>
+          <Text size="xs">{shelf.liveCount?.toLocaleString() ?? '—'} games</Text>
         </Group>
         <Title order={2}>{shelf.name}</Title>
         {shelf.description && (
@@ -386,8 +386,8 @@ function ShelfHeading({
 export function LibraryBrowser({ libraryId }: { libraryId: string }) {
   const browser = useLibraryBrowser(libraryId);
   const { params, data, error, filters, order, total, previous, next, start } = browser;
-  const shelves = useLibraryAttachments(libraryId);
-  const shelf = shelves.data?.find((s) => s.collectionId === filters.collectionId);
+  const shelves = useLibraryPreviewStats(libraryId, 'Live');
+  const shelf = shelves.data?.collections.find((s) => s.collectionId === filters.collectionId);
   const scopeLabel = filters.collectionId
     ? (shelf?.name ?? 'Shelf')
     : (scopes.find((s) => s.value === filters.coverage)?.label ?? 'All games');
@@ -595,17 +595,6 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
           </Button>
           <Button
             component={Link}
-            to={tab('limits')}
-            state={location.state}
-            onClick={(e) => rememberCatalogPosition(returnTo, e)}
-            id="edit-game-access"
-            variant="light"
-            size="sm"
-          >
-            Audience limits
-          </Button>
-          <Button
-            component={Link}
             to={`${tab('sources')}&choose=1`}
             state={{
               ...location.state,
@@ -616,7 +605,7 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
             leftSection={<IconPlus size={16} />}
             size="sm"
           >
-            Add collection
+            Add collections…
           </Button>
         </Group>
       </Group>
@@ -699,7 +688,8 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
                           ta="left"
                           onClick={() => browser.scope(`s:${id}`)}
                         >
-                          {shelves.data?.find((s) => s.collectionId === id)?.name ?? 'View shelf'}
+                          {shelves.data?.collections.find((s) => s.collectionId === id)?.name ??
+                            'View shelf'}
                         </Anchor>
                       ))
                     ) : (

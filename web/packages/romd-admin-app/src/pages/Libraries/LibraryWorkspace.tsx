@@ -33,11 +33,7 @@ import {
   useParams,
   useSearchParams,
 } from 'react-router';
-import {
-  DraftGuardProvider,
-  useDiscardEpoch,
-  useDraftNavigationPending,
-} from '../../components/Administration/DraftGuard';
+import { DraftGuardProvider, useDiscardEpoch } from '../../components/Administration/DraftGuard';
 import { AudiencePreview } from '../../components/AudiencePreview/AudiencePreview';
 import { collectionPreviewReturnPath } from '../../components/Title/reviewHandoff';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
@@ -47,10 +43,12 @@ import { useExportLibrary } from '../../hooks/api/useExport';
 import { useJob, useJobs } from '../../hooks/api/useJobs';
 import { useLibraryAttachments } from '../../hooks/api/useLibraryExperience';
 import {
+  ApiClientError,
   invalidateLibraryPreviews,
   libraryManagementKeys,
   useDeleteLibrary,
   useLibrary,
+  useLibrarySetup,
 } from '../../hooks/api/useLibraryManagement';
 import {
   libraryPublicationReviewKey,
@@ -63,7 +61,7 @@ import classes from './Libraries.module.css';
 import { LibraryBrowser } from './LibraryBrowser';
 import { LibraryCollections } from './LibraryCollections';
 import { LibraryDiagnostics } from './LibraryDiagnostics';
-import { LibraryGames } from './LibraryGames';
+import { LibraryExceptions } from './LibraryExceptions';
 import { LibraryPeople } from './LibraryPeople';
 import { LibraryPicks } from './LibraryPicks';
 import { LibraryPublicationProgress, LibraryPublishDialog } from './LibraryPublishDialog';
@@ -71,12 +69,10 @@ import { LibraryRules } from './LibraryRules';
 import { LibrarySections } from './LibrarySections';
 import { LibrarySetup } from './LibrarySetup';
 import { LibraryRelationships } from './LibrarySource';
-import { libraryDirectory, previewPath } from './libraryNavigation';
+import { libraryDirectory } from './libraryNavigation';
 import { awaitsFirstPublication, needsLibraryRefresh, publicationStatus } from './libraryRefresh';
-import { SelectionWorkspace } from './SelectionWorkspace';
 
 const tabs = [
-  'games',
   'collections',
   'access',
   'preview',
@@ -103,17 +99,22 @@ export function LibraryWorkspace() {
   return (
     <DraftGuardProvider>
       {direct &&
-      (params.get('tab') === 'limits' ||
-        (params.get('tab') === 'sources' &&
-          !Array.from(params.keys()).some((key) => key.startsWith('choice')))) ? (
-        <LibrarySetup
+      (params.get('tab') === 'exceptions' ||
+        (params.get('tab') === 'picks' && params.get('create') !== '1') ||
+        (params.get('tab') === 'sources' && params.has('choiceGame'))) ? (
+        <LibraryExceptions
           key={libraryId}
           libraryId={libraryId}
         />
-      ) : direct && params.get('tab') === 'sources' ? (
-        <SelectionWorkspace
+      ) : direct &&
+        [
+          'sources',
+          'limits',
+          'games',
+        ].includes(params.get('tab') ?? '') ? (
+        <LibrarySetup
           key={libraryId}
-          targetId={libraryId}
+          libraryId={libraryId}
         />
       ) : direct && params.get('tab') === 'picks' ? (
         <LibraryPicks
@@ -136,11 +137,16 @@ export function LibraryWorkspace() {
 }
 
 function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
-  const query = useLibrary(libraryId);
+  // All workspace screens need only counts and configuration. Avoid loading every exception.
+  const setup = useLibrarySetup(libraryId);
+  const invalid = setup.error instanceof ApiClientError && setup.error.status === 409;
+  const diagnostics = useLibrary(invalid ? libraryId : null);
+  const query = invalid ? diagnostics : setup;
   const attachments = useLibraryAttachments(libraryId);
   const cache = useQueryClient();
   const publication = useLibraryPublicationStatus(libraryId);
-  const [acceptedId, setAcceptedId] = useState<string>();
+  const { state, key } = useLocation();
+  const [acceptedId, setAcceptedId] = useState<string | undefined>(state?.publishedLibraryJobId);
   const exact = useJob(acceptedId).data;
   const latest = publication.data?.latestAttempt;
   const displayedAttempt =
@@ -191,6 +197,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
   ]);
   const jobs = useJobs();
   const exporter = useExportLibrary();
+  const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] =
     useState<NonNullable<ExportLibraryRequest['format']>>('original');
   const [queuedExport, setQueuedExport] = useState<{
@@ -202,7 +209,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
   const remove = useDeleteLibrary();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { state, key } = useLocation();
   const navigation = useNavigationType();
   const [inspectionAttempt, setInspectionAttempt] = useState(0);
   const returnFocus = useRef(new Map<string, string>());
@@ -238,30 +244,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
     search,
   } = libraryDirectory(params);
   const [dirty, setDirty] = useState(false);
-  const navigationPending = useDraftNavigationPending();
-  const [previewAfterSave, setPreviewAfterSave] = useState(false);
-  // Let the editor clear its draft guard before leaving the saved form.
-  useEffect(() => {
-    if (dirty || !previewAfterSave) return;
-    setPreviewAfterSave(false);
-    if (active === 'games' && !navigationPending)
-      void navigate(
-        previewPath(params, {
-          mode: 'Draft',
-        }),
-        {
-          state,
-        },
-      );
-  }, [
-    active,
-    dirty,
-    previewAfterSave,
-    navigationPending,
-    navigate,
-    params,
-    state,
-  ]);
   const [discardSettings, setDiscardSettings] = useState(false);
   const [settings, setSettings] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -392,56 +374,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
             </Group>
           </Stack>
           <Group>
-            {active === 'overview' && (
-              <>
-                {library.exportFormats.length > 1 && (
-                  <NativeSelect
-                    aria-label="Library export format"
-                    value={exportChoice.format}
-                    disabled={exporter.isPending}
-                    onChange={(event) => {
-                      const value = event.currentTarget.value;
-                      const choice = library.exportFormats.find(
-                        (offered) => offered.format === value,
-                      );
-                      if (choice) setExportFormat(choice.format);
-                    }}
-                    data={library.exportFormats.map((choice) => ({
-                      value: choice.format,
-                      label: archiveFormatLabel(choice),
-                    }))}
-                  />
-                )}
-                <Button
-                  {...workspaceActionProps}
-                  variant="light"
-                  leftSection={<IconDownload size={17} />}
-                  loading={exporter.isPending}
-                  disabled={
-                    !libraryId ||
-                    library.configurationState !== 'Valid' ||
-                    awaitsFirstPublication(library)
-                  }
-                  onClick={() =>
-                    exporter.mutate(
-                      {
-                        libraryId,
-                        format: exportChoice.format,
-                      },
-                      {
-                        onSuccess: (result) =>
-                          setQueuedExport({
-                            jobId: result.jobId,
-                            label: archiveFormatLabel(exportChoice),
-                          }),
-                      },
-                    )
-                  }
-                >
-                  Export library ZIP
-                </Button>
-              </>
-            )}
             <Button
               {...workspaceActionProps}
               variant={needsLibraryRefresh(library) ? 'filled' : 'light'}
@@ -460,17 +392,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 onClick={() => go('preview')}
               >
                 Preview
-              </Button>
-            )}
-            {active === 'overview' && (
-              <Button
-                {...workspaceActionProps}
-                variant="light"
-                leftSection={<IconSettings size={16} />}
-                disabled={dirty}
-                onClick={() => setSettings(true)}
-              >
-                Edit details
               </Button>
             )}
             <Menu position="bottom-end">
@@ -492,6 +413,18 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 >
                   Library details
                 </Menu.Item>
+                <Menu.Item
+                  leftSection={<IconDownload size={16} />}
+                  disabled={
+                    !exportChoice ||
+                    exporter.isPending ||
+                    library.configurationState !== 'Valid' ||
+                    awaitsFirstPublication(library)
+                  }
+                  onClick={() => setExportOpen(true)}
+                >
+                  Export library…
+                </Menu.Item>
                 <Menu.Divider />
                 <Menu.Item
                   color="red"
@@ -506,6 +439,62 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           </Group>
         </Group>
       </div>
+      <Modal
+        opened={exportOpen}
+        onClose={() => setExportOpen(false)}
+        title="Export library"
+        centered
+      >
+        <Stack>
+          <Text size="sm">Download the published games in {library.name} as a ZIP archive.</Text>
+          {library.exportFormats.length > 1 && (
+            <NativeSelect
+              label="Library export format"
+              value={exportChoice.format}
+              disabled={exporter.isPending}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                const choice = library.exportFormats.find((offered) => offered.format === value);
+                if (choice) setExportFormat(choice.format);
+              }}
+              data={library.exportFormats.map((choice) => ({
+                value: choice.format,
+                label: archiveFormatLabel(choice),
+              }))}
+            />
+          )}
+          <Button
+            {...workspaceActionProps}
+            variant="light"
+            leftSection={<IconDownload size={17} />}
+            loading={exporter.isPending}
+            disabled={
+              !libraryId ||
+              !exportChoice ||
+              library.configurationState !== 'Valid' ||
+              awaitsFirstPublication(library)
+            }
+            onClick={() =>
+              exporter.mutate(
+                {
+                  libraryId,
+                  format: exportChoice.format,
+                },
+                {
+                  onSettled: () => setExportOpen(false),
+                  onSuccess: (result) =>
+                    setQueuedExport({
+                      jobId: result.jobId,
+                      label: archiveFormatLabel(exportChoice),
+                    }),
+                },
+              )
+            }
+          >
+            Export library ZIP
+          </Button>
+        </Stack>
+      </Modal>
       {exporter.isError && (
         <Alert
           color="red"
@@ -566,10 +555,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
       {reviewing && (
         <LibraryPublishDialog
           libraryId={libraryId}
-          usesLiveRules={
-            library.configuration?.sourceMode === 'LiveRules' ||
-            !!library.configuration?.libraryInputs?.some((i) => i.mode === 'LiveRules')
-          }
+          libraryName={library.name}
           action={publishLabel}
           blockedReason={publishBlockedReason}
           close={() => setReviewing(false)}
@@ -684,7 +670,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 {...workspaceActionProps}
                 size="compact-sm"
                 mt="md"
-                onClick={() => go(inspect ? 'games' : 'limits')}
+                onClick={() => go('limits')}
               >
                 Edit content ratings
               </Button>
@@ -709,34 +695,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           </Group>
         </Stack>
       )}
-      {active === 'games' && (
-        <LibraryGames
-          key={`${libraryId}:${discardEpoch}`}
-          library={library}
-          onDirtyChange={setDirty}
-          onAddGames={
-            library.configurationState === 'Valid' && !inspect
-              ? (scope) => {
-                  const next = new URLSearchParams(params);
-                  if (scope === 'Picked') {
-                    next.set('tab', 'sources');
-                    next.set('choice', 'Handpicked');
-                  } else {
-                    next.set('tab', 'picks');
-                    next.set('from', 'games');
-                  }
-                  setParams(next, {
-                    state: {
-                      ...state,
-                      pickLibraryName: library.name,
-                    },
-                  });
-                }
-              : undefined
-          }
-          onPreview={() => setPreviewAfterSave(true)}
-        />
-      )}
       {active === 'collections' && (
         <LibraryCollections
           libraryName={library.name}
@@ -744,7 +702,9 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           sourceIds={Array.from(
             new Set([
               ...(library.configuration?.sourceCollectionIds ?? []),
-              ...(library.configuration?.bundles?.flatMap((bundle) => bundle.collectionIds) ?? []),
+              ...(library.configuration?.bundles?.flatMap((bundle) =>
+                bundle.collectionIds.filter((id) => !bundle.skippedCollectionIds?.includes(id)),
+              ) ?? []),
             ]),
           )}
         />

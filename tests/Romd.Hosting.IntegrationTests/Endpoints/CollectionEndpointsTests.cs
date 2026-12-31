@@ -217,6 +217,33 @@ public class CollectionEndpointsTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task MoveCollectionItem_AbsolutePosition_PreservesOrderOnInvalidRequestAndReturnsOnlyStatusOnSuccess()
+    {
+        string collectionId = await CreateCollectionAsync();
+        using var scope = _fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+        var path = $"/api/collections/{collectionId}/items";
+        var titles = new List<string>();
+        for (int i = 0; i < 3; i++)
+        {
+            int mediaId = await SeedTitleMediaAsync();
+            string titleId = IdCoder.Encode(await db.TitleMedia.Where(media => media.Id == mediaId).Select(m => m.TitleId).SingleAsync());
+            titles.Add(titleId);
+            using var added = await _client.PostAsJsonAsync(path, new { titleId });
+            added.StatusCode.ShouldBe(HttpStatusCode.Created);
+        }
+        string move = $"{path}/{titles[2]}/position";
+        using var invalid = await _client.PutAsJsonAsync(move, new { position = 4 });
+        await ShouldBeFieldErrorAsync(invalid, "position", "Collections.InvalidPosition");
+        using var moved = await _client.PutAsJsonAsync(move, new { position = 1 });
+        moved.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        var page = await _client.GetFromJsonAsync<JsonElement>($"{path}?search=media&automatic=false&limit=2");
+        var ids = page.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("titleId").GetString());
+        ids.ShouldBe([titles[2], titles[0]]);
+        page.GetProperty("hasNextPage").GetBoolean().ShouldBeTrue();
+    }
+
     private async Task<string> CreateCollectionAsync()
     {
         var response = await _client.PostAsJsonAsync("/api/collections",

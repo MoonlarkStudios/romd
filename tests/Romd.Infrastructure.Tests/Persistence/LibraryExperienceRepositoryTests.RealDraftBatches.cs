@@ -81,6 +81,7 @@ public sealed partial class LibraryExperienceRepositoryTests
             seed.LibraryCollections.Add(new() { LibraryId = 1, CollectionId = 4 });
             seed.CollectionItems.Add(new() { CollectionId = 4, TitleId = 1, AddedAt = DateTimeOffset.UtcNow });
             await seed.SaveChangesAsync();
+            await seed.SeedPublishedShelvesAsync(1);
         }
         var commands = new EvaluationScopeInterceptor();
         await using var context = new RomdDbContext(new DbContextOptionsBuilder<RomdDbContext>()

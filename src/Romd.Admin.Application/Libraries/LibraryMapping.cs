@@ -20,6 +20,15 @@ namespace Romd.Admin.Application.Libraries;
 
 public static class LibraryMapping
 {
+    public static ContractLibrary WithShelves(this ContractLibrary library, IReadOnlyList<LibraryShelf> shelves) =>
+        library with
+        {
+            Configuration = library.Configuration! with
+            {
+                Shelves = shelves.Select(s => new LibraryAttachmentRequest(IdCoder.Encode(s.CollectionId), s.IsFeatured)).ToArray()
+            }
+        };
+
     public static ContractLibrary ToContract(this Library library, SystemKeys systemKeys, RomDeliveryPolicy deliveryPolicy,
         int? publishedGameCount = null, bool setupOnly = false) =>
         new()
@@ -110,12 +119,14 @@ public static class LibraryMapping
             ExcludedCollectionIds = config.ExcludedCollectionIds.Select(IdCoder.Encode).ToArray(),
             LibraryInputs = config.LibraryInputs.Select(i => new Romd.Contracts.Management.Libraries.LibraryInput(
                 IdCoder.Encode(i.LibraryId), i.Mode.ToContract(), i.Role.ToContract())).ToArray(),
+            IncludeAllTitles = config.IncludeAllTitles,
             IncludeAllTrackedGames = config.IncludeAllTrackedGames,
             IncludeMatchingGames = config.IncludeMatchingGames,
             MatchingSystemKeys = config.MatchingPlatformIds.Select(systemKeys.Required).ToArray(),
             MatchingGenres = config.MatchingGenres,
             Bundles = config.Bundles.Select(b => new LibraryBundle(IdCoder.Encode(b.BundleId), b.Name,
-                b.Revision.ToString(), b.CollectionIds.Select(IdCoder.Encode).ToArray())).ToArray(),
+                b.Revision.ToString(), b.CollectionIds.Select(IdCoder.Encode).ToArray(),
+                b.SkippedCollectionIds.Select(IdCoder.Encode).ToArray())).ToArray(),
             SourceCollectionIds = config.SourceCollectionIds.Select(IdCoder.Encode).ToArray(),
             IncludeTitleIds = setupOnly ? [] : config.IncludeTitleIds.Select(IdCoder.Encode).ToList(),
             ExcludeTitleIds = setupOnly ? [] : config.ExcludeTitleIds.Select(IdCoder.Encode).ToList()

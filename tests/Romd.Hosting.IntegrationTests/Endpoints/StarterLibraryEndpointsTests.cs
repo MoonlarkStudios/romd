@@ -77,6 +77,8 @@ public sealed class StarterLibraryEndpointsTests
         var libraryPath = $"/api/libraries/{profile.LibraryId.ShouldNotBeNull()}";
         var draft = (await admin.GetFromJsonAsync<Library>(libraryPath, json)).ShouldNotBeNull();
         draft.Name.ShouldBe("All Titles");
+        draft.Configuration.ShouldNotBeNull().IncludeAllTitles.ShouldBeTrue();
+        draft.Configuration.TitleSelectionMode.ShouldBe(LibraryTitleSelectionMode.Builder);
         draft.StarterSetupComplete.ShouldBe(false);
         draft.IsDefault.ShouldBeFalse();
         draft.LastMaterializedAt.ShouldBeNull();

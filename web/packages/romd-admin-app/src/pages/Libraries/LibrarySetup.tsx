@@ -1,18 +1,18 @@
 import { Alert, Badge, Button, Group, Loader, Stack, Title } from '@mantine/core';
 import { IconArrowLeft, IconRefresh } from '@tabler/icons-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
-import {
-  useDiscardEpoch,
-  useDraftGuard,
-  useDraftNavigationPending,
-} from '../../components/Administration/DraftGuard';
+import { useDiscardEpoch, useDraftGuard } from '../../components/Administration/DraftGuard';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useLibrarySetup } from '../../hooks/api/useLibraryManagement';
+import { useLibraryPublicationStatus } from '../../hooks/api/useLibraryPublication';
+import editor from './BundlePicker.module.css';
 import classes from './Libraries.module.css';
-import { LibraryGames } from './LibraryGames';
+import { LibraryPublishDialog } from './LibraryPublishDialog';
+import { LibraryRules } from './LibraryRules';
 import { LibrarySections } from './LibrarySections';
 import { libraryDirectory, previewPath } from './libraryNavigation';
+import { needsLibraryRefresh } from './libraryRefresh';
 
 export function LibrarySetup({ libraryId }: { libraryId: string }) {
   const [params, setParams] = useSearchParams();
@@ -20,10 +20,11 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
   const navigate = useNavigate();
   const guard = useDraftGuard();
   const epoch = useDiscardEpoch();
-  const navigationPending = useDraftNavigationPending();
   const query = useLibrarySetup(libraryId);
   const [dirty, setDirty] = useState(false);
-  const [preview, setPreview] = useState(false);
+  const [review, setReview] = useState(false);
+  const publication = useLibraryPublicationStatus(libraryId);
+  const publishing = publication.data?.latestAttempt?.isTerminal === false;
   const [reset, setReset] = useState(0);
   const active = params.get('tab') === 'limits' ? 'limits' : 'sources';
   const directory = libraryDirectory(params);
@@ -31,29 +32,9 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
     const next = new URLSearchParams(params);
     next.set('tab', tab);
     next.delete('choose');
+    next.delete('addCollection');
     return next;
   };
-  useEffect(() => {
-    if (dirty || !preview) return;
-    setPreview(false);
-    if (navigationPending) return;
-    void navigate(
-      previewPath(params, {
-        mode: 'Draft',
-      }),
-      {
-        state,
-      },
-    );
-  }, [
-    dirty,
-    preview,
-    navigationPending,
-    navigate,
-    params,
-    state,
-  ]);
-
   const library = query.data;
   if (!library)
     return (
@@ -72,9 +53,9 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
             <Button
               component={Link}
               variant="subtle"
-              to={`?${path('games')}`}
+              to={`?${path('overview')}`}
             >
-              Advanced setup
+              Library settings
             </Button>
           </Alert>
         ) : (
@@ -102,7 +83,7 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
   };
   return (
     <Stack
-      className={classes.page}
+      className={`${classes.page} ${editor.editor}`}
       gap="md"
     >
       <Group
@@ -124,7 +105,11 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
           variant="light"
           color="teal"
         >
-          Draft
+          {library.publishedGameCount != null
+            ? `${library.publishedGameCount.toLocaleString()} games live`
+            : library.lastMaterializedAt
+              ? 'Live'
+              : 'Unpublished draft'}
         </Badge>
       </Group>
       <Group
@@ -142,21 +127,52 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
           <Button
             {...workspaceActionProps}
             variant="light"
-            onClick={() => onTab('preview')}
+            onClick={() =>
+              void navigate(
+                previewPath(path('preview'), {
+                  mode: 'Draft',
+                }),
+                {
+                  state,
+                },
+              )
+            }
           >
-            Preview
+            Preview draft
           </Button>
-          {!dirty && (
-            <Button
-              {...workspaceActionProps}
-              component={Link}
-              to={`?${path('overview')}&review=publication`}
-            >
-              Review &amp; publish
-            </Button>
-          )}
+          <Button
+            disabled={dirty || library.configurationState !== 'Valid' || publishing}
+            {...workspaceActionProps}
+            onClick={() => setReview(true)}
+          >
+            {publishing ? 'Publishing…' : 'Review & publish'}
+          </Button>
         </Group>
       </Group>
+      {review && (
+        <LibraryPublishDialog
+          libraryId={libraryId}
+          libraryName={library.name}
+          action={
+            !library.lastMaterializedAt
+              ? 'Publish library'
+              : needsLibraryRefresh(library)
+                ? 'Publish changes'
+                : 'Republish library'
+          }
+          blockedReason={publishing ? 'A publication is already running.' : undefined}
+          close={() => setReview(false)}
+          accepted={(jobId) => {
+            setReview(false);
+            setParams(path('overview'), {
+              state: {
+                ...state,
+                publishedLibraryJobId: jobId,
+              },
+            });
+          }}
+        />
+      )}
       <LibrarySections
         active={active}
         onChange={onTab}
@@ -178,8 +194,7 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
               })
             }
           >
-            Shelf display and Live access are unchanged. Choose Browsable shelf or Featured on Home
-            to let people browse the collection.
+            Choose Browsable shelf or Featured on Home to let people browse it after publication.
             {library.configuration.sourceCollectionIds.length > 1 && (
               <Button
                 variant="subtle"
@@ -200,15 +215,29 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
             )}
           </Alert>
         )}
-      {!library.configuration || !library.revision ? (
+      {library.configuration && library.configuration.titleSelectionMode !== 'Builder' ? (
+        <Alert
+          color="orange"
+          title="This library needs a new draft"
+        >
+          Build a new library with collections to edit game access.
+          <Button
+            component={Link}
+            variant="subtle"
+            to="/libraries?new=1"
+          >
+            New library
+          </Button>
+        </Alert>
+      ) : !library.configuration || !library.revision ? (
         <Alert color="orange">
           Check this library’s configuration.
           <Button
             component={Link}
-            to={`?${path('games')}`}
+            to={`?${path('overview')}`}
             variant="subtle"
           >
-            Advanced setup
+            Library settings
           </Button>
         </Alert>
       ) : (
@@ -225,12 +254,12 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
               </Button>
             </Alert>
           )}
-          <LibraryGames
+          <LibraryRules
             key={`${reset}:${epoch}`}
             library={library}
             section={active}
             onDirtyChange={setDirty}
-            onPreview={() => setPreview(true)}
+            onTab={onTab}
             onReload={async () => {
               const result = await query.refetch();
               if (result.isSuccess) setReset((n) => n + 1);

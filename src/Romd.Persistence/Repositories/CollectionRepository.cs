@@ -11,7 +11,6 @@ using Romd.Consumer.Application.Browse.ReadModels;
 using Romd.Consumer.Application.Collections;
 using Romd.Consumer.Application.Libraries;
 using Romd.Domain.Collections;
-using Romd.Domain.Libraries;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Queries;
 
@@ -21,7 +20,6 @@ public sealed partial class CollectionRepository(
     RomdDbContext context,
     IConsumerReleaseSelector releaseSelector) : ICollectionRepository, IConsumerCollectionReadRepository
 {
-    private static readonly string ValidConfigurationState = LibraryConfigurationState.Valid.ToString();
     private readonly LiveConsumerLibraryQuery _liveConsumerLibrary = new(context);
 
     public async Task<ErrorOr<PagedList<CollectionSummaryReadModel>>> GetPageAsync(int? platformId, string? query, string? cursor, int limit, CancellationToken ct)
@@ -89,17 +87,22 @@ public sealed partial class CollectionRepository(
             new CollectionPosition(summaries[^1].SortOrder, summaries[^1].Name, summaries[^1].Id), fingerprint) : null, page.Count > limit);
     }
 
-    public async Task<ErrorOr<PagedList<CollectionItemReadModel>>> GetItemPageAsync(int collectionId, string? cursor, int limit, CancellationToken ct)
+    public async Task<ErrorOr<PagedList<CollectionItemReadModel>>> GetItemPageAsync(int collectionId, string? cursor, int limit, CancellationToken ct, string? search = null, bool? automatic = null)
     {
         if (!await context.Collections.AnyAsync(c => c.Id == collectionId, ct))
             return CollectionErrors.NotFound();
         if (limit is < 1 or > 100)
             return FieldErrors.Validation("Collections.InvalidLimit", "Use a limit between 1 and 100.", "limit");
-        string fingerprint = KeysetCursor.Fingerprint("admin.collection.items", collectionId, "sortOrder,titleId:asc");
+        var term = string.IsNullOrWhiteSpace(search) ? null : search.Trim().ToLowerInvariant();
+        string fingerprint = KeysetCursor.Fingerprint("admin.collection.items", collectionId, term, automatic, "sortOrder,titleId:asc");
         var decoded = KeysetCursor.Decode<CollectionItemPosition>(cursor, fingerprint, p => p.TitleId > 0);
         if (decoded.IsError)
             return FieldErrors.Validation("Collections.InvalidCursor", "The cursor is invalid for this collection.", "cursor");
         var query = context.CollectionItems.AsNoTracking().Where(i => i.CollectionId == collectionId);
+        if (term is not null)
+            query = query.Where(i => context.Titles.Any(t => t.Id == i.TitleId && t.Name.ToLower().Contains(term)));
+        if (automatic is { } followsRule)
+            query = query.Where(i => i.FollowsRule == followsRule);
         if (decoded.Value is { } position)
             query = query.Where(i => i.SortOrder > position.SortOrder || i.SortOrder == position.SortOrder && i.TitleId > position.TitleId);
         var page = await ItemDetails(query, take: limit + 1).ToListAsync(ct);
@@ -124,7 +127,8 @@ public sealed partial class CollectionRepository(
         return (take is { } count ? rows.Take(count) : rows)
             .Select(row => new CollectionItemReadModel(row.Item.TitleId, row.Title.Name, row.Title.PlatformId,
                 row.Title.Media.Where(media => media.Type == "Cover" && media.IsPrimary).Select(media => (int?)media.Id).FirstOrDefault(),
-                row.Item.Note, row.Item.SortOrder, row.Item.AddedAt));
+                row.Item.Note, row.Item.SortOrder, row.Item.AddedAt)
+            { IsAutomatic = row.Item.FollowsRule });
     }
 
     private async Task<CollectionItemReadModel[]> WithPostersAsync(
@@ -293,7 +297,7 @@ public sealed partial class CollectionRepository(
 
     // Called under the same row lock as single-item edits. Only rule-owned
     // items may leave during reconciliation. Releasing a manual pick requires
-    // an explicit reviewed choice. A note always protects the game.
+    // an explicit reviewed choice. Private notes do not change membership.
     public async Task<Guid> AppendStagedAsync(int collectionId, SelectionWrite write, Guid actorId, DateTimeOffset now, CancellationToken ct)
     {
         if (context.Database.CurrentTransaction is null)
@@ -304,14 +308,14 @@ public sealed partial class CollectionRepository(
                 setters => setters.SetProperty(i => i.FollowsRule, false), ct);
         if (write.Release.Length > 0)
         {
-            int released = await items.Where(i => !i.FollowsRule && i.Note == null && write.Release.Contains(i.TitleId))
+            int released = await items.Where(i => !i.FollowsRule && write.Release.Contains(i.TitleId))
                 .ExecuteUpdateAsync(setters => setters.SetProperty(i => i.FollowsRule, true), ct);
             if (released != write.Release.Length)
                 throw new InvalidOperationException("Reviewed handpicks changed under the item lock.");
         }
         if (write.Remove.Length > 0)
         {
-            int removed = await items.Where(i => i.FollowsRule && i.Note == null && write.Remove.Contains(i.TitleId))
+            int removed = await items.Where(i => i.FollowsRule && write.Remove.Contains(i.TitleId))
                 .ExecuteDeleteAsync(ct);
             if (removed != write.Remove.Length)
                 throw new InvalidOperationException("Reviewed collection membership changed under the item lock.");
@@ -389,11 +393,32 @@ public sealed partial class CollectionRepository(
     {
         var entity = await FindItemForUpdateAsync(item.CollectionId, item.TitleId, ct);
         if (entity is not null)
-        {
             entity.Note = item.Note;
-            if (item.Note is not null)
-                entity.FollowsRule = false;
-        }
+    }
+
+    public async Task<CollectionItem?> GetMemberForUpdateAsync(int collectionId, int titleId, CancellationToken ct) =>
+        (await FindItemForUpdateAsync(collectionId, titleId, ct))?.ToDomain();
+
+    public Task MoveItemStagedAsync(int collectionId, int titleId, int position, CancellationToken ct)
+    {
+        if (context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Moving a collection item requires a transaction.");
+
+        // Rank the remaining items exactly as the paged view does. This also
+        // closes gaps left by merged titles without loading any members into memory.
+        return context.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH remaining AS (
+                SELECT "TitleId", row_number() OVER (ORDER BY "SortOrder", "TitleId")::integer AS ordinal
+                FROM romd."CollectionItems" WHERE "CollectionId" = {collectionId} AND "TitleId" <> {titleId}
+            ), ordered AS (
+                SELECT "TitleId", CASE WHEN ordinal < {position} THEN ordinal - 1 ELSE ordinal END AS destination
+                FROM remaining
+                UNION ALL SELECT {titleId}, {position - 1}
+            )
+            UPDATE romd."CollectionItems" i SET "SortOrder" = ordered.destination
+            FROM ordered WHERE i."CollectionId" = {collectionId} AND i."TitleId" = ordered."TitleId"
+                AND i."SortOrder" <> ordered.destination
+            """, ct);
     }
 
     public async Task ApplyItemOrderStagedAsync(

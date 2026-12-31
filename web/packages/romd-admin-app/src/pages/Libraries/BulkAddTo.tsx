@@ -40,6 +40,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { createRequestId } from '../../utils/requestId';
 import classes from './AddTo.module.css';
 import { DestinationPicker, recentDestinationsKey } from './DestinationPicker';
+import { ExceptionReview, refusedGames } from './ExceptionReview';
 import { type Drill, Impact } from './GameSelectionReview';
 import { labels } from './selectionLabels';
 import { type Destination, destinationKey } from './singleGameSelection';
@@ -232,6 +233,9 @@ export function BulkAddTo({
   const preview = query.data;
   const summary = preview?.catalog;
   const added = preview?.addCount ?? 0;
+  const blocked = collection
+    ? []
+    : refusedGames(preview?.audiences.flatMap((a) => a.exceptions ?? []));
   const savedName = summary?.destination ?? destination?.name ?? '';
   const save = useMutation({
     mutationFn: (body: ApplyGameSelectionRequest) => applyReviewedSelection(body),
@@ -276,8 +280,8 @@ export function BulkAddTo({
                 notifications.hide(id);
                 void navigate(
                   collection
-                    ? `/collections/${targetId}?tab=selection`
-                    : `/libraries/${targetId}?tab=sources`,
+                    ? `/collections/${targetId}?tab=games`
+                    : `/libraries/${targetId}?tab=exceptions`,
                 );
               }}
             >
@@ -414,6 +418,7 @@ export function BulkAddTo({
       )}
       {!onBack && (
         <DestinationPicker
+          allowExceptions={!capture}
           hidden={creating || reviewing}
           actor={actor}
           choose={(d) => {
@@ -528,7 +533,7 @@ export function BulkAddTo({
                     : 'Curated'
                   : collection
                     ? 'Collection'
-                    : 'Library draft'}
+                    : 'Library exceptions'}
               </Badge>
               <Text
                 fw={650}
@@ -550,7 +555,7 @@ export function BulkAddTo({
                     : 'Review future matches and keep skips.'
                 : collection
                   ? 'Append in title order. Existing order, notes and exceptions stay in place.'
-                  : 'Add once as handpicks. Limits and exclusions still apply.'}
+                  : 'Allow these games for everyone assigned to this library, even outside audience limits. Existing exclusions stay in place.'}
             </Text>
           </div>
           <Stack
@@ -612,10 +617,27 @@ export function BulkAddTo({
                   </Text>
                 )}
                 {preview.audiences.length > 0 && (
-                  <Text size="sm">
-                    Live access changes only after publication.{' '}
-                    {collection && 'Existing shelves update immediately.'}
-                  </Text>
+                  <Text size="sm">Access and shelves change when each library is published.</Text>
+                )}
+                {!collection && (
+                  <ExceptionReview
+                    exceptions={preview.audiences.flatMap((a) => a.exceptions ?? [])}
+                  />
+                )}
+                {blocked.length > 0 && blocked.length < added && (
+                  <Button
+                    variant="light"
+                    disabled={locked}
+                    onClick={() => {
+                      const next = new Map(skips);
+                      for (const game of games)
+                        if (blocked.some((b) => b.id === game.id)) next.set(game.id, game);
+                      setSkips(next);
+                      reset();
+                    }}
+                  >
+                    Skip games with refused classifications
+                  </Button>
                 )}
                 {preview.audiences.map((a) => (
                   <Impact
@@ -694,11 +716,13 @@ export function BulkAddTo({
               fw={600}
               aria-live="polite"
             >
-              {preview
-                ? added
-                  ? `+${gamesLabel(added)}`
-                  : 'Nothing new to add'
-                : 'Checking games…'}
+              {save.isPending
+                ? `Saving ${gamesLabel(added)}…`
+                : preview
+                  ? added
+                    ? `+${gamesLabel(added)}`
+                    : 'Nothing new to add'
+                  : 'Checking games…'}
             </Text>
             {uncertain ? (
               <Button
@@ -711,7 +735,7 @@ export function BulkAddTo({
               <Button
                 {...workspaceActionProps}
                 loading={save.isPending}
-                disabled={!preview?.reviewKey || !added || !!error}
+                disabled={!preview?.reviewKey || !added || !!error || blocked.length > 0}
                 leftSection={<IconPlus size={16} />}
                 onClick={() => {
                   if (preview?.reviewKey)
@@ -722,7 +746,11 @@ export function BulkAddTo({
                     });
                 }}
               >
-                {creating ? 'Create collection' : collection ? 'Add games' : 'Add to draft'}
+                {creating
+                  ? 'Create collection'
+                  : collection
+                    ? 'Add games'
+                    : `Allow in ${savedName}`}
               </Button>
             )}
           </Group>

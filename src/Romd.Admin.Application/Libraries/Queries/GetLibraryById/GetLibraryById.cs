@@ -25,6 +25,12 @@ public sealed class GetLibraryByIdQueryHandler(IReferenceCatalogService referenc
         int? gameCount = library.HasValidConfiguration && library.LastMaterializedAt.HasValue
             ? (await experienceRepository.GetPublishedGameCountsAsync([library.Id], ct)).GetValueOrDefault(library.Id)
             : null;
-        return library.ToContract(await referenceCatalog.GetSystemKeysAsync(ct), deliveryPolicy, gameCount, query.SetupOnly);
+        var result = library.ToContract(await referenceCatalog.GetSystemKeysAsync(ct), deliveryPolicy, gameCount, query.SetupOnly);
+        if (!query.SetupOnly || result.Configuration is null)
+            return result;
+        var shelves = await libraryRepository.GetSetupShelvesAsync(library.Id, library.MaterializationRevision, ct);
+        return shelves is null
+            ? Error.Conflict("Libraries.SetupChanged", "The draft changed. Refresh to see the latest layout.")
+            : result.WithShelves(shelves);
     }
 }

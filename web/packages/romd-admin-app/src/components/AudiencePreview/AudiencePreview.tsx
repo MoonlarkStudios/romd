@@ -169,7 +169,9 @@ function PreviewContent({
   if (nav.section === 'shelf' && !current) {
     return (
       <Alert color="yellow">
-        This collection is no longer attached to this library.
+        {nav.mode === 'Live'
+          ? 'This shelf hasn’t been published in this library.'
+          : 'This shelf is outside the current draft.'}
         {!collectionId && (
           <Button
             {...workspaceActionProps}

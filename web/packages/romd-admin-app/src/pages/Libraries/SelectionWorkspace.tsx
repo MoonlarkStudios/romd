@@ -14,7 +14,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { useHotkeys } from '@mantine/hooks';
-import type { LibraryPickPage, LibraryPickScope } from '@romd/admin-api-client';
+import type { LibraryPickScope } from '@romd/admin-api-client';
 import {
   IconArrowLeft,
   IconBan,
@@ -36,14 +36,12 @@ import { useDraftGuard } from '../../components/Administration/DraftGuard';
 import workspace from '../../components/Workspace/Workspace.module.css';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useManagedSystems } from '../../hooks/api/useManagedSystems';
-import { usePermissions } from '../../hooks/usePermissions';
 import { rememberCatalogPosition, useRestoreCatalogPosition } from '../Catalog/catalogNavigation';
 import { GameSearch, GameSystemFilter } from '../Catalog/GameBrowserControls';
 import { CollectionRuleEditor } from '../Collections/CollectionRuleEditor';
 import { collectionBehaviorLabel } from '../Collections/collectionBehavior';
 import { collectionDirectory } from '../Collections/collectionNavigation';
 import { ChangeTray } from './GameSelectionReview';
-import { HandpickReuse } from './HandpickReuse';
 import rail from './LibraryBrowser.module.css';
 import { LibrarySections } from './LibrarySections';
 import { libraryDirectory } from './libraryNavigation';
@@ -283,16 +281,16 @@ function SelectionHeader({ browser, targetId }: { browser: LibraryPicksState; ta
   const directory = collection ? collectionDirectory(params) : libraryDirectory(params);
   const tabs = [
     [
-      'build',
-      'Build',
+      'games',
+      'Games',
     ],
     [
       'selection',
-      'Selection',
+      'Rules',
     ],
     [
       'audiences',
-      'Audiences',
+      'Used in',
     ],
     [
       'preview',
@@ -506,8 +504,6 @@ export function SelectionWorkspace({
 }) {
   const browser = useSavedSelection(targetId, collection);
   const [editing, setEditing] = useState(false);
-  const { canManageUsers } = usePermissions();
-  const [reusing, setReusing] = useState<LibraryPickPage>();
   const [editReview, setEditReview] = useState(0);
   const { page, filters, filter, selection, stale, matchError, error, busy } = browser;
   const location = useLocation();
@@ -641,19 +637,6 @@ export function SelectionWorkspace({
                   )}
                 </Group>
               )}
-              {!collection &&
-                canManageUsers &&
-                active.scope === 'Handpicked' &&
-                active.count > 0 && (
-                  <Button
-                    {...workspaceActionProps}
-                    variant="light"
-                    disabled={locked}
-                    onClick={() => setReusing(page)}
-                  >
-                    Create collection from handpicks
-                  </Button>
-                )}
               {rule && !collection && (
                 <Button
                   variant="default"
@@ -676,7 +659,7 @@ export function SelectionWorkspace({
                   to={`/collections/${source.id}?tab=selection`}
                   variant="light"
                 >
-                  Open shared Selection
+                  Open collection rules
                 </Button>
               )}
               {!collection && !rule && !source && (
@@ -745,7 +728,7 @@ export function SelectionWorkspace({
                       ? 'The last complete list is still available. Automatic retries are on. Review the changes to retry now.'
                       : page.refreshState === 'Pending'
                         ? 'Showing the last complete list. Drafts using this collection for games must wait to publish.'
-                        : 'Matching games join automatically. Pins stay and skips stay out. Shared shelves update immediately for games people can already access.'}
+                        : 'Matching games join automatically. Pins stay and skips stay out. Each library publishes its own games and shelves.'}
                   </Text>
                   {(page.refreshState !== 'Current' ||
                     !!(page.pendingAddCount || page.pendingRemoveCount)) && (
@@ -775,8 +758,8 @@ export function SelectionWorkspace({
                   c="dimmed"
                   mt={4}
                 >
-                  {browser.rules.length ? 'You approve rule updates. ' : ''}Shared shelves update on
-                  save. Access changes on publication.
+                  {browser.rules.length ? 'You approve rule updates. ' : ''}Games and shelves update
+                  when each library publishes.
                   {browser.rules.length > 0 &&
                     !page.pendingAddCount &&
                     !page.pendingRemoveCount &&
@@ -964,22 +947,6 @@ export function SelectionWorkspace({
       )}
       {browser.choices.size + browser.changes.length + browser.pins.length >= pickLimit && (
         <Alert>Review these changes before editing more games.</Alert>
-      )}
-      {reusing && canManageUsers && (
-        <HandpickReuse
-          libraryId={targetId}
-          page={reusing}
-          filtered={!!filtered}
-          onClose={() => setReusing(undefined)}
-          onReload={() => {
-            setReusing(undefined);
-            browser.retry();
-          }}
-          onSaved={(replace) => {
-            setReusing(undefined);
-            if (replace) browser.filter({});
-          }}
-        />
       )}
       {editing && page && (
         <CollectionRuleEditor

@@ -11,6 +11,7 @@ import {
   Textarea,
   TextInput,
 } from '@mantine/core';
+import { useDebouncedValue } from '@mantine/hooks';
 import type { CollectionItem, CollectionSummary } from '@romd/admin-api-client';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -18,6 +19,7 @@ import { workspaceActionProps } from '../../components/Workspace/workspaceAction
 import {
   ApiClientError,
   useCreateCollection,
+  useMemberPage,
   useUpdateCollection,
 } from '../../hooks/api/useCollectionManagement';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
@@ -50,10 +52,17 @@ export function CollectionFormModal({
   const [description, setDescription] = useState('');
   const [systemKey, setPlatformId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [coverSearch, setCoverSearch] = useState('');
+  const [coverTerm] = useDebouncedValue(coverSearch.trim(), 250);
+  const covers = useMemberPage(
+    collection?.id ?? '',
+    opened && (collection?.itemCount ?? 0) > coverChoices.length ? coverTerm : '',
+  );
 
   // Reset the form whenever the modal opens for a different target.
   useEffect(() => {
     if (opened) {
+      setCoverSearch('');
       setName(collection?.name ?? '');
       setCoverMediaId(collection?.coverUrl?.match(/^\/media\/([^/?#]+)$/)?.[1] ?? null);
       setDescription(collection?.description ?? '');
@@ -78,7 +87,7 @@ export function CollectionFormModal({
 
   const coverOptions = [
     ...new Map(
-      coverChoices.flatMap((item) => {
+      (covers.data?.items ?? coverChoices).flatMap((item) => {
         const id = item.coverUrl?.match(/^\/media\/([^/?#]+)$/)?.[1];
         return id
           ? [
@@ -174,8 +183,8 @@ export function CollectionFormModal({
             c="dimmed"
           >
             {affectedAudiences
-              ? `Changes appear in ${affectedAudiences}.`
-              : 'Changes apply everywhere this shared collection is attached.'}
+              ? `Changes go to drafts in ${affectedAudiences}. Each library publishes separately.`
+              : 'Libraries using this collection receive changes in their drafts.'}
           </Text>
         )}
         <TextInput
@@ -220,7 +229,10 @@ export function CollectionFormModal({
           <>
             <Select
               label="Collection artwork"
-              description="Use cover art from a game in this collection, or clear it for no artwork."
+              description="Search collection games for cover art or clear the selection."
+              onSearchChange={setCoverSearch}
+              error={covers.error?.message}
+              nothingFoundMessage={covers.isFetching ? 'Searching…' : 'No matching covers'}
               placeholder="No artwork"
               clearable
               searchable

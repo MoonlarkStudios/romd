@@ -64,8 +64,9 @@ public sealed partial class EssentialsLibraryEndpointsTests
         source.LocalAddCount.ShouldBe(1);
         source.SkipCount.ShouldBe(1);
         var audience = review.Audiences.Single();
-        audience.DraftGains.ShouldBe(32);
-        audience.Outcomes.Single(o => o.Reason == "ContentRating").Count.ShouldBe(1);
+        audience.DraftGains.ShouldBe(33);
+        audience.Exceptions.Single().Id.ShouldBe(IdCoder.Encode(68));
+        audience.Exceptions.Single().Reasons.ShouldBe(["ContentRating"]);
         (await db.Collections.CountAsync()).ShouldBe(count);
 
         var save = new ApplyGameSelectionRequest(first, review.ReviewKey.ShouldNotBeNull());

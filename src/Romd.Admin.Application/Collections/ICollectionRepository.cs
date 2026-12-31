@@ -30,7 +30,7 @@ public sealed record CollectionSummaryReadModel(
 public interface ICollectionRepository
 {
     Task<ErrorOr<PagedList<CollectionSummaryReadModel>>> GetPageAsync(int? platformId, string? query, string? cursor, int limit, CancellationToken ct);
-    Task<ErrorOr<PagedList<CollectionItemReadModel>>> GetItemPageAsync(int collectionId, string? cursor, int limit, CancellationToken ct);
+    Task<ErrorOr<PagedList<CollectionItemReadModel>>> GetItemPageAsync(int collectionId, string? cursor, int limit, CancellationToken ct, string? search = null, bool? automatic = null);
     Task<CollectionItemReadModel?> GetItemDetailAsync(int collectionId, int titleId, CancellationToken ct);
     Task<int> CountItemsAsync(int collectionId, CancellationToken ct);
 
@@ -51,6 +51,10 @@ public interface ICollectionRepository
     /// </summary>
     Task<Collection?> LockForItemMutationStagedAsync(int collectionId, CancellationToken ct = default);
 
+    /// <summary>Reads a single member for editing after acquiring the collection row lock.</summary>
+    Task<CollectionItem?> GetMemberForUpdateAsync(int collectionId, int titleId, CancellationToken ct);
+    /// <summary>Moves a member to the validated one-based position under the collection row lock.</summary>
+    Task MoveItemStagedAsync(int collectionId, int titleId, int position, CancellationToken ct);
     Task<bool> LockForAppendStagedAsync(int collectionId, CancellationToken ct);
     Task<bool> CanActivateSmartAsync(string observation, CancellationToken ct);
     Task<Guid> AppendStagedAsync(int collectionId, SelectionWrite write, Guid actorId, DateTimeOffset now, CancellationToken ct);
@@ -94,6 +98,7 @@ public sealed record CollectionItemReadModel(
     int SortOrder,
     DateTimeOffset AddedAt)
 {
+    public bool IsAutomatic { get; init; }
     public string? PosterUrl { get; init; }
 }
 

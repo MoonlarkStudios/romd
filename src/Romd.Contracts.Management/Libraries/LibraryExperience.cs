@@ -25,4 +25,13 @@ public sealed record LibraryPreviewTitle(string Id, string Name, string Platform
     public int AttachedCollectionCount { get; init; }
 }
 
-public sealed record CollectionLibraryPlacement(string LibraryId, string Name, bool IsFeatured);
+public sealed record CollectionLibraryPlacement(string LibraryId, string Name, bool IsFeatured)
+{
+    public bool HasShelf { get; init; }
+    public bool PublishedShelf { get; init; }
+    public bool PublishedFeatured { get; init; }
+    public bool Direct { get; init; }
+    public IReadOnlyList<string> BundleNames { get; init; } = [];
+    public int LiveVisibleCount { get; init; }
+    public bool PendingChanges { get; init; }
+}

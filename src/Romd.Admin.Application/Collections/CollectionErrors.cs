@@ -18,6 +18,9 @@ public static class CollectionErrors
     public static Error TitleNotInCollection() =>
         Error.NotFound("Collections.TitleNotInCollection", "The title is not in this collection.");
 
+    public static Error InvalidPosition() =>
+        FieldErrors.Validation("Collections.InvalidPosition", "Choose a position between 1 and the number of games in this collection.", "position");
+
     public static Error ReorderMismatch() =>
         Error.Validation("Collections.ReorderMismatch",
             "Provided title IDs do not match the items currently in the collection");

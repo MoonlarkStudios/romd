@@ -80,7 +80,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
             var library = (await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
             IdCoder.TryDecode(library.Id, out var id).ShouldBeTrue();
             string path = $"/api/libraries/{library.Id}";
-            using var placed = await admin.PutAsJsonAsync($"{path}/attachments",
+            using var placed = await ReplaceAttachmentsAsync(admin, path,
                 new SetLibraryAttachmentsRequest(layout.Select(s => new LibraryAttachmentRequest(s.PublicId, s.Featured)).ToArray()), json);
             placed.StatusCode.ShouldBe(HttpStatusCode.NoContent);
             await Run(path, await Queue(path));
@@ -173,15 +173,20 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var local = family.Library.Configuration.ShouldNotBeNull() with
         {
             Bundles = [input],
-            IncludeTitleIds = [IdCoder.Encode(35), IdCoder.Encode(68)],
+            // T68 belongs only to the full edition. An individual allowance in Family
+            // would grant that title even though its rating exceeds this library's limit.
+            IncludeTitleIds = [IdCoder.Encode(35)],
             ExcludeTitleIds = [IdCoder.Encode(8)]
         };
         async Task Rebuild(string path, string name, LibraryConfiguration settings, int[] expected)
         {
             // First repair the local configuration, including the broken parent reference.
             // Link the bundle against that saved revision without resending individual picks.
-            using var repair = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(name, settings with { Bundles = [] }), json);
+            using var repair = await admin.PatchAsJsonAsync(path,
+                new UpdateLibraryRequest(name, settings with { Bundles = [], IncludeTitleIds = [] }), json);
             repair.StatusCode.ShouldBe(HttpStatusCode.OK, await repair.Content.ReadAsStringAsync());
+            var repaired = (await repair.Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+            await SaveExceptionsAsync(admin, repaired.Id, settings.IncludeTitleIds, [], json);
             var setup = (await admin.GetFromJsonAsync<Library>($"{path}/setup", json)).ShouldNotBeNull();
             using var request = new HttpRequestMessage(HttpMethod.Put, $"{path}/setup")
             {
@@ -218,9 +223,11 @@ public sealed partial class EssentialsLibraryEndpointsTests
 
         // A subsequent local publication cannot narrow the other account's access.
         int[] withoutEleven = [.. mainGames.Except([11])];
-        using var localEdit = await admin.PatchAsJsonAsync(main.Path,
-            new UpdateLibraryRequest(main.Library.Name, common with { ExcludeTitleIds = [IdCoder.Encode(11)] }), json);
-        localEdit.EnsureSuccessStatusCode();
+        await SaveExceptionsAsync(admin, main.Library.Id, [], [IdCoder.Encode(11)], json);
+        using var staleChoices = await admin.PatchAsJsonAsync(main.Path,
+            new UpdateLibraryRequest(main.Library.Name, common), json);
+        staleChoices.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await staleChoices.Content.ReadAsStringAsync()).ShouldContain("Libraries.ExceptionsChanged");
         await CheckDraft(main.Path, withoutEleven);
         await Run(main.Path, await Queue(main.Path));
         await CheckLive(adultClient, main.Library.Name, withoutEleven, mainLayout);

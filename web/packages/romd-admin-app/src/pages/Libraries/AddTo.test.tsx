@@ -54,6 +54,9 @@ const draft = {
   id: 'family',
   name: 'Family',
   configurationState: 'Valid',
+  configuration: {
+    titleSelectionMode: 'Builder',
+  },
   publishedGameCount: 48,
 };
 const audience = {
@@ -221,6 +224,8 @@ beforeEach(() => {
 it('sends a filter and off-page skips, and retries a Dynamic creation with its original receipt', async () => {
   const onSaved = openBulk();
   expect(screen.getByText('222 selected · 1 skipped')).toBeInTheDocument();
+  expect(screen.queryByText(/Make a library exception/)).toBeNull();
+  expect(api.listLibraries).not.toHaveBeenCalled();
   fireEvent.click(button('Review skipped'));
   fireEvent.click(button('Restore skipped Midnight Racer'));
   fireEvent.click(button('New collection'));
@@ -364,12 +369,9 @@ it.each([
   expect(button(/All systems/)).toBeDisabled();
   expect(api.listLibraryPicks).not.toHaveBeenCalled();
   expect(api.listCollectionPicks).not.toHaveBeenCalled();
-  expect(api.listLibraries.mock.calls[0][0].query).toMatchObject({
-    setupOnly: true,
-    limit: 6,
-  });
+  expect(api.listLibraries).not.toHaveBeenCalled();
   fireEvent.click(button(/Family Night/));
-  expect(await dialog.findByText('Appears on the shelf now')).toBeVisible();
+  expect(await dialog.findByText('Appears on the shelf after publication')).toBeVisible();
   expect(dialog.getByText('Already in draft')).toBeVisible();
   fireEvent.click(button('Add game'));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -388,7 +390,7 @@ it.each([
   });
 });
 
-it('paginates collections, searches both kinds and can cancel without writing', async () => {
+it('paginates collections, searches collections and can cancel without writing', async () => {
   api.listCollections.mockResolvedValueOnce({
     data: finalPage({
       items: [
@@ -400,17 +402,17 @@ it('paginates collections, searches both kinds and can cancel without writing', 
   const close = open();
   fireEvent.click(await screen.findByText('More collections'));
   await waitFor(() => expect(api.listCollections.mock.calls[1][0].query.cursor).toBe('more'));
-  fireEvent.change(screen.getByLabelText('Search collections and libraries'), {
+  fireEvent.change(screen.getByLabelText('Search collections'), {
     target: {
       value: 'Night',
     },
   });
-  await waitFor(() => expect(api.listLibraries.mock.calls.at(-1)?.[0].query.query).toBe('Night'));
+  await waitFor(() => expect(api.listCollections.mock.calls.at(-1)?.[0].query.query).toBe('Night'));
   expect(api.listCollections.mock.calls.at(-1)?.[0].query.cursor).toBeUndefined();
   fireEvent.click(await screen.findByText('Family Night'));
   await screen.findByText('Add game');
   fireEvent.click(button('Change destination'));
-  expect(screen.getByLabelText('Search collections and libraries')).toHaveValue('Night');
+  expect(screen.getByLabelText('Search collections')).toHaveValue('Night');
   fireEvent.click(button('Cancel'));
   expect(close).toHaveBeenCalled();
   expect(api.applyGameSelection).not.toHaveBeenCalled();
@@ -463,7 +465,7 @@ it('pins a Dynamic match and requires fresh inspection after a stale review', as
   expect(api.previewGameSelection).toHaveBeenCalledTimes(1);
 });
 
-it('ignores delayed review after switching to an excluded library handpick and shows rating impact', async () => {
+it('ignores delayed review after switching to an excluded library game and shows rating impact', async () => {
   let finish: (value: ReturnType<typeof preview>) => void = () => {};
   api.previewGameSelection
     .mockImplementationOnce(
@@ -479,9 +481,20 @@ it('ignores delayed review after switching to an excluded library handpick and s
           {
             ...audience,
             isShelf: false,
+            exceptions: [
+              {
+                id: 'racer',
+                name: 'Midnight Racer',
+                minimumAge: 12,
+                maximumAge: 7,
+                reasons: [
+                  'ContentRating',
+                ],
+              },
+            ],
             outcomes: [
               {
-                reason: 'ContentRating',
+                reason: 'NewlyIncluded',
                 count: 1,
               },
             ],
@@ -502,10 +515,15 @@ it('ignores delayed review after switching to an excluded library handpick and s
   fireEvent.click(await screen.findByText('Family Night'));
   await waitFor(() => expect(api.previewGameSelection).toHaveBeenCalledTimes(1));
   fireEvent.click(button('Change destination'));
-  fireEvent.click(button(/FamilyLibrary|Family Library/));
-  await screen.findByText(/Hidden in draft · Above rating limit/);
+  fireEvent.click(button('Make a library exception…'));
+  fireEvent.click(await screen.findByText('Family'));
+  expect(api.listLibraries.mock.calls[0][0].query).toMatchObject({
+    setupOnly: true,
+    limit: 6,
+  });
+  await screen.findByText(/Rated 12\+.*limit is 7/);
   finish(preview('stale'));
-  fireEvent.click(button('Restore and add'));
+  fireEvent.click(button('Allow in Family'));
   await waitFor(() => expect(close).toHaveBeenCalled());
   expect(api.applyGameSelection.mock.calls[0][0].body).toMatchObject({
     reviewKey: 'library',
@@ -525,6 +543,41 @@ it('ignores delayed review after switching to an excluded library handpick and s
       },
     },
   });
+});
+
+it('refuses an individual exception that the rating policy cannot override', async () => {
+  api.previewGameSelection.mockResolvedValue({
+    data: {
+      ...preview().data,
+      audiences: [
+        {
+          ...audience,
+          isShelf: false,
+          exceptions: [
+            {
+              ...game,
+              reasons: [
+                'RefusedClassification',
+              ],
+            },
+          ],
+          outcomes: [
+            {
+              reason: 'RefusedClassification',
+              count: 1,
+            },
+          ],
+        },
+      ],
+    },
+  });
+  open();
+  fireEvent.click(button('Make a library exception…'));
+  fireEvent.click(await screen.findByText('Family'));
+  expect(await screen.findByText(/Cannot allow games with a refused classification/)).toBeVisible();
+  expect(button('Allow in Family')).toBeDisabled();
+  expect(screen.queryByText('Bypasses audience limits')).toBeNull();
+  expect(api.applyGameSelection).not.toHaveBeenCalled();
 });
 
 it('does not blindly replay an unacknowledged save', async () => {

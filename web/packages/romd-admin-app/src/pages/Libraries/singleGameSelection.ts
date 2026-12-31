@@ -51,21 +51,23 @@ function singleGameChoice(destination: Destination, page: LibraryPickPage, game:
         }
       : {}),
   };
-  const action = saved
-    ? 'Already handpicked'
-    : restoring
-      ? permanent
-        ? 'Clear exclusion'
-        : 'Restore and add'
-      : collection
-        ? game.isAutomatic
-          ? 'Pin to keep'
-          : dynamic
-            ? 'Pin game'
-            : 'Add game'
-        : supplied
-          ? 'Keep as a handpick'
-          : 'Handpick for Draft';
+  const action = !collection
+    ? saved
+      ? 'Already allowed'
+      : `Allow in ${page.name}`
+    : saved
+      ? 'Already handpicked'
+      : restoring
+        ? permanent
+          ? 'Clear exclusion'
+          : 'Restore and add'
+        : collection
+          ? game.isAutomatic
+            ? 'Pin to keep'
+            : dynamic
+              ? 'Pin game'
+              : 'Add game'
+          : 'Add game';
   const origins =
     game.selection?.collections
       .map((origin) =>
@@ -75,6 +77,7 @@ function singleGameChoice(destination: Destination, page: LibraryPickPage, game:
       .map((source) => source?.name) ?? [];
   const from = [
     ...origins,
+    game.selection?.fromAllTitles && 'All titles',
     game.selection?.fromAllTrackedGames && 'All tracked games',
     (game.isAutomatic || game.selection?.matchesBuilder) && 'a saved rule',
     ...(game.selection?.libraryInputs
@@ -83,21 +86,19 @@ function singleGameChoice(destination: Destination, page: LibraryPickPage, game:
   ]
     .filter(Boolean)
     .join(', ');
-  const explanation = saved
-    ? collection
+  const explanation = !collection
+    ? saved
+      ? 'Already allowed in this library. Manage exceptions in Edit library.'
+      : `${restoring ? 'This replaces the current exclusion. ' : supplied ? `Already included${from ? ` through ${from}` : ''}. ` : ''}Allow this game for everyone assigned to ${page.name} after publication, even outside its collections and audience limits.`
+    : saved
       ? 'This game is already in the collection. Its position and notes will stay the same.'
-      : 'This library already has an individual pick for this game.'
-    : restoring
-      ? `Clear ${game.isExcluded && game.isSkipped ? 'the exclusion and saved skip' : game.isExcluded ? 'the library exclusion' : 'the saved skip'} and keep this game as a handpick.`
-      : collection
-        ? game.isAutomatic
+      : restoring
+        ? 'Clear the saved skip and keep this game as a handpick.'
+        : game.isAutomatic
           ? 'A rule already includes this game. Pin it to keep its position even if it stops matching.'
           : dynamic
             ? 'Add this game to the end and keep it through future rule changes.'
-            : 'Add this game to the end of the collection.'
-        : supplied
-          ? `Already selected${from ? ` through ${from}` : ''}. A handpick stays in the draft if its source changes.`
-          : 'Save this game as an individual pick in the library draft.';
+            : 'Add this game to the end of the collection.';
   return {
     game,
     selection,
@@ -105,7 +106,7 @@ function singleGameChoice(destination: Destination, page: LibraryPickPage, game:
     action,
     explanation,
     name: page.name,
-    kind: collection ? collectionBehaviorLabel(page.collectionBehavior) : 'Library draft',
+    kind: collection ? collectionBehaviorLabel(page.collectionBehavior) : 'Library exception',
   };
 }
 

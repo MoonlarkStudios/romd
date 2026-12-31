@@ -295,7 +295,14 @@ Migration `20261231124553_CollectionBundles` adds flat collection bundles
 and library links. The effective source view combines direct links and
 bundle members for publication checks and invalidation. Existing library
 sources, selections and shelves keep their original relationships.
-Schema readiness is version 120.
+Migration `20261231204853_LibraryComposition` adds skipped bundle members,
+published shelf snapshots and reviewed exceptions. The effective source view
+excludes skips per library and bundle. Migration `20261231205900_InitializePublishedLibraries`
+captures the visible shelves of published libraries, represents All Titles
+as a built-in source and invalidates pending approvals for individual picks.
+Migration `20261231210200_SerializeLibraryAllowanceReview` guards reviews
+against concurrent rating edits, including the first allowance for a game
+outside the library's selected systems. Schema readiness is version 123.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

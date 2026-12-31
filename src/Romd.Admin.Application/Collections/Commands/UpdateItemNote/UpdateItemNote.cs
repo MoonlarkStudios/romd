@@ -29,11 +29,10 @@ public sealed class UpdateCollectionItemNoteCommandHandler(IReferenceCatalogServ
         var systemKeys = await referenceCatalog.GetSystemKeysAsync(ct);
         return await unitOfWork.ExecuteInTransactionAsync<CollectionDetail>(async token =>
         {
-            var collection = await collectionRepository.LockForItemMutationStagedAsync(command.CollectionId, token);
-            if (collection is null)
+            if (!await collectionRepository.LockForAppendStagedAsync(command.CollectionId, token))
                 return CollectionErrors.NotFound();
 
-            var item = collection.Items.FirstOrDefault(i => i.TitleId == command.TitleId);
+            var item = await collectionRepository.GetMemberForUpdateAsync(command.CollectionId, command.TitleId, token);
             if (item is null)
                 return CollectionErrors.TitleNotInCollection();
 
@@ -41,8 +40,7 @@ public sealed class UpdateCollectionItemNoteCommandHandler(IReferenceCatalogServ
             await collectionRepository.UpdateItemNoteStagedAsync(item, token);
             await unitOfWork.FlushAsync(token);
 
-            var itemDetails = await collectionRepository.GetItemDetailsAsync(command.CollectionId, token);
-            return collection.ToDetail(itemDetails.ToItemDtos(systemKeys), systemKeys);
+            return await collectionRepository.ReadDetailAsync(command.CollectionId, systemKeys, token);
         }, logger, ct);
     }
 }

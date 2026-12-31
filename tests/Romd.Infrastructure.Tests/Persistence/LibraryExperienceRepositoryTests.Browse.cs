@@ -33,6 +33,8 @@ public sealed partial class LibraryExperienceRepositoryTests
         await Check(new(1, SystemId: 999), LibraryBrowseOrder.Name, []);
         await db.LibraryCollections.Where(s => s.CollectionId == 30).ExecuteDeleteAsync();
         await db.MaterializedLibraryTitles.Where(t => t.TitleId == 1).ExecuteUpdateAsync(u => u.SetProperty(t => t.IsPlayable, false));
+        await Check(new(1, Coverage: LibraryCoverage.Uncovered, Completeness: LibraryCompleteness.Incomplete), LibraryBrowseOrder.Name, []);
+        await PublishSeedAsync(db, 1);
         await Check(new(1, Coverage: LibraryCoverage.Uncovered, Completeness: LibraryCompleteness.Incomplete), LibraryBrowseOrder.Name, [1]);
         (await pages.HandleAsync(new(new(1, 50)))).FirstError.Code.ShouldBe("Collections.NotFound");
         (await counts.HandleAsync(new(new(999)))).FirstError.Code.ShouldBe("Libraries.NotFound");
@@ -82,6 +84,8 @@ public sealed partial class LibraryExperienceRepositoryTests
         var renewed = first with { Cursor = (await pages.HandleAsync(first)).Value.Titles.NextCursor.ShouldNotBeNull() };
         await writer.CollectionItems.Where(i => i.CollectionId == 40 && i.TitleId == 5)
             .ExecuteUpdateAsync(u => u.SetProperty(i => i.SortOrder, 10));
+        (await pages.HandleAsync(renewed)).IsError.ShouldBeFalse();
+        await PublishSeedAsync(writer, 1);
         (await pages.HandleAsync(renewed)).FirstError.Code.ShouldBe("Libraries.BrowseExpired");
 
         var ranked = first with { Order = LibraryBrowseOrder.System };

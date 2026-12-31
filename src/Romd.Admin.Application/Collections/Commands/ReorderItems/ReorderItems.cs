@@ -37,8 +37,7 @@ public sealed class ReorderCollectionItemsCommandHandler(IReferenceCatalogServic
             await collectionRepository.ApplyItemOrderStagedAsync(command.CollectionId, collection.Items, token);
             await unitOfWork.FlushAsync(token);
 
-            var itemDetails = await collectionRepository.GetItemDetailsAsync(command.CollectionId, token);
-            return collection.ToDetail(itemDetails.ToItemDtos(systemKeys), systemKeys);
+            return await collectionRepository.ReadDetailAsync(command.CollectionId, systemKeys, token);
         }, logger, ct);
     }
 }
