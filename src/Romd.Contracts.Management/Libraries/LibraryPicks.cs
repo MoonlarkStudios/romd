@@ -15,7 +15,7 @@ public sealed record SelectionSummary(int SelectedCount, int HandpickedCount, in
 public sealed record SelectionOrigin(string CollectionId, bool Handpicked, IReadOnlyList<string> Rules);
 public sealed record GameProvenance(bool Selected, IReadOnlyList<string> RuleKeys, bool HasNote,
     IReadOnlyList<SelectionOrigin> Collections, IReadOnlyList<string> LibraryInputs, bool MatchesBuilder,
-    string? DraftReason, IReadOnlyList<string> Limits);
+    string? DraftReason, IReadOnlyList<string> Limits, bool FromAllTrackedGames = false);
 
 /// <summary>Catalog facts and explicit picks, independent of draft eligibility or shelf placement.</summary>
 public sealed record LibraryPickGame(string Id, string Name, SystemSummary System, DateOnly? ReleaseDate,

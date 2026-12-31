@@ -11,6 +11,7 @@ public sealed record LibraryConfiguration
     public IReadOnlyList<string> RequiredCollectionIds { get; init; } = [];
     public IReadOnlyList<string> ExcludedCollectionIds { get; init; } = [];
     public IReadOnlyList<LibraryInput> LibraryInputs { get; init; } = [];
+    public bool IncludeAllTrackedGames { get; init; }
     public bool IncludeMatchingGames { get; init; }
     public IReadOnlyList<string> MatchingSystemKeys { get; init; } = [];
     public IReadOnlyList<string> MatchingGenres { get; init; } = [];

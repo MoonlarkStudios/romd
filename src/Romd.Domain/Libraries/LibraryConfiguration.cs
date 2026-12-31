@@ -103,6 +103,8 @@ public sealed record LibraryConfiguration
     }
 
     public CatalogRuleSet CatalogRules { get; init; } = CatalogRuleSet.Empty;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeAllTrackedGames { get; init; }
     public bool IncludeMatchingGames { get; init; }
     public IReadOnlyList<int> MatchingPlatformIds
     {
@@ -129,10 +131,10 @@ public sealed record LibraryConfiguration
         CatalogRules.Filters.Count > 0;
 
     public bool CanBoundSelection() => TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
-        CatalogRules.Filters.Count == 0 && !IncludeMatchingGames && !LibraryInputs.Any(i => i.Role == LibraryInputRole.Include && i.Mode == LibrarySourceMode.LiveRules);
+        CatalogRules.Filters.Count == 0 && !IncludeAllTrackedGames && !IncludeMatchingGames && !LibraryInputs.Any(i => i.Role == LibraryInputRole.Include && i.Mode == LibrarySourceMode.LiveRules);
 
     public bool HasOpenSelection() => TitleSelectionMode == LibraryTitleSelectionMode.Rules ||
-        CatalogRules.Filters.Count > 0 || IncludeMatchingGames || LibraryInputs.Any(input => input.Role == LibraryInputRole.Include);
+        CatalogRules.Filters.Count > 0 || IncludeAllTrackedGames || IncludeMatchingGames || LibraryInputs.Any(input => input.Role == LibraryInputRole.Include);
 
     // Scope
     public int? SourceLibraryId { get; init; }
@@ -270,7 +272,7 @@ public static class LibraryConfigurationValidator
             return "Choose valid matching rules.";
 
         if (config.TitleSelectionMode != LibraryTitleSelectionMode.Builder &&
-            (collections.Length > 0 || config.LibraryInputs.Count > 0 || config.IncludeMatchingGames))
+            (collections.Length > 0 || config.LibraryInputs.Count > 0 || config.IncludeAllTrackedGames || config.IncludeMatchingGames))
             return "Choose the builder to combine game sources.";
 
         if (config.TitleSelectionMode == LibraryTitleSelectionMode.Builder &&

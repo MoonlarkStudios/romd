@@ -229,7 +229,19 @@ public sealed class LibraryEndpointsTests
             typeof(string),
             typeof(string),
             typeof(CancellationToken),
-            typeof(int));
+            typeof(int),
+            typeof(bool));
+        AssertParameters("GetSetup",
+            typeof(Sqid),
+            typeof(HttpContext),
+            typeof(IQueryHandler<GetLibraryByIdQuery, ContractLibrary>),
+            typeof(CancellationToken));
+        AssertParameters("UpdateSetup",
+            typeof(Sqid),
+            typeof(HttpContext),
+            typeof(ContractLibraryConfiguration),
+            typeof(ICommandHandler<UpdateLibraryCommand, ContractLibrary>),
+            typeof(CancellationToken));
         AssertParameters("GetById",
             typeof(Sqid),
             typeof(IQueryHandler<GetLibraryByIdQuery, ContractLibrary>),
@@ -511,6 +523,8 @@ public sealed class LibraryEndpointsTests
             new("/collections/{collectionId}/library-placements", "GET", "ListCollectionLibraryPlacements", [200, 400, 404], typeof(Page<CollectionLibraryPlacement>)),
             new("/libraries", "GET", "ListLibraries", [200, 400], typeof(Page<ContractLibrary>)),
             new("/libraries/{libraryId}", "GET", "GetLibrary", [200, 404], typeof(ContractLibrary)),
+            new("/libraries/{libraryId}/setup", "GET", "GetLibrarySetup", [200, 404, 409], typeof(ContractLibrary)),
+            new("/libraries/{libraryId}/setup", "PUT", "UpdateLibrarySetup", [200, 400, 404, 409, 412, 428], typeof(ContractLibrary)),
             new("/libraries/{libraryId}/disc-set-options", "GET", "GetLibraryDiscSetOptions", [200, 400, 404], typeof(LibraryDiscSetOptions)),
             new("/libraries", "POST", "CreateLibrary", [201, 400, 409], typeof(ContractLibrary)),
             new("/libraries/{libraryId}", "PATCH", "UpdateLibrary", [200, 400, 404, 409], typeof(ContractLibrary)),
@@ -567,6 +581,8 @@ public sealed class LibraryEndpointsTests
     private static readonly string[] InScopeMethodNames =
     [
         "GetAll",
+        "GetSetup",
+        "UpdateSetup",
         "GetById",
         "Create",
         "Update",

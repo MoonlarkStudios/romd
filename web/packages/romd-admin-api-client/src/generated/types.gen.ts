@@ -889,6 +889,7 @@ export type GameProvenance = {
     matchesBuilder: boolean;
     draftReason: null | string;
     limits: Array<string>;
+    fromAllTrackedGames?: boolean;
 };
 
 export type GameRuleEdit = {
@@ -1378,6 +1379,9 @@ export type Library = {
     name: string;
     collectionIds?: null | Array<string>;
     configuration?: null | LibraryConfiguration;
+    revision?: null | string;
+    handpickedCount?: number;
+    excludedCount?: number;
     catalogRuleCount?: number;
     configurationState: string;
     configurationError?: null | string;
@@ -1459,6 +1463,7 @@ export type LibraryConfiguration = {
     requiredCollectionIds?: Array<string>;
     excludedCollectionIds?: Array<string>;
     libraryInputs?: Array<LibraryInput>;
+    includeAllTrackedGames?: boolean;
     includeMatchingGames?: boolean;
     matchingSystemKeys?: Array<string>;
     matchingGenres?: Array<string>;
@@ -1523,6 +1528,9 @@ export type LibraryEvaluation = {
     removedCount: number;
     removalReasons: Array<LibraryEvaluationReason>;
     page: PageOfLibraryEvaluationTitle;
+    visibleOwnedCount?: null | number;
+    playableCount?: null | number;
+    setupRevision?: null | string;
 };
 
 export type LibraryEvaluationReason = {
@@ -1538,6 +1546,7 @@ export type LibraryEvaluationRequest = {
     limit?: number;
     collectionChange?: null | LibraryCollectionChange;
     resumeAfterTitleId?: null | string;
+    useSavedChoices?: boolean;
 };
 
 export type LibraryEvaluationTitle = {
@@ -1555,6 +1564,7 @@ export type LibraryEvaluationTitle = {
     ratingAge: null | number;
     attachedCollectionCount: number;
     matchedInputs?: Array<LibraryInput>;
+    fromAllTrackedGames?: boolean;
     ruleMatched?: boolean;
     audienceBlocks?: Array<string>;
     sourceCollectionIds?: Array<string>;
@@ -4938,6 +4948,7 @@ export type ListLibrariesData = {
         query?: string;
         cursor?: string;
         limit?: number;
+        setupOnly?: boolean;
     };
     url: '/api/libraries';
 };
@@ -5330,6 +5341,90 @@ export type ListLibraryCollectionsResponses = {
 };
 
 export type ListLibraryCollectionsResponse = ListLibraryCollectionsResponses[keyof ListLibraryCollectionsResponses];
+
+export type GetLibrarySetupData = {
+    body?: never;
+    path: {
+        libraryId: string;
+    };
+    query?: never;
+    url: '/api/libraries/{libraryId}/setup';
+};
+
+export type GetLibrarySetupErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type GetLibrarySetupError = GetLibrarySetupErrors[keyof GetLibrarySetupErrors];
+
+export type GetLibrarySetupResponses = {
+    /**
+     * OK
+     */
+    200: Library;
+};
+
+export type GetLibrarySetupResponse = GetLibrarySetupResponses[keyof GetLibrarySetupResponses];
+
+export type UpdateLibrarySetupData = {
+    body: LibraryConfiguration;
+    headers: {
+        /**
+         * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
+         */
+        'If-Match': string;
+    };
+    path: {
+        libraryId: string;
+    };
+    query?: never;
+    url: '/api/libraries/{libraryId}/setup';
+};
+
+export type UpdateLibrarySetupErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+    /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Precondition Required
+     */
+    428: ProblemDetails;
+};
+
+export type UpdateLibrarySetupError = UpdateLibrarySetupErrors[keyof UpdateLibrarySetupErrors];
+
+export type UpdateLibrarySetupResponses = {
+    /**
+     * OK
+     */
+    200: Library;
+};
+
+export type UpdateLibrarySetupResponse = UpdateLibrarySetupResponses[keyof UpdateLibrarySetupResponses];
 
 export type ListLibraryPicksData = {
     body?: never;

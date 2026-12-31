@@ -23,6 +23,101 @@ public sealed partial class EssentialsLibraryEndpointsTests
     private const string ApplySelection = "/api/game-selections/batch-apply";
 
     [Fact]
+    public async Task LibrarySetup_TrackedSourceAndLimits_PreserveChoicesAndRejectStaleEdits()
+    {
+        await using var fixture = await DeliveryFixture.CreateAsync();
+        await using var host = fixture.CreateAdminHost();
+        var actor = Guid.NewGuid();
+        await SeedAsync(fixture, actor);
+        using var admin = host.CreateClient().WithTestUser(actor, "curator@localhost", [RomdRoleType.Admin]);
+        var json = host.Services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+        await using var db = fixture.CreateSetupDbContext();
+        await db.TrackedTitles.Where(t => t.TitleId == 7).ExecuteDeleteAsync();
+        var initial = new LibraryConfiguration
+        {
+            TitleSelectionMode = LibraryTitleSelectionMode.Builder,
+            SourceCollectionIds = [Shelves[0].PublicId, Shelves[1].PublicId],
+            IncludeTitleIds = [IdCoder.Encode(35), IdCoder.Encode(68)],
+            ExcludeTitleIds = [IdCoder.Encode(9)],
+            ContentRatingPolicy = new ContentRatingPolicy { MaxMinimumAge = 10 }
+        };
+        using var create = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("School", initial), json);
+        var library = (await create.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+        string path = $"/api/libraries/{library.Id}";
+        var setup = (await admin.GetFromJsonAsync<Library>(path + "/setup", json)).ShouldNotBeNull();
+        var revision = setup.Revision.ShouldNotBeNull();
+        setup.HandpickedCount.ShouldBe(2);
+        setup.ExcludedCount.ShouldBe(1);
+        var config = setup.Configuration.ShouldNotBeNull();
+        config.IncludeTitleIds.ShouldBeEmpty();
+        config.ExcludeTitleIds.ShouldBeEmpty();
+
+        async Task<LibraryEvaluation> Evaluate(LibraryConfiguration proposed, string version)
+        {
+            using var response = await admin.PostAsJsonAsync(path + "/configuration/preview",
+                new LibraryEvaluationRequest(proposed, "all", Limit: 100, UseSavedChoices: true), json);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+            var evaluation = (await response.Content.ReadFromJsonAsync<LibraryEvaluation>(json)).ShouldNotBeNull();
+            evaluation.SetupRevision.ShouldBe(version);
+            return evaluation;
+        }
+
+        var original = await Evaluate(config, revision);
+        original.MatchingCount.ShouldBe(16);
+        var picks = config with { SourceCollectionIds = [] };
+        var alone = await Evaluate(picks, revision);
+        alone.MatchingCount.ShouldBe(1);
+        alone.Page.Items.Single(t => t.IsEligible).Id.ShouldBe(IdCoder.Encode(35));
+        alone.Page.Items.Single(t => t.Id == IdCoder.Encode(68)).Reason.ShouldBe("ContentRating");
+        var broad = picks with { IncludeAllTrackedGames = true, AllowedSystemKeys = ["snes"], IncludeUntrackedTitles = true };
+        var result = await Evaluate(broad, revision);
+        result.MatchingCount.ShouldBe(32);
+        result.VisibleOwnedCount.ShouldBe(32);
+        result.PlayableCount.ShouldBe(32);
+        result.Page.Items.Single(t => t.Id == IdCoder.Encode(35)).Reason.ShouldBe("SystemScope");
+        result.Page.Items.Single(t => t.Id == IdCoder.Encode(7)).FromAllTrackedGames.ShouldBeFalse();
+        result.Page.Items.Single(t => t.Id == IdCoder.Encode(9)).Reason.ShouldBe("ManualExclude");
+
+        async Task<HttpResponseMessage> Save(LibraryConfiguration proposal, string? tag)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Put, path + "/setup")
+            {
+                Content = JsonContent.Create(proposal, options: json)
+            };
+            if (tag is not null)
+                request.Headers.IfMatch.ParseAdd($"\"{tag}\"");
+            return await admin.SendAsync(request);
+        }
+
+        using var missing = await Save(broad, null);
+        missing.StatusCode.ShouldBe(HttpStatusCode.PreconditionRequired);
+        using var save = await Save(broad, revision);
+        save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
+        var saved = (await save.Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+        saved.Revision.ShouldNotBe(revision);
+        saved.Configuration!.IncludeTitleIds.ShouldBeEmpty();
+        saved.Configuration.IncludeAllTrackedGames.ShouldBeTrue();
+        save.Headers.ETag?.Tag.ShouldBe($"\"{saved.Revision}\"");
+        using var stale = await Save(picks, revision);
+        stale.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
+        await Evaluate(broad, saved.Revision.ShouldNotBeNull());
+        var full = (await admin.GetFromJsonAsync<Library>(path, json)).ShouldNotBeNull();
+        full.Configuration!.IncludeTitleIds.ShouldBe(initial.IncludeTitleIds);
+        full.Configuration.ExcludeTitleIds.ShouldBe(initial.ExcludeTitleIds);
+        full.LastMaterializedAt.ShouldBeNull();
+
+        var now = fixture.TimeProvider.GetUtcNow();
+        db.TrackedTitles.Add(new TrackedTitleEntity { TitleId = 7, CreatedAt = now, UpdatedAt = now });
+        await db.SaveChangesAsync();
+        var latest = (await admin.GetFromJsonAsync<Library>(path + "/setup", json)).ShouldNotBeNull();
+        var tracked = await Evaluate(broad, latest.Revision.ShouldNotBeNull());
+        tracked.MatchingCount.ShouldBe(33);
+        tracked.Page.Items.Single(t => t.Id == IdCoder.Encode(7)).FromAllTrackedGames.ShouldBeTrue();
+        var empty = await Evaluate(broad with { IncludeAllTrackedGames = false }, latest.Revision);
+        empty.MatchingCount.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task GameSelection_OverlappingFiltersAndExceptions_SaveLargeDraftIncludingBlockedGamesOnce()
     {
         await using var fixture = await DeliveryFixture.CreateAsync();

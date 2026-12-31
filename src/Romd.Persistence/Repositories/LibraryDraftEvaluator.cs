@@ -48,7 +48,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
     }
 
     public async Task<ErrorOr<LibraryEvaluation>> EvaluateAsync(int libraryId,
-        LibraryConfiguration configuration, string view, string? search, int afterId, CancellationToken ct, string? cursor = null, int limit = 48, CollectionChange? change = null)
+        LibraryConfiguration configuration, string view, string? search, int afterId, CancellationToken ct, string? cursor = null, int limit = 48, CollectionChange? change = null, bool useSavedChoices = false)
     {
         if (LibraryConfigurationValidator.Validate(configuration) is not null ||
             view is not ("matching" or "added" or "removed" or "excluded" or "all") ||
@@ -77,6 +77,15 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         var saved = library.Configuration;
         // An impact preview isolates one prospective shared edit against current saved policies.
         configuration = change is not null ? saved : configuration with { CatalogRules = saved.CatalogRules };
+        if (useSavedChoices)
+        {
+            if (change is not null)
+                return LibraryErrors.InvalidConfiguration();
+            var merged = LibrarySetup.Resolve(library, configuration);
+            if (merged.IsError)
+                return merged.Errors;
+            configuration = merged.Value;
+        }
         var savedSource = await LibrarySourcePlan.ResolveAsync(context, libraryId, saved, ct);
         var draftSource = saved.SourceLibraryId == configuration.SourceLibraryId && saved.SourceMode == configuration.SourceMode &&
             saved.LibraryInputs.SequenceEqual(configuration.LibraryInputs)
@@ -90,7 +99,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         var versions = collectionIds.Length == 0 ? [] : await context.Collections
             .Where(c => collectionIds.Contains(c.Id)).OrderBy(c => c.Id)
             .Select(c => new { c.Id, c.MembershipRevision }).ToArrayAsync(ct);
-        string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId, versions, change,
+        string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId, versions, change, useSavedChoices,
             library.MaterializationRevision, configuration, configuration.SourceCollectionIds, configuration.RequiredCollectionIds,
             configuration.ExcludedCollectionIds, savedSource?.Inputs, draftSource.Inputs, view, search?.Trim().ToLowerInvariant(), "id:asc");
         var decoded = KeysetCursor.Decode<IntegerPosition>(cursor, fingerprint, p => p.IsValid);
@@ -119,7 +128,9 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         // need ROM ownership. Counts depend on active DAT sources alone.
         // A live source may enforce different ownership or DAT filters. Use the same
         // bounded release batch for both policies and each of their source levels.
-        bool deferOwnership = saved.ShowMissingGames && configuration.ShowMissingGames &&
+        // Setup also needs distinct owned and playable counts across all pages.
+        int owned = 0, playable = 0;
+        bool deferOwnership = !useSavedChoices && saved.ShowMissingGames && configuration.ShowMissingGames &&
             savedSource is { UsesRules: false } && !draftSource.UsesRules;
         var projected = new Dictionary<int, MaterializedLibraryTitle>();
 
@@ -164,6 +175,15 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                     removalReasons[reason] = removalReasons.GetValueOrDefault(reason) + 1;
                 }
 
+                MaterializedLibraryTitle? result = null;
+                if (useSavedChoices && isEligible)
+                {
+                    result = MaterializedLibraryProjectionBuilder.Build(libraryId, [draftFacts], configuration).Titles.Single();
+                    if (result.IsOwned)
+                        owned++;
+                    if (result.IsPlayable)
+                        playable++;
+                }
                 if (hasNextPage || title.Id <= afterId)
                     continue;
                 bool matchesView = view switch
@@ -184,7 +204,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
 
                 if (isEligible && !deferOwnership)
                 {
-                    projected.Add(title.Id, MaterializedLibraryProjectionBuilder.Build(libraryId, [draftFacts], configuration).Titles.Single());
+                    projected.Add(title.Id, result ?? MaterializedLibraryProjectionBuilder.Build(libraryId, [draftFacts], configuration).Titles.Single());
                 }
                 filtered.Add((draftFacts with { Candidates = [] }, title.Name, wasEligible, reason));
             }
@@ -221,6 +241,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 posters.GetValueOrDefault(id), r.WasEligible, r.Reason is null, release?.IsOwned ?? false,
                 release?.IsPlayable ?? false, r.Reason, basis?.Board.ToString(), basis?.Code, basis?.MinimumAge, detail.Collections)
             {
+                FromAllTrackedGames = configuration.IncludeAllTrackedGames && r.Title.IsTracked,
                 RuleMatched = MaterializedLibraryProjectionBuilder.MatchesRule(r.Title, configuration),
                 AudienceBlocks = MaterializedLibraryProjectionBuilder.AudienceBlocks(r.Title, configuration).ToArray(),
                 MatchedInputs = r.Title.MatchedInputs.Select(input => new Romd.Contracts.Management.Libraries.LibraryInput(
@@ -237,7 +258,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 Items = items,
                 HasNextPage = hasNextPage,
                 NextCursor = hasNextPage ? KeysetCursor.Encode(new IntegerPosition(filtered[^1].Title.TitleId), fingerprint) : null
-            });
+            }, !useSavedChoices ? null : owned, !useSavedChoices ? null : playable,
+            useSavedChoices ? library.MaterializationRevision.ToString() : null);
     }
 
     private async IAsyncEnumerable<PreviewTitle[]> ReadPreviewBatchesAsync(

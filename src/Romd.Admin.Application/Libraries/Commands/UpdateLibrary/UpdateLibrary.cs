@@ -21,7 +21,7 @@ public sealed record UpdateLibraryCommand(
     int LibraryId,
     string Name,
     LibraryConfiguration? Configuration,
-    bool? IsDefault, bool PreserveHandpicks = false) : ICommand<ContractLibrary>;
+    bool? IsDefault, bool PreserveHandpicks = false, RevisionPrecondition? SetupPrecondition = null) : ICommand<ContractLibrary>;
 
 public sealed record UpdateLibraryPicksCommand(int LibraryId, IReadOnlyList<int> Add, IReadOnlyList<int> Remove,
     RevisionPrecondition Precondition) : ICommand<LibraryPickSummary>;
@@ -73,12 +73,12 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
     {
         var systemKeys = await referenceCatalog.GetSystemKeysAsync(ct);
         var receipt = await SaveAsync(command, null, ct);
-        return receipt.IsError ? receipt.Errors : receipt.Value.ToContract(systemKeys, deliveryPolicy);
+        return receipt.IsError ? receipt.Errors : receipt.Value.ToContract(systemKeys, deliveryPolicy, setupOnly: command.SetupPrecondition is not null);
     }
 
     private async Task<ErrorOr<Library>> SaveAsync(UpdateLibraryCommand command, Guid? expectedRevision, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(command.Name))
+        if (command.SetupPrecondition is null && string.IsNullOrWhiteSpace(command.Name))
         {
             return LibraryErrors.NameRequired();
         }
@@ -111,6 +111,17 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                 // Catalog rules are edited only by the reviewed picker. A settings
                 // edit must preserve the current server-owned filters and exceptions.
                 var configuration = (command.Configuration ?? previous) with { CatalogRules = previous.CatalogRules };
+                if (command.SetupPrecondition is { } condition)
+                {
+                    if (!condition.IsSatisfiedBy(library.MaterializationRevision))
+                        return Error.Custom(412, "Libraries.PreconditionFailed", "This draft changed. Reload the saved setup before continuing.");
+                    if (command.PreserveHandpicks || command.Configuration is null || command.IsDefault.HasValue)
+                        return LibraryErrors.InvalidConfiguration();
+                    var merged = LibrarySetup.Resolve(library, configuration);
+                    if (merged.IsError)
+                        return merged.Errors;
+                    configuration = merged.Value;
+                }
                 if (configuration.Inputs().Any() && !await libraryRepository.CanUseInputsAsync(command.LibraryId, configuration, token))
                     return LibraryErrors.SourceUnavailable();
 
@@ -126,7 +137,7 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                 }
 
                 var now = clock.GetUtcNow();
-                library.UpdateConfiguration(command.Name, configuration, now);
+                library.UpdateConfiguration(command.SetupPrecondition is null ? command.Name : library.Name, configuration, now);
                 if (command.IsDefault == true)
                 {
                     library.MarkAsDefault(now);
@@ -159,7 +170,7 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                     token);
                 // The store issues its own materialization revision when flushing a draft.
                 // Return that exact validator while the transaction still owns the write.
-                if (expectedRevision.HasValue)
+                if (expectedRevision.HasValue || command.SetupPrecondition is not null)
                     return await libraryRepository.GetByIdAsync(library.Id, token) ??
                         throw new InvalidOperationException("The staged library was not found.");
                 return library;

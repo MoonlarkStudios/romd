@@ -63,6 +63,7 @@ internal static class TrackingLibraryInvalidation
                       (reason.linked AND NOT library."HasUnclaimedMaterializationUpdates")
                       -- A live ancestor can require tracking even if the child allows untracked titles.
                       OR ((NOT reason.tracking_config @> '{{"IncludeUntrackedTitles":true}}'::jsonb
+                           OR reason.tracking_config->'IncludeAllTrackedGames' = 'true'::jsonb
                            OR reason.tracking_config->'SourceMode' = '1'::jsonb
                            OR EXISTS (SELECT 1 FROM romd."LibraryDependencies" d
                                WHERE d."LibraryId" = library."Id" AND d."Mode" = 1))
@@ -75,6 +76,7 @@ internal static class TrackingLibraryInvalidation
                                     WHEN reason.tracking_config->'TitleSelectionMode' = '1'::jsonb
                                     THEN COALESCE(reason.tracking_config->'IncludeTitleIds', '[]'::jsonb) @> jsonb_build_array(title."Id")
                                     WHEN reason.tracking_config->'TitleSelectionMode' = '2'::jsonb
+                                        AND NOT COALESCE(reason.tracking_config->'IncludeAllTrackedGames' = 'true'::jsonb, false)
                                         AND NOT COALESCE(reason.tracking_config->'IncludeMatchingGames' = 'true'::jsonb, false)
                                         AND NOT EXISTS (SELECT 1 FROM romd."LibraryDependencies" d WHERE d."LibraryId" = library."Id")
                                         -- A title may enter a collection concurrently. Only narrow

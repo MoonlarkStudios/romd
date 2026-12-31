@@ -7,7 +7,7 @@ public sealed record LibraryEvaluationRequest(
     LibraryConfiguration Configuration,
     string View = "matching",
     string? Query = null,
-    string? Cursor = null, int Limit = 48, LibraryCollectionChange? CollectionChange = null, string? ResumeAfterTitleId = null);
+    string? Cursor = null, int Limit = 48, LibraryCollectionChange? CollectionChange = null, string? ResumeAfterTitleId = null, bool UseSavedChoices = false);
 
 public sealed record LibraryEvaluationTitle(
     string Id, string Name, string PlatformName, string? CoverUrl,
@@ -16,6 +16,7 @@ public sealed record LibraryEvaluationTitle(
     int AttachedCollectionCount)
 {
     public IReadOnlyList<LibraryInput> MatchedInputs { get; init; } = [];
+    public bool FromAllTrackedGames { get; init; }
     public bool RuleMatched { get; init; }
     public IReadOnlyList<string> AudienceBlocks { get; init; } = [];
     public IReadOnlyList<string> SourceCollectionIds { get; init; } = [];
@@ -27,4 +28,4 @@ public sealed record LibraryEvaluation(
     DateTimeOffset EvaluatedAt,
     int SavedCount, int MatchingCount, int AddedCount, int RemovedCount,
     IReadOnlyList<LibraryEvaluationReason> RemovalReasons,
-    Page<LibraryEvaluationTitle> Page);
+    Page<LibraryEvaluationTitle> Page, int? VisibleOwnedCount = null, int? PlayableCount = null, string? SetupRevision = null);

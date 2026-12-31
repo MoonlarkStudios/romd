@@ -124,6 +124,12 @@ public static class LibraryEndpoints
             (await handler.HandleAsync(new(request), ct)).Match(Results.Ok, ToLibraryProblem))
             .WithName("ApplyGameSelection").Produces<LibraryPickSummary>().ProducesProblems(400, 404, 409);
 
+        group.MapGet("{libraryId}/setup", GetSetup)
+            .WithName("GetLibrarySetup").Produces<ContractLibrary>().ProducesProblems(404, 409).ETagOnlyRead();
+
+        group.MapPut("{libraryId}/setup", UpdateSetup)
+            .WithName("UpdateLibrarySetup").Produces<ContractLibrary>().ProducesProblems(404, 409).ConditionalWrite();
+
         group.MapGet("{libraryId}/picks", ListPicks)
             .WithName("ListLibraryPicks").Produces<LibraryPickPage>().ProducesProblems(404, 409).ETagOnlyRead();
 
@@ -196,7 +202,7 @@ public static class LibraryEndpoints
         if (configuration is null || failures.Count > 0)
             return InvalidConfiguration(failures);
         var result = await handler.HandleAsync(new(libraryId.Value, configuration, request.View, request.Query, resume ?? 0,
-            request.Cursor, request.Limit, change), ct);
+            request.Cursor, request.Limit, change, request.UseSavedChoices), ct);
         return result.Match(Results.Ok, ToLibraryProblem);
     }
 
@@ -245,6 +251,33 @@ public static class LibraryEndpoints
             cursor, limit, true, ruleKey, null, titleId), ct))
             .Match(Results.Ok, ToLibraryProblem);
 
+    private static async Task<IResult> GetSetup(Sqid libraryId, HttpContext context,
+        IQueryHandler<GetLibraryByIdQuery, ContractLibrary> handler, CancellationToken ct)
+    {
+        var result = await handler.HandleAsync(new(libraryId, true), ct);
+        if (result.IsError)
+            return ToLibraryProblem(result.Errors);
+        return result.Value.Revision is { } revision
+            ? Results.Ok(result.Value).WithETag(context, revision)
+            : ToLibraryProblem([Error.Conflict("Libraries.InvalidBaseline", "Repair the library configuration before editing sources.")]);
+    }
+
+    private static async Task<IResult> UpdateSetup(Sqid libraryId, HttpContext context,
+        ContractLibraryConfiguration request, [FromServices] IReferenceCatalogService referenceCatalog,
+        ICommandHandler<UpdateLibraryCommand, ContractLibrary> handler, CancellationToken ct)
+    {
+        var condition = Preconditions.IfMatch(context, "Libraries");
+        if (condition.IsError)
+            return ToLibraryProblem(condition.Errors);
+        var failures = new Dictionary<string, string[]>();
+        var configuration = await MapConfigFromDto(request, referenceCatalog, failures, ct);
+        if (configuration is null || failures.Count > 0)
+            return InvalidConfiguration(failures);
+        var result = await handler.HandleAsync(new(libraryId, string.Empty, configuration, null,
+            SetupPrecondition: condition.Value), ct);
+        return result.Match(library => Results.Ok(library).WithETag(context, library.Revision!), ToLibraryProblem);
+    }
+
     private static async Task<IResult> UpdatePicks(Sqid libraryId, HttpContext context, UpdateLibraryPicksRequest request,
         ICommandHandler<UpdateLibraryPicksCommand, LibraryPickSummary> handler, CancellationToken ct)
     {
@@ -291,9 +324,9 @@ public static class LibraryEndpoints
         (await handler.HandleAsync(new(libraryId.Value, view), ct)).Match(Results.Ok, ToLibraryProblem);
 
     private static async Task<IResult> GetAll(IQueryHandler<ListLibrariesQuery, Page<ContractLibrary>> handler,
-        string? query, string? cursor, CancellationToken cancellationToken, [Range(1, 100)] int limit = 50)
+        string? query, string? cursor, CancellationToken cancellationToken, [Range(1, 100)] int limit = 50, bool setupOnly = false)
     {
-        var result = await handler.HandleAsync(new ListLibrariesQuery(query, cursor, limit), cancellationToken);
+        var result = await handler.HandleAsync(new ListLibrariesQuery(query, cursor, limit, setupOnly), cancellationToken);
         return result.Match(Results.Ok, errors => errors.ToProblem());
     }
 
@@ -469,6 +502,7 @@ public static class LibraryEndpoints
             ExcludedCollectionIds = excluded,
             LibraryInputs = dto.LibraryInputs.Select((i, index) =>
                 new Romd.Domain.Libraries.LibraryInput(inputIds[index], i.Mode.ToDomain(), i.Role.ToDomain())).ToArray(),
+            IncludeAllTrackedGames = dto.IncludeAllTrackedGames,
             IncludeMatchingGames = dto.IncludeMatchingGames,
             MatchingPlatformIds = matching,
             MatchingGenres = dto.MatchingGenres,

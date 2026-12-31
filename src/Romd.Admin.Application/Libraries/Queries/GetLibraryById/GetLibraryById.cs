@@ -6,7 +6,7 @@ using Romd.Contracts.Management.Libraries;
 
 namespace Romd.Admin.Application.Libraries.Queries.GetLibraryById;
 
-public sealed record GetLibraryByIdQuery(int LibraryId) : IQuery<Library>;
+public sealed record GetLibraryByIdQuery(int LibraryId, bool SetupOnly = false) : IQuery<Library>;
 
 public sealed class GetLibraryByIdQueryHandler(IReferenceCatalogService referenceCatalog, ILibraryRepository libraryRepository,
     ILibraryExperienceRepository experienceRepository, RomDeliveryPolicy deliveryPolicy)
@@ -25,6 +25,6 @@ public sealed class GetLibraryByIdQueryHandler(IReferenceCatalogService referenc
         int? gameCount = library.HasValidConfiguration && library.LastMaterializedAt.HasValue
             ? (await experienceRepository.GetPublishedGameCountsAsync([library.Id], ct)).GetValueOrDefault(library.Id)
             : null;
-        return library.ToContract(await referenceCatalog.GetSystemKeysAsync(ct), deliveryPolicy, gameCount);
+        return library.ToContract(await referenceCatalog.GetSystemKeysAsync(ct), deliveryPolicy, gameCount, query.SetupOnly);
     }
 }

@@ -59,6 +59,7 @@ public sealed class PreconditionOpenApiContractTests(ApiContractPolicyGuardrailT
     }
 
     [Theory]
+    [InlineData("admin", "/api/libraries/{libraryId}/setup", "put", true)]
     [InlineData("admin", "/api/libraries/{libraryId}/picks", "patch", true)]
     [InlineData("admin", "/api/systems/{systemKey}", "patch", true)]
     [InlineData("admin", "/api/systems/{systemKey}/enrichment/defaults", "patch", true)]
@@ -141,6 +142,7 @@ public sealed class PreconditionOpenApiContractTests(ApiContractPolicyGuardrailT
     [InlineData("admin", "/api/titles/{titleId}/media/{mediaId}")]
     [InlineData("admin", "/api/titles/{titleId}/artwork")]
     [InlineData("admin", "/api/titles/{titleId}/artwork/{role}")]
+    [InlineData("admin", "/api/libraries/{libraryId}/setup")]
     [InlineData("admin", "/api/libraries/{libraryId}/picks")]
     [InlineData("admin", "/api/titles/{titleId}/artwork-assets")]
     [InlineData("admin", "/api/titles/{titleId}/artwork-rejections")]

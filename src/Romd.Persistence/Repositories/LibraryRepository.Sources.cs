@@ -47,7 +47,7 @@ public sealed partial class LibraryRepository
     public async Task<bool> PreservesHandpicksAsync(LibraryConfiguration previous, LibraryConfiguration proposed, CancellationToken ct)
     {
         if (previous.TitleSelectionMode != LibraryTitleSelectionMode.IncludeOnly ||
-            proposed.TitleSelectionMode != LibraryTitleSelectionMode.Builder || proposed.IncludeMatchingGames ||
+            proposed.TitleSelectionMode != LibraryTitleSelectionMode.Builder || proposed.IncludeAllTrackedGames || proposed.IncludeMatchingGames ||
             previous.CatalogRules.Filters.Count > 0 ||
             proposed.LibraryInputs.Count > 0 || proposed.RequiredCollectionIds.Count > 0 || proposed.ExcludedCollectionIds.Count > 0)
             return false;

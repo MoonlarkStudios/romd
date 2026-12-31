@@ -44,7 +44,7 @@ public sealed partial class LibraryDraftEvaluator
             // The common case needs only IDs. Advanced sources and limits use the
             // same evaluator as the Draft counts.
             if (config.TitleSelectionMode != Mode.Rules && !config.Inputs().Any() &&
-                !config.IncludeMatchingGames && config.RequiredCollectionIds.Count == 0 &&
+                !config.IncludeAllTrackedGames && !config.IncludeMatchingGames && config.RequiredCollectionIds.Count == 0 &&
                 config.ExcludedCollectionIds.Count == 0 && config.AllowedGenres.Count == 0 &&
                 config.AllowedPlatformIds.Count == 0)
             {
@@ -151,7 +151,7 @@ public sealed partial class LibraryDraftEvaluator
                 result[id] = new(MaterializedLibraryProjectionBuilder.IsSelected(t, config), keys[id], false, origins,
                     parents, config.TitleSelectionMode == Mode.Rules || config.IncludeMatchingGames &&
                     MaterializedLibraryProjectionBuilder.MatchesRule(t, config with { CatalogRules = CatalogRuleSet.Empty }),
-                    reason, MaterializedLibraryProjectionBuilder.AudienceBlocks(t, config).ToArray());
+                    reason, MaterializedLibraryProjectionBuilder.AudienceBlocks(t, config).ToArray(), config.IncludeAllTrackedGames && t.IsTracked);
             }
         }
         return result;
