@@ -12,7 +12,11 @@ import {
   Tooltip,
   UnstyledButton,
 } from '@mantine/core';
-import type { GameSelectionAudience, GameSelectionItem } from '@romd/admin-api-client';
+import type {
+  GameSelectionAudience,
+  GameSelectionItem,
+  GameSelectionPreview,
+} from '@romd/admin-api-client';
 import {
   IconChevronLeft,
   IconChevronRight,
@@ -31,6 +35,7 @@ import classes from './LibraryPicks.module.css';
 import { ruleLabel } from './SelectionRules';
 import { labels } from './selectionLabels';
 import { type LibraryPicksState, pickLimit, previewSelection } from './useLibraryPicks';
+import { gamesLabel, useSelectionSave } from './useSelectionSave';
 
 const choiceLabel: Record<string, string> = {
   Source: 'Collection',
@@ -76,6 +81,22 @@ function summary(
   ]
     .filter(Boolean)
     .join(' · ');
+}
+
+function saveProgress(browser: LibraryPicksState, preview: GameSelectionPreview) {
+  const { source, addCount, removeCount } = preview;
+  if (source)
+    return browser.reuse
+      ? 'Linking collection…'
+      : `Creating collection with ${gamesLabel(source.memberCount)}…`;
+  if (addCount && removeCount)
+    return `Adding ${addCount.toLocaleString()} · Removing ${removeCount.toLocaleString()}…`;
+  if (removeCount) return `Removing ${gamesLabel(removeCount)}…`;
+  if (addCount) return `Adding ${gamesLabel(addCount)}…`;
+  if (browser.behavior === 'Smart') return 'Enabling Dynamic updates…';
+  if (browser.behavior === 'Curated') return 'Saving as Curated…';
+  if (browser.smart && browser.sync) return 'Refreshing Dynamic collection…';
+  return 'Saving changes…';
 }
 
 function delta(gains: number, losses: number) {
@@ -266,7 +287,7 @@ function Review({
     Math.min(skipPage, Math.max(0, Math.ceil(browser.exceptions.length / 8) - 1)) * 8;
   const [approvedShelves, setApprovedShelves] = useState<string>();
   const confirmShelves = activating && shelves.length > 0;
-  const saving = save.isPending;
+  const { pending: saving, slow, buttonProps, submit } = useSelectionSave(save);
   const page = data?.items;
   const total =
     data?.audiences[0]?.outcomes.reduce((sum, o) => sum + o.count, 0) ??
@@ -283,6 +304,7 @@ function Review({
         ? (data?.removeCount ?? 0)
         : (audience?.outcomes.find((o) => o.reason === drill.outcome)?.count ?? total);
   const filter = (next: Drill) => {
+    if (saving) return;
     setPages([]);
     setDrill(next);
   };
@@ -877,19 +899,34 @@ function Review({
         >
           {browser.behavior ? 'Cancel' : 'Keep browsing'}
         </Button>
+        {slow && data && (
+          <Text
+            size="sm"
+            role="status"
+          >
+            {saveProgress(browser, data)}
+          </Text>
+        )}
         {stale ? (
           <Button
+            disabled={saving}
             onClick={browser.source && save.error ? browser.checkSources : browser.reset}
             color="orange"
           >
             {browser.source && save.error ? 'Check saved sources' : 'Discard and reload'}
           </Button>
         ) : preview.error || save.error ? (
-          <Button onClick={retry}>Review again</Button>
+          <Button
+            disabled={saving}
+            onClick={retry}
+          >
+            Review again
+          </Button>
         ) : (
           <Button
-            loading={saving}
+            {...buttonProps}
             disabled={
+              saving ||
               !key ||
               preview.isFetching ||
               !browser.sourceReady ||
@@ -897,7 +934,7 @@ function Review({
               (confirmSource && acceptedSource !== key) ||
               (confirmShelves && approvedShelves !== shelfIds)
             }
-            onClick={() => key && save.mutate(key)}
+            onClick={() => key && submit(key)}
           >
             {browser.source
               ? browser.reuse
@@ -1073,6 +1110,9 @@ export function ChangeTray({
         <Modal
           opened={review}
           onClose={close}
+          closeButtonProps={{
+            disabled: save.isPending,
+          }}
           title={`${browser.source ? 'Review collection' : browser.behavior ? `Switch to ${collectionBehaviorLabel(browser.behavior)}` : browser.managing ? 'Review changes' : 'Review picks'} · ${libraryName}`}
           size="lg"
           centered

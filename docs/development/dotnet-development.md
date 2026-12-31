@@ -302,7 +302,10 @@ captures the visible shelves of published libraries, represents All Titles
 as a built-in source and invalidates pending approvals for individual picks.
 Migration `20261231210200_SerializeLibraryAllowanceReview` guards reviews
 against concurrent rating edits, including the first allowance for a game
-outside the library's selected systems. Schema readiness is version 123.
+outside the library's selected systems.
+Migration `20261231222700_BatchCollectionMembershipChanges` collects the affected
+collections from PostgreSQL transition tables before invalidating dependent
+drafts. Schema readiness is version 124.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

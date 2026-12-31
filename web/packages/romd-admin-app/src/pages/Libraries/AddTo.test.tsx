@@ -1,5 +1,5 @@
 import { MantineProvider } from '@mantine/core';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
 import { finalPage } from '../../test/workspacePages';
@@ -128,7 +128,7 @@ function preview(key = 'approved') {
     },
   };
 }
-function openBulk(canKeepUpdated = true) {
+function openBulk(canKeepUpdated = true, count = 223) {
   const onSaved = vi.fn();
   render(
     <MantineProvider env="test">
@@ -141,7 +141,7 @@ function openBulk(canKeepUpdated = true) {
         }}
         capture={{
           matchKey: 'observed',
-          count: 223,
+          count,
           canKeepUpdated,
           reason: canKeepUpdated ? null : 'Choose All titles to keep this selection updated.',
         }}
@@ -304,6 +304,73 @@ it('sends a filter and off-page skips, and retries a Dynamic creation with its o
     },
   });
   expect(api.applyGameSelection.mock.calls[1][0]).toEqual(first);
+});
+
+it.each([
+  270,
+  1200,
+])('locks a large save immediately and only shows progress while waiting (%i ms)', async (duration) => {
+  const onSaved = openBulk(true, 30001);
+  fireEvent.click(button('New collection'));
+  fireEvent.change(screen.getByLabelText(/Collection name/), {
+    target: {
+      value: 'Racers',
+    },
+  });
+  fireEvent.click(screen.getByLabelText('Dynamic · Update automatically'));
+  api.previewGameSelection.mockResolvedValueOnce({
+    data: {
+      ...preview().data,
+      addCount: 30000,
+      audiences: [],
+      catalog: {
+        destination: 'Racers',
+        alreadyPicked: 0,
+        automatic: 0,
+        blocked: 0,
+      },
+    },
+  });
+  const response = Promise.withResolvers<unknown>();
+  api.applyGameSelection.mockReturnValueOnce(response.promise);
+  fireEvent.click(button('Review collection'));
+  const count = (30000).toLocaleString();
+  await screen.findByText(`+${count} games`);
+  const create = button('Create collection');
+  const message = `Creating Dynamic collection with ${count} games…`;
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(create);
+    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(create);
+    await act(() => vi.advanceTimersByTimeAsync(270));
+    expect(api.applyGameSelection).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveAttribute('data-loading');
+    expect(screen.queryByText(message)).toBeNull();
+    if (duration > 270) {
+      await act(() => vi.advanceTimersByTimeAsync(80));
+      expect(create).toHaveAttribute('data-loading');
+      expect(screen.queryByText(message)).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(duration - 350));
+      expect(screen.getByText(message)).toBeVisible();
+    }
+    expect(onSaved).not.toHaveBeenCalled();
+    await act(async () => {
+      response.resolve({
+        data: {
+          sourceCollectionId: 'racers',
+        },
+      });
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    expect(create).not.toHaveAttribute('data-loading');
+    expect(screen.queryByText(message)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('keeps unsupported captures one-time and lets the curator cancel before writing', () => {

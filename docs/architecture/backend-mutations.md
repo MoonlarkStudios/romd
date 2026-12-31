@@ -176,13 +176,21 @@ sources. `LibraryCollectionSources` has a reverse index and a restrictive
 foreign key. Removing an active source returns 409, including a racing
 foreign-key conflict. Deleting a library removes its own source links.
 
-The `collection_selection_changed` trigger covers membership changes,
-including title merges and cascading removal. It updates each affected
-`MembershipRevision`, then rotates publication revisions on direct
-users of those sources and their Live rules descendants. It locks each
-level in library ID order before reading the next. Additions preserve
-any pending removal flag. Removals and substitutions set it. No trigger
-writes published projections or schedules a publication.
+The `collection_selection_changed` function handles membership changes.
+For inserts and deletes the statement triggers collect distinct collection
+IDs from the transition table, including cascades. Empty statements do
+nothing. Row updates compare both IDs to handle title merges and moves.
+The function locks affected collections in ID order with `FOR NO KEY UPDATE`,
+rotates each `MembershipRevision` once, then rotates publication revisions on
+direct users of those sources and their Live rules descendants. It locks each
+level in library ID order before reading the next. Additions preserve pending
+removal flags. Exclusions, Live rules, removals and substitutions also mark
+the affected drafts for materialization. Published projections stay intact.
+
+`CollectionMembershipBatchTests` measures transaction-local row update deltas
+at 30,000 games. The reviewed write also sets the final receipt revision.
+A Dynamic refresh can invalidate once for departures and once for arrivals.
+An unchanged refresh leaves review revisions alone.
 
 When a builder selection includes a collection source, the review resolves
 followed filters against the full catalog and applies library limits only to

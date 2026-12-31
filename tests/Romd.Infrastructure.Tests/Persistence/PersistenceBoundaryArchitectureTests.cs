@@ -188,6 +188,7 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "ClearAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "ReadyAsync", "SqlQuery"),
         Sql(Persistence + "Repositories/CollectionRepository.Smart.cs", "CollectionRepository", "StageRefreshAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/CollectionRepository.Smart.cs", "CollectionRepository", "InsertArrivalsAsync", "CommandText"),
         Sql(Persistence + "Repositories/CollectionRepository.Smart.cs", "CollectionRepository", "RecordFailureAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "CompactOrderAsync", "ExecuteSqlInterpolatedAsync"),
         // Re-rank only changed positions under the collection lock, without materializing the full list.

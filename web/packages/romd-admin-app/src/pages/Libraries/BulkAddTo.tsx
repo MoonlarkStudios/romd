@@ -45,6 +45,7 @@ import { type Drill, Impact } from './GameSelectionReview';
 import { labels } from './selectionLabels';
 import { type Destination, destinationKey } from './singleGameSelection';
 import { applyReviewedSelection, pickLimit, previewSelection } from './useLibraryPicks';
+import { gamesLabel, useSelectionSave } from './useSelectionSave';
 
 type Game = Pick<CatalogTitle, 'id' | 'name' | 'systemKey'>;
 type Props = {
@@ -86,9 +87,6 @@ function filterLabel(scope: CatalogSelectionScope) {
       .filter((s) => s && s !== 'all')
       .join(' · ') || 'Entire catalog'
   );
-}
-function gamesLabel(n: number) {
-  return n.toLocaleString() + (n === 1 ? ' game' : ' games');
 }
 export function ReviewGame({
   item,
@@ -298,7 +296,8 @@ export function BulkAddTo({
     save.isError &&
     creating &&
     (!(save.error instanceof ApiClientError) || !save.error.status || save.error.status >= 500);
-  const locked = save.isPending || uncertain;
+  const { pending, slow, buttonProps, submit } = useSelectionSave(save);
+  const locked = pending || uncertain;
   function reset(next: Drill = {}) {
     setPages([]);
     setDrill(next);
@@ -338,10 +337,10 @@ export function BulkAddTo({
         body: classes.body,
       }}
       closeButtonProps={{
-        disabled: save.isPending,
+        disabled: pending,
       }}
       onClose={() => {
-        if (!save.isPending) onClose(skips);
+        if (!pending) onClose(skips);
       }}
     >
       <Group
@@ -714,10 +713,13 @@ export function BulkAddTo({
             <Text
               size="sm"
               fw={600}
+              flex={1}
               aria-live="polite"
             >
-              {save.isPending
-                ? `Saving ${gamesLabel(added)}…`
+              {slow
+                ? creating
+                  ? `Creating ${mode === 'dynamic' ? 'Dynamic' : 'Curated'} collection with ${gamesLabel(added)}…`
+                  : `Adding ${gamesLabel(added)}…`
                 : preview
                   ? added
                     ? `+${gamesLabel(added)}`
@@ -727,19 +729,21 @@ export function BulkAddTo({
             {uncertain ? (
               <Button
                 {...workspaceActionProps}
-                onClick={() => save.mutate(save.variables)}
+                {...buttonProps}
+                disabled={pending}
+                onClick={() => submit(save.variables)}
               >
                 Retry save
               </Button>
             ) : (
               <Button
                 {...workspaceActionProps}
-                loading={save.isPending}
-                disabled={!preview?.reviewKey || !added || !!error || blocked.length > 0}
+                {...buttonProps}
+                disabled={pending || !preview?.reviewKey || !added || !!error || blocked.length > 0}
                 leftSection={<IconPlus size={16} />}
                 onClick={() => {
                   if (preview?.reviewKey)
-                    save.mutate({
+                    submit({
                       selection: null,
                       catalog: selection,
                       reviewKey: preview.reviewKey,

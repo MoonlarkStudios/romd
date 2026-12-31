@@ -43,7 +43,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         ExerciseSwapAsync(keepBothChoices, true);
 
     [Fact]
-    public async Task SmartRules_NewLocalGamesAcrossMultipleBatches_EmptyAndRepopulateInStableOrder()
+    public async Task SmartRules_LargeLocalSelection_EmptyAndRepopulateInStableOrder()
     {
         await using var fixture = await DeliveryFixture.CreateAsync();
         await using var factory = fixture.CreateAdminHost();

@@ -225,11 +225,14 @@ transactional vector of catalog writers. It watches titles, systems,
 payload availability and metadata behind presented genres. Changes to a
 shelf do not trigger another catalog scan. A worker claims the collection
 row for one transaction, rechecks the queued revision and evaluates the
-latest rules. Only unpinned followers can leave. Batches of up to 512
-changes share one commit with ordering, source invalidation and the new
-observation. Catalog writers share advisory guard 79. The worker tries
+latest rules. One delete removes only unpinned followers that have stopped
+matching. The worker compacts the surviving order once if needed. A single
+`INSERT … SELECT` wraps the parameterized catalog query and ranks new
+matches by name and ID in PostgreSQL. The worker never pages or buffers
+the incoming title IDs. Ordering, source invalidation and the observation
+share one commit. Catalog writers share advisory guard 79. The worker tries
 the exclusive guard and rechecks the vector before commit. A lost race,
-shutdown or exception rolls back every batch. Failed attempts are recorded
+shutdown or exception rolls back the whole refresh. Failed attempts are recorded
 separately and retried after 30 seconds. A clean empty result can commit.
 
 A pending or failed Smart source blocks Draft review, publication acceptance

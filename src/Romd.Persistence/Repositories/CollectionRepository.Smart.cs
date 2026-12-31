@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using Romd.Admin.Application.Collections;
 using Romd.Domain.Catalog;
 using Romd.Domain.Collections;
@@ -45,44 +47,43 @@ public sealed partial class CollectionRepository : ISmartCollectionRefreshStore
             (unrestricted || systems.Contains(p.Id)), ct))
             return false;
 
-        const int batchSize = 512;
         var skipped = rules.Skipped.ToArray();
         var matches = rules.Filters.Select(f => context.MatchingTitles(f).Select(t => t.Id))
             .Aggregate((left, right) => left.Union(right)).Where(key => !skipped.Contains(key));
         var members = context.CollectionItems.Where(i => i.CollectionId == id);
         var leaving = members.Where(i => i.FollowsRule && !matches.Contains(i.TitleId));
-        bool compact = false;
-        while (true)
-        {
-            var batch = await leaving.OrderBy(i => i.Id).Select(i => i.Id).Take(batchSize).ToArrayAsync(ct);
-            if (batch.Length == 0)
-                break;
-            int removed = await members.Where(i => batch.Contains(i.Id) && i.FollowsRule).ExecuteDeleteAsync(ct);
-            if (removed != batch.Length)
-                return false;
-            compact = true;
-            if (batch.Length < batchSize)
-                break;
-        }
-        if (compact)
+        if (await leaving.ExecuteDeleteAsync(ct) > 0)
             await CompactOrderAsync(id, ct);
 
-        var arriving = context.Titles.Where(t => matches.Contains(t.Id) && !members.Any(i => i.TitleId == t.Id))
-            .OrderBy(t => t.Name).ThenBy(t => t.Id).Select(t => t.Id);
-        while (true)
-        {
-            var batch = await arriving.Take(batchSize).ToArrayAsync(ct);
-            if (batch.Length > 0)
-                await InsertMembersAsync(id, batch, Enumerable.Repeat(true, batch.Length).ToArray(), SystemActor.UserId, now, ct);
-            if (batch.Length < batchSize)
-                break;
-        }
+        var arriving = context.Titles.Where(t => matches.Contains(t.Id) && !members.Any(i => i.TitleId == t.Id));
+        await InsertArrivalsAsync(id, arriving, now, ct);
 
-        // Every batch and every dependent draft invalidation rolls back together on a lost race.
+        // The entire diff and dependent draft invalidations roll back together on a lost race.
         if (!await SmartCollectionState.CanActivateAsync(context, version, ct))
             return false;
         await SmartCollectionState.CompleteAsync(context, id, version, now, ct);
         return true;
+    }
+
+    private async Task InsertArrivalsAsync(int id, IQueryable<TitleEntity> arriving, DateTimeOffset now, CancellationToken ct)
+    {
+        // Keep the catalog predicate and its parameters together. PostgreSQL can rank
+        // all arrivals once without paging the same rule or fetching the IDs into the worker.
+        await using var command = arriving.Select(t => new { t.Id, t.Name }).CreateDbCommand();
+        command.Transaction = context.Database.CurrentTransaction!.GetDbTransaction();
+        command.Parameters.Add(new NpgsqlParameter("romd_collection", id));
+        command.Parameters.Add(new NpgsqlParameter("romd_now", now.ToUnixTimeMilliseconds()));
+        command.Parameters.Add(new NpgsqlParameter("romd_actor", SystemActor.UserId));
+        command.CommandText = $"""
+            INSERT INTO romd."CollectionItems" ("CollectionId", "TitleId", "SortOrder", "AddedAt", "CreatedAt", "CreatedByUserId", "FollowsRule")
+            SELECT @romd_collection, item."Id",
+                last_item.position + (row_number() OVER (ORDER BY item."Name", item."Id"))::integer,
+                @romd_now, @romd_now, @romd_actor, true
+            FROM ({command.CommandText}) AS item
+            CROSS JOIN (SELECT COALESCE(MAX("SortOrder"), -1) AS position FROM romd."CollectionItems"
+                        WHERE "CollectionId" = @romd_collection) AS last_item
+            """;
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     public async Task RecordFailureAsync(SmartRefreshRequest request, DateTimeOffset now, CancellationToken ct)

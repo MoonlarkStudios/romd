@@ -20,6 +20,7 @@ import { ExceptionReview, refusedGames } from './ExceptionReview';
 import { labels } from './selectionLabels';
 import { type Destination, destinationKey, reviewSingleGame } from './singleGameSelection';
 import { applySelection } from './useLibraryPicks';
+import { useSelectionSave } from './useSelectionSave';
 
 export type AddToGame = Pick<
   CatalogTitle,
@@ -312,7 +313,7 @@ export function AddTo({ game, onClose, preset, onSaved }: Props) {
       complete(inCollection);
     },
   });
-  const pending = save.isPending;
+  const { pending, slow, buttonProps, submit } = useSelectionSave(save);
   const current = review?.preview?.items.items[0] ?? review?.game;
   const date = review?.game.releaseDate ?? game.releaseDate;
   const close = () => {
@@ -447,6 +448,14 @@ export function AddTo({ game, onClose, preset, onSaved }: Props) {
         className={classes.footer}
         gap="xs"
       >
+        {slow && (
+          <Text
+            size="sm"
+            role="status"
+          >
+            {collection ? 'Saving to collection…' : 'Saving library exception…'}
+          </Text>
+        )}
         <Button
           variant="default"
           onClick={close}
@@ -468,13 +477,14 @@ export function AddTo({ game, onClose, preset, onSaved }: Props) {
           review?.preview && (
             <Button
               {...workspaceActionProps}
-              loading={pending}
+              {...buttonProps}
               disabled={
+                pending ||
                 inspection.isFetching ||
                 (!collection &&
                   review.preview.audiences.some((a) => refusedGames(a.exceptions).length > 0))
               }
-              onClick={() => save.mutate(review)}
+              onClick={() => submit(review)}
               leftSection={
                 review.action.startsWith('Pin') ? <IconPinned size={16} /> : <IconPlus size={16} />
               }
