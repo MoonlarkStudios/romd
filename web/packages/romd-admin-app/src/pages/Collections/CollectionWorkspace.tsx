@@ -191,7 +191,16 @@ function CollectionEditor() {
                 >
                   {detail.items.length} {detail.items.length === 1 ? 'title' : 'titles'}
                 </Text>
-                {detail.isSystem && <Badge color="gray">System managed</Badge>}
+                {detail.isSystem ? (
+                  <Badge color="gray">System managed</Badge>
+                ) : (
+                  <Badge
+                    variant="light"
+                    color="teal"
+                  >
+                    Curated
+                  </Badge>
+                )}
               </Group>
             </div>
           </Group>

@@ -160,6 +160,14 @@ export function CollectionFormModal({
           </Alert>
         )}
 
+        {!isEdit && (
+          <Text
+            size="sm"
+            c="dimmed"
+          >
+            Curated collection · Handpick games or add rules. You approve every update.
+          </Text>
+        )}
         {isEdit && (
           <Text
             size="sm"

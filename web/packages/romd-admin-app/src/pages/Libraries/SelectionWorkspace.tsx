@@ -28,7 +28,7 @@ import {
   IconPlus,
   IconRefresh,
 } from '@tabler/icons-react';
-import { useEffect, useEffectEvent, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useDraftGuard } from '../../components/Administration/DraftGuard';
 import workspace from '../../components/Workspace/Workspace.module.css';
@@ -36,6 +36,7 @@ import { workspaceActionProps } from '../../components/Workspace/workspaceAction
 import { useManagedSystems } from '../../hooks/api/useManagedSystems';
 import { rememberCatalogPosition, useRestoreCatalogPosition } from '../Catalog/catalogNavigation';
 import { GameSearch, GameSystemFilter } from '../Catalog/GameBrowserControls';
+import { CuratedRuleEditor } from '../Collections/CuratedRuleEditor';
 import { collectionDirectory } from '../Collections/collectionNavigation';
 import { ChangeTray } from './GameSelectionReview';
 import rail from './LibraryBrowser.module.css';
@@ -347,7 +348,7 @@ function SelectionHeader({ browser, targetId }: { browser: LibraryPicksState; ta
       color="teal"
       variant="light"
     >
-      {collection ? 'Shared' : 'Draft'}
+      {collection ? 'Curated' : 'Draft'}
     </Badge>
   );
   return (
@@ -485,11 +486,12 @@ function PageControls({
 function description(browser: LibraryPicksState, active: Section) {
   const { collection, page } = browser;
   const count = active.count.toLocaleString();
+  const games = active.count === 1 ? 'game' : 'games';
   switch (active.scope) {
     case 'Selected':
       return collection
-        ? `${count} unique games · ${page?.automaticCount.toLocaleString()} automatic · ${page?.summary?.handpickedCount.toLocaleString()} handpicked`
-        : `${count} unique games before audience limits. Publish to change Live access.`;
+        ? `${count} unique ${games} · ${page?.automaticCount.toLocaleString()} automatic · ${page?.summary?.handpickedCount.toLocaleString()} handpicked`
+        : `${count} unique ${games} before audience limits. Publish to change Live access.`;
     case 'Handpicked':
       return 'Individual additions and pinned games stay when rules change.';
     case 'Exceptions':
@@ -499,7 +501,7 @@ function description(browser: LibraryPicksState, active: Section) {
     case 'Source':
       return 'All members of this collection. Exclude here affects this library only.';
     case 'Rule':
-      return `${count} matches before exceptions. Each game counts once across all rules.`;
+      return `${count} ${active.count === 1 ? 'match' : 'matches'} before exceptions. Each game counts once across all rules.`;
     case 'Updates':
       return 'Pin games to keep them when they stop matching.';
     default:
@@ -517,6 +519,8 @@ export function SelectionWorkspace({
   collection?: boolean;
 }) {
   const browser = useSavedSelection(targetId, collection);
+  const [editing, setEditing] = useState(false);
+  const [editReview, setEditReview] = useState(0);
   const { page, filters, filter, selection, stale, matchError, error, busy } = browser;
   const location = useLocation();
   const options = sections(browser);
@@ -610,7 +614,31 @@ export function SelectionWorkspace({
               >
                 {active.name}
               </Title>
-              {rule && (
+              {collection && (
+                <Group gap="xs">
+                  <Button
+                    variant="light"
+                    {...workspaceActionProps}
+                    leftSection={<IconFilter size={15} />}
+                    onClick={() => setEditing(true)}
+                    disabled={busy || browser.save.isPending || (!!selection && !browser.groups)}
+                  >
+                    {rule ? 'Edit rule' : browser.rules.length ? 'Edit rules' : 'Add rule'}
+                  </Button>
+                  {rule && (
+                    <Button
+                      {...workspaceActionProps}
+                      variant="subtle"
+                      color="red"
+                      disabled={locked}
+                      onClick={() => browser.beginRuleReview(rule)}
+                    >
+                      Stop following
+                    </Button>
+                  )}
+                </Group>
+              )}
+              {rule && !collection && (
                 <Button
                   variant="default"
                   {...workspaceActionProps}
@@ -658,7 +686,11 @@ export function SelectionWorkspace({
                 c="dimmed"
                 mt={4}
               >
-                Shelves update on save. Access changes on publication.
+                Shared shelves update on save. Access changes on publication.
+                {browser.rules.length > 0 &&
+                  !page.pendingAddCount &&
+                  !page.pendingRemoveCount &&
+                  ' No pending updates.'}
               </Text>
             )}
             {collection && !!(page.pendingAddCount || page.pendingRemoveCount) && (
@@ -828,15 +860,32 @@ export function SelectionWorkspace({
       {(stale || matchError) && (
         <Alert color="orange">
           {stale
-            ? 'The saved selection changed. Discard and reload before editing.'
+            ? browser.groups
+              ? 'The selection changed. Open Edit rules to check the latest version.'
+              : 'The saved selection changed. Discard and reload before editing.'
             : matchError?.message}
         </Alert>
       )}
       {browser.choices.size + browser.changes.length + browser.pins.length >= pickLimit && (
         <Alert>Review these changes before editing more games.</Alert>
       )}
-      {selection && (
+      {editing && page && (
+        <CuratedRuleEditor
+          targetId={targetId}
+          focusKey={rule?.key}
+          browser={browser}
+          onClose={() => setEditing(false)}
+          onReview={(groups, skipped) => {
+            browser.reviewGroups(groups, skipped);
+            setEditReview((n) => n + 1);
+            setEditing(false);
+          }}
+        />
+      )}
+      {selection && !editing && (
         <ChangeTray
+          key={editReview}
+          editRules={browser.groups ? () => setEditing(true) : undefined}
           browser={browser}
           libraryName={page?.name ?? 'Selection'}
         />

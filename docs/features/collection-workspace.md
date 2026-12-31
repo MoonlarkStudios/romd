@@ -4,7 +4,12 @@ Collections are ordered lists you can reuse across audience libraries. Open
 **Collections** in the admin app to create one or edit an existing collection.
 A collection can supply games to a library, appear as a shelf or do both.
 Shelf edits appear immediately for games the audience can already access.
-Changes to game selection take effect when you publish the library.
+Changes to library access take effect when you publish the library.
+
+New and existing editable collections are **Curated**. Start with handpicks,
+rules or both. Catalog changes become suggestions. The directory shows
+how many games are arriving and leaving, even when the total stays the
+same. Choose those counts to open **Pending updates** in **Selection**.
 System collections are read-only. **Selection**, **Audiences** and **Preview**
 require Admin access.
 
@@ -33,6 +38,36 @@ clear the tray, or choose **Review changes** to check each affected shelf
 and draft. **Keep browsing** leaves edits staged. **Save collection** applies
 them to the shared collection. To hide a game for one audience only, use
 [the library's Sources](library-audience-workspace.md#manage-sources) instead.
+
+## Edit collection rules
+
+In **Selection**, choose **Add rule** for a manual list or **Edit rules** to
+see all its rules. Choose a rule in the selection view and **Edit rule** to
+open that one first.
+
+- A game must match every condition in a rule. Choosing SNES, Racing and
+  **Local files only** finds SNES racing games with local files. To include
+  SNES puzzle games too, choose **Add another rule** and set SNES and Puzzle.
+- Each game counts once, even when several rules match it. Check the match
+  counts on the rule cards and the combined result below. Choose **Match
+  the entire catalog** explicitly to follow all games.
+- **Stop following** inside the editor stages removal of a rule. **Restore
+  rule** brings it back. **Undo** reverses the last change. You can stop all
+  rules and keep handpicks and saved exceptions.
+
+Choose **Review changes** to check the resulting collection, including any
+pending updates. Switch between **Arriving** and **Leaving**. **Skip** keeps
+an arrival out across all rules. **Pin to keep** turns a departure into a
+handpick at its current position. You can save these choices even when the
+membership stays the same. Surviving games keep their order and notes.
+Arrivals append in title order.
+
+**Edit conditions** returns to the editor with your staged rules. **Cancel**
+discards edits from that visit. Clear the tray to abandon the whole review.
+If someone else changes the collection, **Check latest rules** lets you
+compare your edits with the latest saved rules. Check the pins and skips
+again before choosing **Save collection**. This updates the shared list
+and any affected shelves. Review library access separately before publishing.
 
 ## Add games from the catalog
 

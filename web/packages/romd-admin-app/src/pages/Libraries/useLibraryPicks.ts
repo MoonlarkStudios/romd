@@ -1,6 +1,7 @@
 import { useDebouncedValue } from '@mantine/hooks';
 import {
   applyGameSelection,
+  type CollectionRuleGroup,
   type GameSelection,
   type GameSelectionFilter,
   type GameSelectionItem,
@@ -53,6 +54,8 @@ type Basket = {
   pins: Map<string, ExceptionGame>;
   sync?: boolean;
   stop?: SavedGameRule;
+  groups?: CollectionRuleGroup[];
+  originalRules?: SavedGameRule[];
   manual: Map<string, LibraryPickGame>;
   exceptions: Map<string, ExceptionGame>;
 };
@@ -160,6 +163,7 @@ export function useLibraryPicks(
   const exceptions = Array.from(basket?.exceptions.values() ?? []);
   const sync = !!basket?.sync;
   const stop = basket?.stop;
+  const groups = basket?.groups;
   const updating = sync || !!stop;
   const choices = basket?.choices ?? new Map<string, Choice>();
   const chosen = (kind: Choice) =>
@@ -187,6 +191,11 @@ export function useLibraryPicks(
                 pin: pins,
                 sync,
                 stopKey: stop?.key,
+                ...(groups
+                  ? {
+                      replaceGroups: groups,
+                    }
+                  : {}),
                 ...(choices.size
                   ? {
                       release: chosen('release'),
@@ -253,24 +262,33 @@ export function useLibraryPicks(
     onSuccess: (data) => {
       setBasket(undefined);
       setPages([]);
-      if (management && stop && filters.ruleKey === stop.key)
+      if (
+        management &&
+        filters.ruleKey &&
+        (stop?.key === filters.ruleKey ||
+          (groups && !groups.some((g) => g.key === filters.ruleKey)))
+      )
         setFilters({
           ...filters,
           scope: 'Selected',
           ruleKey: undefined,
         });
       setSaved(
-        management
-          ? collection
-            ? 'Collection saved'
-            : 'Draft saved · Live access unchanged'
-          : following.length || edits
+        groups
+          ? groups.length
+            ? 'Rules saved · Future changes wait for review'
+            : 'Rules saved · No ongoing rules remain'
+          : management
             ? collection
-              ? 'Collection saved · Rules updated'
-              : 'Draft saved · Rules updated'
-            : collection
-              ? `Collection saved · ${data.pickedCount.toLocaleString()} games`
-              : `Draft saved · ${data.pickedCount.toLocaleString()} handpicked`,
+              ? 'Collection saved'
+              : 'Draft saved · Live access unchanged'
+            : following.length || edits
+              ? collection
+                ? 'Collection saved · Rules updated'
+                : 'Draft saved · Rules updated'
+              : collection
+                ? `Collection saved · ${data.pickedCount.toLocaleString()} ${data.pickedCount === 1 ? 'game' : 'games'}`
+                : `Draft saved · ${data.pickedCount.toLocaleString()} handpicked`,
       );
       if (collection)
         void cache.invalidateQueries({
@@ -342,9 +360,33 @@ export function useLibraryPicks(
             pins: nextPins,
             sync,
             stop,
+            groups,
+            originalRules: basket?.originalRules,
           }
         : undefined,
     );
+  }
+  function reviewGroups(next: CollectionRuleGroup[], skipped: string[]) {
+    if (!collection || !page || busy || save.isPending || (basket && !groups)) return;
+    setSaved(undefined);
+    save.reset();
+    setBasket({
+      revision: page.revision,
+      captures: [],
+      manual: new Map(),
+      exceptions: new Map(
+        exceptions
+          .filter((g) => skipped.includes(g.id))
+          .map((g) => [
+            g.id,
+            g,
+          ]),
+      ),
+      pins: basket?.revision === page.revision ? new Map(basket.pins) : new Map(),
+      sync: true,
+      groups: next,
+      originalRules: rules,
+    });
   }
   function beginRuleReview(stopRule?: SavedGameRule) {
     if (!page || busy || basket || save.isPending) return;
@@ -513,6 +555,10 @@ export function useLibraryPicks(
     stop,
     sync,
     beginRuleReview,
+    reviewGroups,
+    groups,
+    originalRules: basket?.originalRules,
+    reload: result.refetch,
     setKeepUpdated,
     pin,
     staged,

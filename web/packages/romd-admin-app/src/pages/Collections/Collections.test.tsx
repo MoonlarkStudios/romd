@@ -56,6 +56,7 @@ vi.mock('@romd/admin-api-client', async () => {
     getCollection: vi.fn(),
     createCollection: vi.fn(),
     listAdminSystems: vi.fn(),
+    listManagedSystems: vi.fn(),
     listCatalogTitles: vi.fn(),
     getMe: vi.fn(),
   };
@@ -78,6 +79,7 @@ import {
   listLibraries,
   listLibraryAttachments,
   listLibraryPreviewTitles,
+  listManagedSystems,
   previewGameSelection,
   replaceCollectionItemOrder,
   replaceLibraryAttachments,
@@ -516,6 +518,412 @@ describe('Collections', () => {
     await waitFor(() => expect(editor).toHaveFocus());
     expect(screen.getByText('A classic')).toBeVisible();
   });
+  describe('Curated collection rules', () => {
+    const racing = {
+      key: 'A',
+      genre: 'Racing',
+      localFilesOnly: false,
+      matchCount: 1,
+    };
+    const saved = {
+      name: 'SNES racers',
+      revision: 'original',
+      pickedCount: 2,
+      automaticCount: 1,
+      skippedCount: 0,
+      matchCount: 2,
+      pendingAddCount: 0,
+      pendingRemoveCount: 0,
+      summary: {
+        selectedCount: 2,
+        handpickedCount: 1,
+        excludedCount: 0,
+        collections: [],
+      },
+      rules: [
+        racing,
+      ],
+      titles: finalPage([]),
+    };
+    const system = {
+      compactLabel: 'SNES',
+      name: 'SNES',
+    };
+    beforeEach(() => {
+      vi.mocked(listManagedSystems).mockResolvedValue({
+        data: completePage([
+          {
+            key: 'snes',
+            enabled: true,
+            name: 'Super Nintendo',
+            shortName: 'snes',
+          },
+        ]),
+      } as never);
+      vi.mocked(listCollectionPicks).mockResolvedValue({
+        data: saved,
+      } as never);
+      vi.mocked(previewGameSelection).mockImplementation(async ({ body }) => {
+        const pin = body.selection.rules?.pin.includes('star');
+        const skip = body.selection.except.includes('moon');
+        const leaving = pin ? 0 : 1;
+        const arriving = skip ? 0 : 1;
+        const items = [
+          {
+            id: 'star',
+            name: 'Star',
+            system,
+            removing: !pin,
+            matched: false,
+            ruleAction: pin ? 'Pin' : 'Leaving',
+          },
+          {
+            id: 'moon',
+            name: 'Moon',
+            system,
+            matched: true,
+            removing: false,
+            ruleAction: 'Automatic',
+          },
+        ].filter((i) =>
+          i.id === 'star' ? body.direction !== 'Arriving' : !skip && body.direction !== 'Leaving',
+        );
+        return {
+          data: {
+            visibleMatches: body.visibleIds?.includes('moon')
+              ? [
+                  'moon',
+                ]
+              : [],
+            addCount: arriving,
+            removeCount: leaving,
+            reviewKey: pin && skip ? 'keep-order' : 'swap',
+            audiences: [],
+            items: finalPage(items),
+            rulePreview: {
+              selected: 2 + arriving - leaving,
+              uniqueMatches: 1,
+              overlap: 0,
+              skipped: skip ? 1 : 0,
+              groupCounts: [
+                1,
+                1,
+              ],
+              arriving,
+              leaving,
+            },
+          },
+        } as never;
+      });
+      vi.mocked(applyGameSelection).mockResolvedValue({
+        data: {
+          pickedCount: 2,
+        },
+      } as never);
+    });
+    async function edit() {
+      renderCollection('/collections/rpgs?tab=selection');
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: 'Edit rules',
+        }),
+      );
+      return within(await screen.findByRole('dialog'));
+    }
+    async function review() {
+      const button = await screen.findByRole('button', {
+        name: 'Review changes',
+      });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await screen.findByText('New collection rules');
+      return within(screen.getByRole('dialog'));
+    }
+    it('opens the two directions of a pending swap from the directory without loading the whole list', async () => {
+      mockListCollections.mockResolvedValue({
+        data: finalPage([
+          {
+            ...collections[0],
+            behavior: 'Curated',
+            ruleCount: 1,
+            pendingAddCount: 1,
+            pendingRemoveCount: 1,
+          },
+        ]),
+      });
+      vi.mocked(listCollectionPicks).mockResolvedValue({
+        data: {
+          ...saved,
+          pendingAddCount: 1,
+          pendingRemoveCount: 1,
+        },
+      } as never);
+      renderCollection('/collections');
+      const shortcut = await screen.findByRole('link', {
+        name: 'Review updates for Essential RPGs',
+      });
+      expect(shortcut).toHaveTextContent('1 arriving · 1 leaving');
+      fireEvent.click(shortcut);
+      await screen.findByRole('heading', {
+        name: 'Pending updates',
+      });
+      expect(vi.mocked(listCollectionPicks).mock.calls.at(-1)?.[0].query?.scope).toBe('Updates');
+      expect(mockGetCollectionDetail).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Edit rules',
+        }),
+      );
+      expect(await screen.findByText(/This preview includes pending updates/)).toBeVisible();
+    });
+    it('reviews a final stop and saves the rule change even with no arrivals or departures', async () => {
+      vi.mocked(listCollectionPicks).mockResolvedValue({
+        data: {
+          ...saved,
+          automaticCount: 0,
+          rules: [
+            {
+              ...racing,
+              matchCount: 0,
+            },
+          ],
+          summary: {
+            ...saved.summary,
+            handpickedCount: 2,
+          },
+        },
+      } as never);
+      vi.mocked(previewGameSelection).mockResolvedValue({
+        data: {
+          visibleMatches: [],
+          addCount: 0,
+          removeCount: 0,
+          reviewKey: 'stopped',
+          audiences: [],
+          items: finalPage([]),
+          rulePreview: {
+            selected: 2,
+            uniqueMatches: 0,
+            overlap: 0,
+            skipped: 0,
+            groupCounts: [],
+            arriving: 0,
+            leaving: 0,
+          },
+        },
+      } as never);
+      const dialog = await edit();
+      fireEvent.click(
+        dialog.getByRole('button', {
+          name: 'Stop following',
+        }),
+      );
+      const changes = await review();
+      await changes.findByText(/Stop following every rule/);
+      await changes.findByText('No current games will change.');
+      expect(applyGameSelection).not.toHaveBeenCalled();
+      fireEvent.click(
+        changes.getByRole('button', {
+          name: 'Save collection',
+        }),
+      );
+      await screen.findByText('Rules saved · No ongoing rules remain');
+      expect(vi.mocked(applyGameSelection).mock.calls[0][0].body).toMatchObject({
+        reviewKey: 'stopped',
+        selection: {
+          rules: {
+            replaceGroups: [],
+          },
+        },
+      });
+    });
+    it('stages a swap, preserves a pin and skip across editing, then saves the reviewed rules by key', async () => {
+      const dialog = await edit();
+      fireEvent.click(
+        dialog.getByRole('checkbox', {
+          name: 'Local files only',
+        }),
+      );
+      expect(await dialog.findByText('2 → 2 games')).toBeVisible();
+      expect(dialog.getByText('1 arriving')).toBeVisible();
+      expect(dialog.getByText('1 leaving')).toBeVisible();
+      const changes = await review();
+      fireEvent.click(
+        await changes.findByRole('button', {
+          name: 'Leaving · 1',
+        }),
+      );
+      fireEvent.click(
+        await changes.findByRole('button', {
+          name: 'Pin Star',
+        }),
+      );
+      fireEvent.click(
+        await changes.findByRole('button', {
+          name: 'Skip Moon',
+        }),
+      );
+      await changes.findByText(/2 → 2 games · 0 arriving · 0 leaving/);
+      fireEvent.click(
+        changes.getByRole('button', {
+          name: 'Edit conditions',
+        }),
+      );
+      await screen.findByText('0 arriving');
+      expect(screen.getByText('0 leaving')).toBeVisible();
+      expect(vi.mocked(applyGameSelection)).not.toHaveBeenCalled();
+      const final = await review();
+      await final.findByText('1 skipped in this review');
+      fireEvent.click(
+        await final.findByRole('button', {
+          name: 'Save collection',
+        }),
+      );
+      await screen.findByText(/Rules saved/);
+      expect(vi.mocked(applyGameSelection).mock.calls[0][0].body).toMatchObject({
+        reviewKey: 'keep-order',
+        selection: {
+          targetId: 'rpgs',
+          revision: 'original',
+          except: [
+            'moon',
+          ],
+          rules: {
+            pin: [
+              'star',
+            ],
+            sync: true,
+            replaceGroups: [
+              {
+                key: 'A',
+                genre: 'Racing',
+                localFilesOnly: true,
+              },
+            ],
+          },
+        },
+      });
+      expect(mockGetCollectionDetail).not.toHaveBeenCalled();
+    });
+    it('requires a condition or deliberate opt-in to all games and supports undoing a stop before cancel', async () => {
+      const dialog = await edit();
+      fireEvent.click(
+        dialog.getByRole('button', {
+          name: 'Stop following',
+        }),
+      );
+      expect(dialog.getByText(/No rules will remain/)).toBeVisible();
+      fireEvent.click(
+        dialog.getByRole('button', {
+          name: 'Undo',
+        }),
+      );
+      expect(dialog.queryByText(/No rules will remain/)).not.toBeInTheDocument();
+      fireEvent.click(
+        dialog.getByRole('button', {
+          name: 'Add another rule',
+        }),
+      );
+      expect(
+        dialog.getByRole('button', {
+          name: 'Review changes',
+        }),
+      ).toBeDisabled();
+      fireEvent.click(
+        dialog.getByRole('checkbox', {
+          name: 'Match the entire catalog',
+        }),
+      );
+      await dialog.findByText('2 → 2 games');
+      expect(
+        dialog.getByRole('button', {
+          name: 'Review changes',
+        }),
+      ).toBeEnabled();
+      fireEvent.click(
+        dialog.getByRole('button', {
+          name: 'Cancel',
+        }),
+      );
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(applyGameSelection).not.toHaveBeenCalled();
+    });
+    it('keeps a concurrent addition and rechecks local edits before offering a new review', async () => {
+      const dialog = await edit();
+      await dialog.findByText('2 → 2 games');
+      vi.mocked(listCollectionPicks).mockResolvedValue({
+        data: {
+          ...saved,
+          revision: 'new',
+          rules: [
+            racing,
+            {
+              ...racing,
+              key: 'B',
+              genre: 'Puzzle',
+            },
+          ],
+        },
+      } as never);
+      vi.mocked(previewGameSelection).mockResolvedValueOnce({
+        error: {
+          detail: 'Changed',
+        },
+        response: {
+          status: 409,
+        },
+      } as never);
+      fireEvent.click(
+        dialog.getByRole('checkbox', {
+          name: 'Local files only',
+        }),
+      );
+      fireEvent.click(
+        await dialog.findByRole('button', {
+          name: 'Check latest rules',
+        }),
+      );
+      await dialog.findByRole('button', {
+        name: 'Rule 2 · Puzzle',
+      });
+      expect(
+        dialog.getByRole('checkbox', {
+          name: 'Local files only',
+        }),
+      ).toBeChecked();
+      expect(
+        dialog.getByRole('button', {
+          name: 'Review changes',
+        }),
+      ).toBeDisabled();
+      fireEvent.click(
+        dialog.getByRole('checkbox', {
+          name: 'I’ve checked the saved rules',
+        }),
+      );
+      const changes = await review();
+      await changes.findByRole('button', {
+        name: 'Skip Moon',
+      });
+      expect(vi.mocked(previewGameSelection).mock.calls.at(-1)?.[0].body.selection).toMatchObject({
+        revision: 'new',
+        rules: {
+          replaceGroups: [
+            {
+              key: 'A',
+              localFilesOnly: true,
+            },
+            {
+              key: 'B',
+              genre: 'Puzzle',
+            },
+          ],
+        },
+      });
+      expect(applyGameSelection).not.toHaveBeenCalled();
+    });
+  });
+
   it('reviews a saved filter against shelves and drafts and pins a departing game', async () => {
     const system = {
       key: 'snes',

@@ -239,6 +239,15 @@ export function Collections() {
                       >
                         {collection.name}
                       </Text>
+                      {!collection.isSystem && (
+                        <Badge
+                          color="teal"
+                          size="xs"
+                          variant="light"
+                        >
+                          Curated
+                        </Badge>
+                      )}
                       {collection.isSystem && (
                         <Badge
                           color="gray"
@@ -263,6 +272,11 @@ export function Collections() {
                     >
                       {count} {count === 1 ? 'title' : 'titles'}
                       {!collection.coverUrl ? ' · No artwork' : ''}
+                      {!!collection.ruleCount &&
+                        ` · ${collection.ruleCount} ${collection.ruleCount === 1 ? 'rule' : 'rules'}`}
+                      {!!collection.ruleCount &&
+                        !(collection.pendingAddCount || collection.pendingRemoveCount) &&
+                        ' · Up to date'}
                     </Text>
                   </div>
                 </Link>
@@ -278,6 +292,19 @@ export function Collections() {
                     >
                       Selection
                     </Button>
+                    {!!(collection.pendingAddCount || collection.pendingRemoveCount) && (
+                      <Button
+                        component={Link}
+                        variant="light"
+                        color="orange"
+                        size="compact-sm"
+                        aria-label={`Review updates for ${collection.name}`}
+                        to={`/collections/${collection.id}?${collectionTab(params, 'selection')}&choice=Updates`}
+                      >
+                        {collection.pendingAddCount ?? 0} arriving ·{' '}
+                        {collection.pendingRemoveCount ?? 0} leaving
+                      </Button>
+                    )}
                     <Button
                       component={Link}
                       size="compact-sm"
