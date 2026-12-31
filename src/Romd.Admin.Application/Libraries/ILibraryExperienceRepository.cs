@@ -13,5 +13,6 @@ public interface ILibraryExperienceRepository
     Task<IReadOnlyList<CollectionLibraryPlacement>> GetCollectionPlacementsAsync(int collectionId, CancellationToken ct);
     Task<IReadOnlyList<LibraryAttachment>> GetAttachmentsAsync(int libraryId, CancellationToken ct);
     /// <summary>Stages a replacement inside the caller-owned transaction. The caller commits.</summary>
-    Task<ErrorOr<Success>> SetAttachmentsAsync(int libraryId, IReadOnlyList<(int CollectionId, bool IsFeatured)> items, CancellationToken ct);
+    Task<ErrorOr<Success>> SetAttachmentsAsync(int libraryId, IReadOnlyList<(int CollectionId, bool IsFeatured)> items, CancellationToken ct,
+        IReadOnlyList<int>? confirmedSmart = null);
 }

@@ -377,6 +377,7 @@ export type CollectionDetail = {
     coverUrl?: null | string;
     itemCount?: number;
     isSystem?: boolean;
+    behavior?: null | string;
     sortOrder?: number;
     createdAt?: string;
     items: PageOfCollectionItem;
@@ -414,6 +415,8 @@ export type CollectionRulePreview = {
     groupCounts: Array<number>;
     arriving: number;
     leaving: number;
+    behavior?: null | string;
+    keptAsHandpicks?: number;
 };
 
 export type CollectionSummary = {
@@ -425,6 +428,8 @@ export type CollectionSummary = {
     itemCount?: number;
     isSystem?: boolean;
     behavior?: null | string;
+    refreshState?: null | string;
+    lastRefreshedAt?: null | string;
     ruleCount?: number;
     pendingAddCount?: number;
     pendingRemoveCount?: number;
@@ -896,6 +901,7 @@ export type GameRuleEdit = {
     exclude?: null | Array<string>;
     clearExclusion?: null | Array<string>;
     replaceGroups?: null | Array<CollectionRuleGroup>;
+    behavior?: null | string;
 };
 
 export type GameSelection = {
@@ -1406,11 +1412,13 @@ export type LibraryAttachment = {
     totalCount: number;
     libraryCount: number;
     isInherited?: boolean;
+    isSmart?: boolean;
 };
 
 export type LibraryAttachmentRequest = {
     collectionId: string;
     isFeatured: boolean;
+    confirmSmart?: boolean;
 };
 
 export type LibraryBrowseCount = {
@@ -1598,6 +1606,8 @@ export type LibraryPickPage = {
     pendingRemoveCount: number;
     summary?: null | SelectionSummary;
     collectionBehavior?: null | string;
+    refreshState?: null | string;
+    lastRefreshedAt?: null | string;
 };
 
 export type LibraryPickScope = 'Available' | 'Picked' | 'All' | 'Automatic' | 'Skipped' | 'Selected' | 'Handpicked' | 'Exceptions' | 'Excluded' | 'Rule' | 'Source' | 'Updates' | 'Inspect';

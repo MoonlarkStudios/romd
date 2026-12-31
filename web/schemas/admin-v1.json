@@ -21379,6 +21379,12 @@
           "isSystem": {
             "type": "boolean"
           },
+          "behavior": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "sortOrder": {
             "type": "integer",
             "format": "int32"
@@ -21530,6 +21536,17 @@
           "leaving": {
             "type": "integer",
             "format": "int32"
+          },
+          "behavior": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "keptAsHandpicks": {
+            "type": "integer",
+            "format": "int32",
+            "default": 0
           }
         }
       },
@@ -21576,6 +21593,19 @@
               "null",
               "string"
             ]
+          },
+          "refreshState": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastRefreshedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
           },
           "ruleCount": {
             "type": "integer",
@@ -23641,6 +23671,12 @@
             "items": {
               "$ref": "#/components/schemas/CollectionRuleGroup"
             }
+          },
+          "behavior": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -25938,6 +25974,10 @@
           "isInherited": {
             "type": "boolean",
             "default": false
+          },
+          "isSmart": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -25953,6 +25993,10 @@
           },
           "isFeatured": {
             "type": "boolean"
+          },
+          "confirmSmart": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -26769,6 +26813,19 @@
               "null",
               "string"
             ]
+          },
+          "refreshState": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastRefreshedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
           }
         }
       },

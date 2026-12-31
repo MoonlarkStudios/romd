@@ -42,7 +42,14 @@ public sealed partial class TitleRepositoryTests
         });
         db.Collections.AddRange(
             new CollectionEntity { Id = 1, Name = "Regional editions" },
-            new CollectionEntity { Id = 2, Name = "Shared shelf" });
+            new CollectionEntity { Id = 2, Name = "Shared shelf" },
+            new CollectionEntity
+            {
+                Id = 3,
+                Name = "Smart exceptions",
+                Behavior = Romd.Domain.Collections.CollectionBehavior.Smart,
+                CatalogRulesJson = """{"Filters":[{"PlatformId":null,"Genre":null,"LocalFilesOnly":false}],"Skipped":[1]}"""
+            });
         db.TitleLookupNames.AddRange(
             new TitleLookupNameEntity { TitleId = 1, Name = "Alias from source", SearchDocument = "alias from source" },
             new TitleLookupNameEntity { TitleId = 1, Name = "Shared alias", SearchDocument = "shared alias" },
@@ -50,7 +57,7 @@ public sealed partial class TitleRepositoryTests
         db.CollectionItems.AddRange(
             new CollectionItemEntity { Id = 31, CollectionId = 1, TitleId = 1, SortOrder = 6, Note = "Keep this edition", AddedAt = startedAt },
             new CollectionItemEntity { Id = 32, CollectionId = 2, TitleId = 1, SortOrder = 4, Note = "Add this note", AddedAt = startedAt },
-            new CollectionItemEntity { Id = 33, CollectionId = 2, TitleId = 2, SortOrder = 8, AddedAt = startedAt });
+            new CollectionItemEntity { Id = 33, CollectionId = 2, TitleId = 2, FollowsRule = true, SortOrder = 8, AddedAt = startedAt });
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
 
@@ -76,6 +83,10 @@ public sealed partial class TitleRepositoryTests
         items[0].Note.ShouldBe("Keep this edition");
         items[1].SortOrder.ShouldBe(8);
         items[1].Note.ShouldBe("Add this note");
+        items[1].FollowsRule.ShouldBeFalse();
+        var rules = (await db.Collections.SingleAsync(c => c.Id == 3)).CatalogRulesJson;
+        using var json = System.Text.Json.JsonDocument.Parse(rules!);
+        json.RootElement.GetProperty("Skipped").EnumerateArray().Select(id => id.GetInt32()).ShouldBe([2]);
         var lookupNames = await db.TitleLookupNames.OrderBy(name => name.SearchDocument).ToArrayAsync();
         lookupNames.Select(name => name.Name).ShouldBe(["Alias from source", "Shared Alias"]);
         lookupNames.ShouldAllBe(name => name.TitleId == 2);

@@ -284,7 +284,10 @@ Migration `20261230190854_CatalogSelectionRules` stores saved collection filters
 and marks new automatic items. Existing members remain manual.
 Migration `20261231004717_CuratedCollections` adds a Curated default to
 collections without rewriting rules, items or placements. System lists
-remain read-only. Schema readiness is version 117.
+remain read-only. Migration `20261231013000_SmartCollections` records catalog
+writer versions and each Smart collection's last successful observation
+and failed attempt. It enables no automatic updates on upgrade.
+Schema readiness is version 118.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

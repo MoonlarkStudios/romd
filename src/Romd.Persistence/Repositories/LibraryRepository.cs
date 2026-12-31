@@ -200,6 +200,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             throw new InvalidOperationException("Library invalidation requires a caller-owned transaction.");
 
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (!await SmartCollectionState.ReadyAsync(context, libraryId, true, ct))
+            return 0;
         bool isReviewed = reviewedRevision.HasValue;
         // An accepted review keeps its revision until activation or a real input change.
         var revision = reviewedRevision ?? Guid.NewGuid();
@@ -270,6 +272,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     {
         var now = DateTimeOffset.UtcNow;
         var revision = Guid.NewGuid();
+        if (!await SmartCollectionState.ReadyAsync(context, libraryId, true, ct))
+            return false;
         int activated = await context.Libraries
             .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken &&
                 !l.HasUnclaimedMaterializationUpdates)

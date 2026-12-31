@@ -218,11 +218,36 @@ uses catalog presentation for genre, while audience policy still uses
 authoritative metadata. Libraries with ongoing filters require a reviewed
 revision to publish.
 
-Editable collections default to **Curated**. New matches and departures
-remain suggestions until an administrator confirms a review. System lists
-stay read-only. The collection directory evaluates pending counts for the
-requested page, using the same catalog conditions as Selection. It exposes
-no audience details or private notes.
+Editable collections default to **Curated**. Catalog changes remain suggestions
+until an administrator confirms a review. System lists stay read-only.
+The directory exposes counts, behavior and refresh state for its current
+page. Audience details and private notes stay out of that response.
+
+Admins can request `rules.behavior` in the same reviewed selection flow.
+**Smart** requires a rule. Activation reconciles all current matches, pins
+and skips against the reviewed membership. A switch back to Curated freezes
+the last complete membership and retains rules as suggestions. Removing the
+last Smart rule requires a reviewed Curated switch with empty groups. This
+converts surviving automatic members to handpicks in place.
+
+The worker compares each Smart collection's stored observation to a
+transactional vector of catalog writers. It watches titles, systems,
+payload availability and metadata behind presented genres. Changes to a
+shelf do not trigger another catalog scan. A worker claims the collection
+row for one transaction, rechecks the queued revision and evaluates the
+latest rules. Only unpinned followers can leave. Batches of up to 512
+changes share one commit with ordering, source invalidation and the new
+observation. Catalog writers share advisory guard 79. The worker tries
+the exclusive guard and rechecks the vector before commit. A lost race,
+shutdown or exception rolls back every batch. Failed attempts are recorded
+separately and retried after 30 seconds. A clean empty result can commit.
+
+A pending or failed Smart source blocks Draft review, publication acceptance
+and activation for Include, Require, Exclude and Live rules descendants.
+Published inputs and shelf-only placements keep using their existing access.
+An attached Smart shelf can change immediately for eligible games on refresh.
+A new direct placement needs `confirmSmart` for that shelf. A refresh never
+publishes a library or adds a shelf.
 
 For a collection, `rules.replaceGroups` proposes the full set of conditions.
 Within a group all conditions must match. Groups form a union before skips.

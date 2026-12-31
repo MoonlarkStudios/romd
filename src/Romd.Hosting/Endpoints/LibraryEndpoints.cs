@@ -220,7 +220,8 @@ public static class LibraryEndpoints
                 out IReadOnlyList<int> ids) is { } problem)
             return problem;
         var result = await handler.HandleAsync(new SetLibraryAttachmentsCommand(libraryId,
-            ids.Select((id, index) => (id, request.Collections[index].IsFeatured)).ToList()), ct);
+            ids.Select((id, index) => (id, request.Collections[index].IsFeatured)).ToList(),
+            ids.Where((_, index) => request.Collections[index].ConfirmSmart).ToArray()), ct);
         return result.Match(_ => Results.NoContent(), ToLibraryProblem);
     }
 

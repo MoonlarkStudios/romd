@@ -60,12 +60,12 @@ public sealed class FreshBaselineSchemaTests
             "20261202070000_ImportSourceLooseTrackingCoverage",
             "20261202080000_PathImportRescan",
             "20261202090000_ImportSourceCdProof",
-            "20261202170510_RecoverImportSourceCdReceipts", "20261229022417_LibraryInheritance", "20261229162757_LibraryCollectionSources", "20261229213456_UnifiedLibraryInputs", "20261230010000_LibraryBrowseVersions", "20261230190854_CatalogSelectionRules", "20261231004717_CuratedCollections"
+            "20261202170510_RecoverImportSourceCdReceipts", "20261229022417_LibraryInheritance", "20261229162757_LibraryCollectionSources", "20261229213456_UnifiedLibraryInputs", "20261230010000_LibraryBrowseVersions", "20261230190854_CatalogSelectionRules", "20261231004717_CuratedCollections", "20261231013000_SmartCollections"
         ]);
         (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
         db.Database.HasPendingModelChanges().ShouldBeFalse();
-        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(117);
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(117);
+        PostgreSqlConfiguration.ExpectedSchemaVersion.ShouldBe(118);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(118);
         (await new Romd.Persistence.Identity.SignInMessageReader(db).GetMessageAsync(default)).ShouldBeEmpty();
         (await db.Database.SqlQueryRaw<string>("""
             SELECT c.relname AS "Value" FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -156,7 +156,7 @@ public sealed class FreshBaselineSchemaTests
             "20261202070000_ImportSourceLooseTrackingCoverage",
             "20261202080000_PathImportRescan",
             "20261202090000_ImportSourceCdProof",
-            "20261202170510_RecoverImportSourceCdReceipts", "20261229022417_LibraryInheritance", "20261229162757_LibraryCollectionSources", "20261229213456_UnifiedLibraryInputs", "20261230010000_LibraryBrowseVersions", "20261230190854_CatalogSelectionRules", "20261231004717_CuratedCollections"
+            "20261202170510_RecoverImportSourceCdReceipts", "20261229022417_LibraryInheritance", "20261229162757_LibraryCollectionSources", "20261229213456_UnifiedLibraryInputs", "20261230010000_LibraryBrowseVersions", "20261230190854_CatalogSelectionRules", "20261231004717_CuratedCollections", "20261231013000_SmartCollections"
         ]);
 
         await database.ProvisionAsync();
@@ -172,7 +172,7 @@ public sealed class FreshBaselineSchemaTests
         system.ConsoleArtworkOverrideHash.ShouldBeNull();
         system.BaseControllerArtworkHash.ShouldBeNull();
         system.ControllerArtworkOverrideHash.ShouldBeNull();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(117);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(118);
     }
 
     [Fact]
@@ -213,11 +213,11 @@ public sealed class FreshBaselineSchemaTests
         await db.Database.GetService<IMigrator>().MigrateAsync(previousMigration);
         if (previousMigration == "20261202030000_LibraryMaterializationClaims")
             (await db.Database.GetPendingMigrationsAsync()).ShouldBe([
-                "20261202070000_ImportSourceLooseTrackingCoverage", "20261202080000_PathImportRescan", "20261202090000_ImportSourceCdProof", "20261202170510_RecoverImportSourceCdReceipts", "20261229022417_LibraryInheritance", "20261229162757_LibraryCollectionSources", "20261229213456_UnifiedLibraryInputs", "20261230010000_LibraryBrowseVersions", "20261230190854_CatalogSelectionRules", "20261231004717_CuratedCollections"]);
+                "20261202070000_ImportSourceLooseTrackingCoverage", "20261202080000_PathImportRescan", "20261202090000_ImportSourceCdProof", "20261202170510_RecoverImportSourceCdReceipts", "20261229022417_LibraryInheritance", "20261229162757_LibraryCollectionSources", "20261229213456_UnifiedLibraryInputs", "20261230010000_LibraryBrowseVersions", "20261230190854_CatalogSelectionRules", "20261231004717_CuratedCollections", "20261231013000_SmartCollections"]);
         if (previousMigration == "20261202070000_ImportSourceLooseTrackingCoverage")
-            (await db.Database.GetPendingMigrationsAsync()).ShouldBe(["20261202080000_PathImportRescan", "20261202090000_ImportSourceCdProof", "20261202170510_RecoverImportSourceCdReceipts", "20261229022417_LibraryInheritance", "20261229162757_LibraryCollectionSources", "20261229213456_UnifiedLibraryInputs", "20261230010000_LibraryBrowseVersions", "20261230190854_CatalogSelectionRules", "20261231004717_CuratedCollections"]);
+            (await db.Database.GetPendingMigrationsAsync()).ShouldBe(["20261202080000_PathImportRescan", "20261202090000_ImportSourceCdProof", "20261202170510_RecoverImportSourceCdReceipts", "20261229022417_LibraryInheritance", "20261229162757_LibraryCollectionSources", "20261229213456_UnifiedLibraryInputs", "20261230010000_LibraryBrowseVersions", "20261230190854_CatalogSelectionRules", "20261231004717_CuratedCollections", "20261231013000_SmartCollections"]);
         if (previousMigration == "20261202080000_PathImportRescan")
-            (await db.Database.GetPendingMigrationsAsync()).ShouldBe(["20261202090000_ImportSourceCdProof", "20261202170510_RecoverImportSourceCdReceipts", "20261229022417_LibraryInheritance", "20261229162757_LibraryCollectionSources", "20261229213456_UnifiedLibraryInputs", "20261230010000_LibraryBrowseVersions", "20261230190854_CatalogSelectionRules", "20261231004717_CuratedCollections"]);
+            (await db.Database.GetPendingMigrationsAsync()).ShouldBe(["20261202090000_ImportSourceCdProof", "20261202170510_RecoverImportSourceCdReceipts", "20261229022417_LibraryInheritance", "20261229162757_LibraryCollectionSources", "20261229213456_UnifiedLibraryInputs", "20261230010000_LibraryBrowseVersions", "20261230190854_CatalogSelectionRules", "20261231004717_CuratedCollections", "20261231013000_SmartCollections"]);
         var job = UploadJob.Create("queued.zip", DateTimeOffset.UnixEpoch);
         string source = Path.GetFullPath("queued-copy-import");
         // Write the historical upload shape before the new flag exists.
@@ -252,7 +252,7 @@ public sealed class FreshBaselineSchemaTests
         var upgraded = (await db.Set<UploadJobEntity>().SingleAsync(row => row.Id == job.Id)).ToDomain();
         upgraded.ImportSourcePath.ShouldBe(source);
         upgraded.ImportRescan.ShouldBeFalse();
-        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(117);
+        (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(118);
     }
 
     [Fact]

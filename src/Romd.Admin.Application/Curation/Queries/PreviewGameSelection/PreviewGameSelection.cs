@@ -19,7 +19,7 @@ public sealed record RuleGroupInput(string? Key, CatalogFilter Filter);
 public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetId, string Revision, SelectionFilter[] Filters,
     int[] Add, int[] Remove, int[] Except, int[] Skip, int[] Restore, int[] Pin, bool Sync, string? StopKey,
     int[] Release, int[] Exclude, int[] ClearExclusion, bool Review, int[] Visible, int? AudienceId, string? Outcome, string? Cursor,
-    RuleGroupInput[]? ReplaceGroups, string? Direction)
+    RuleGroupInput[]? ReplaceGroups, string? Direction, string? Behavior = null)
 {
     public static Error Changed() => Error.Conflict("Selection.Changed",
         "The selection or audience changed. Review again before saving.");
@@ -63,6 +63,12 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
             (release.Length + exclude.Length + clear.Length > 0 &&
                 (selection.Filters.Count > 0 || edit.Sync || edit.StopKey is not null || except.Length > 0)))
             return Error.Validation("Selection.ConflictingChoices", "Choose one action per game and review updates separately.");
+
+        if (edit.Behavior is not null && (selection.Target != GameSelectionTarget.Collection ||
+            edit.Behavior is not ("Smart" or "Curated") || edit.StopKey is not null ||
+            selection.Filters.Count != 0 || skip.Length + add.Length + restore.Length + release.Length != 0 ||
+            edit.Behavior == "Curated" && (edit.ReplaceGroups is { Count: > 0 } || pin.Length + except.Length > 0)))
+            return Error.Validation("Selection.InvalidBehavior", "Review a collection behavior switch separately.");
 
         if (request.Direction is not (null or "Arriving" or "Leaving") ||
             request.Direction is not null && (!request.Review || request.AudienceId is not null ||
@@ -118,13 +124,13 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
             filters.Add(new(f.MatchKey, f.Query, system, f.Genre, f.LocalFilesOnly, f.KeepUpdated));
         }
         return new SelectionInput(actorId, selection.Target == GameSelectionTarget.Collection, id, selection.Revision,
-            filters.ToArray(), add, remove, except, skip, restore, pin, edit.Sync || groups is not null, edit.StopKey,
-            release, exclude, clear, request.Review, visible, audience, request.Outcome, request.Cursor, groups, request.Direction);
+            filters.ToArray(), add, remove, except, skip, restore, pin, edit.Behavior != "Curated" && (edit.Sync || groups is not null || edit.Behavior == "Smart"), edit.StopKey,
+            release, exclude, clear, request.Review, visible, audience, request.Outcome, request.Cursor, groups, request.Direction, edit.Behavior);
     }
 }
 
 public sealed record SelectionWrite(int[] Add, int[] Remove, int[] Automatic, int[] Pin, CatalogRuleSet Rules,
-    int[] Release, int[] Exclude, int[] ClearExclusion)
+    int[] Release, int[] Exclude, int[] ClearExclusion, string? Behavior = null, string? SmartObservation = null)
 {
     public LibraryConfiguration Apply(LibraryConfiguration saved) => saved with
     {

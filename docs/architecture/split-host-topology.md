@@ -269,6 +269,15 @@ Standalone notifier-port publication failures, currently used by worker job noti
 
 This relay preserves single-node admin notifications after the worker split. It is not a distributed messaging layer, does not fan out across multiple machines, and should be treated as one active admin realtime surface at a time.
 
+## Smart collections
+
+Only the worker runs `SmartCollectionWorker`. Every five seconds it checks
+up to 16 Smart collections with unprocessed catalog changes. PostgreSQL
+retains their observations across restarts. A failed attempt keeps the
+previous list and retries automatically after 30 seconds. Review the
+[refresh and publication safeguards](library-publication.md#reviewed-catalog-selections)
+before changing the worker or the catalog triggers.
+
 ## Durable Metadata Reconciliation
 
 A system metadata-policy save commits a `metadata-rematerialization` Jobs row,

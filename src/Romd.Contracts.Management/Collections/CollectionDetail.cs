@@ -11,6 +11,7 @@ public sealed record CollectionDetail
     public string? CoverUrl { get; init; }
     public int ItemCount { get; init; }
     public bool IsSystem { get; init; }
+    public string? Behavior { get; init; }
     public int SortOrder { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
     public required Page<CollectionItem> Items { get; init; }

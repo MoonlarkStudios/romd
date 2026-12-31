@@ -15,7 +15,7 @@ public sealed record CollectionRuleGroup(string? Key, string? SystemKey, string?
 public sealed record GameRuleEdit(IReadOnlyList<string> Skip, IReadOnlyList<string> Restore,
     IReadOnlyList<string> Pin, bool Sync = false, string? StopKey = null,
     IReadOnlyList<string>? Release = null, IReadOnlyList<string>? Exclude = null, IReadOnlyList<string>? ClearExclusion = null,
-    IReadOnlyList<CollectionRuleGroup>? ReplaceGroups = null);
+    IReadOnlyList<CollectionRuleGroup>? ReplaceGroups = null, string? Behavior = null);
 
 public sealed record GameSelection(GameSelectionTarget Target, string TargetId, string Revision,
     IReadOnlyList<GameSelectionFilter> Filters, IReadOnlyList<string> Add, IReadOnlyList<string> Remove,
@@ -36,7 +36,7 @@ public sealed record GameSelectionItem(string Id, string Name, SystemSummary Sys
     bool Removing, bool Matched, string? Reason, string? RuleAction = null);
 
 public sealed record CollectionRulePreview(int Selected, int UniqueMatches, int Overlap, int Skipped,
-    IReadOnlyList<int> GroupCounts, int Arriving, int Leaving);
+    IReadOnlyList<int> GroupCounts, int Arriving, int Leaving, string? Behavior = null, int KeptAsHandpicks = 0);
 
 public sealed record GameSelectionPreview(int AddCount, int RemoveCount, int ExceptionCount,
     IReadOnlyList<string> VisibleMatches, IReadOnlyList<GameSelectionAudience> Audiences,

@@ -77,13 +77,13 @@ public sealed class CollectionEntity : EntityBase, IEditableEntity
     public Collection ToDomain() =>
         Collection.Rehydrate(
             Id, Name, Description, CoverMediaId, PlatformId,
-            IsSystem, SortOrder, CreatedAt);
+            IsSystem, SortOrder, CreatedAt, behavior: Behavior);
 
     public Collection ToDomainWithItems() =>
         Collection.Rehydrate(
             Id, Name, Description, CoverMediaId, PlatformId,
             IsSystem, SortOrder, CreatedAt,
-            Items.Select(i => i.ToDomain()));
+            Items.Select(i => i.ToDomain()), Behavior);
 
     public static CollectionEntity FromDomain(Collection domain)
     {

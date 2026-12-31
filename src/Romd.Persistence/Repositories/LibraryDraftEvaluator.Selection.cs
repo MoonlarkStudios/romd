@@ -22,6 +22,8 @@ public sealed partial class LibraryDraftEvaluator
     // cross batches here. Artwork and system metadata are hydrated for the review page alone.
     public async Task<ErrorOr<SelectionPlan>> PlanSelectionAsync(SelectionInput input, CancellationToken ct)
     {
+        // Capture before evaluating so a racing import can never mark an old set current.
+        var smartVersion = input.IsCollection && input.Sync ? await SmartCollectionState.VersionAsync(context, ct) : null;
         var result = await DestinationAsync(input.TargetId, input.IsCollection, ct);
         if (result.IsError)
             return result.Errors;
@@ -34,7 +36,14 @@ public sealed partial class LibraryDraftEvaluator
         if (resolution.IsError)
             return resolution.Errors;
         var changes = resolution.Value;
-        var write = changes.Write;
+        var write = changes.Write.Behavior == "Smart" && input.Sync
+            ? changes.Write with { SmartObservation = smartVersion } : changes.Write;
+        if (write.SmartObservation is not null)
+        {
+            var dirty = await catalog.GetPlatformIdsNeedingRebuildAsync(ct);
+            if (dirty.Count > 0 && write.Rules.Filters.Any(f => f.PlatformId is null || dirty.Contains(f.PlatformId.Value)))
+                return LibraryErrors.MaterializationInputsChanging();
+        }
         int[] selected = changes.Selected;
         var visible = input.Visible.Where(changes.Matches.Contains).Select(IdCoder.Encode).ToArray();
         if (!input.Review)
@@ -81,7 +90,7 @@ public sealed partial class LibraryDraftEvaluator
         var key = KeysetCursor.Fingerprint("review.v3", input.ActorId, input.TargetId, input.IsCollection,
             observation, destination.Name, destination.Picked, destination.Excluded, destination.Automatic,
             input.Filters, input.Add, input.Remove, input.Except, input.Skip, input.Pin, input.Restore,
-            destination.Behavior, destination.Rules, input.ReplaceGroups, input.StopKey, input.Sync,
+            destination.Behavior, destination.Rules, input.ReplaceGroups, input.Behavior, input.StopKey, input.Sync,
             write, ordered, signatures);
         var fingerprint = KeysetCursor.Fingerprint(key, input.AudienceId, input.Outcome, input.Direction);
         var cursor = KeysetCursor.Decode<IntegerPosition>(input.Cursor, fingerprint, p => p.IsValid);

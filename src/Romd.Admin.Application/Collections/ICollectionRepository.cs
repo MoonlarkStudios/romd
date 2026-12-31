@@ -20,6 +20,8 @@ public sealed record CollectionSummaryReadModel(
     int ItemCount)
 {
     public CollectionBehavior Behavior { get; init; } = CollectionBehavior.Curated;
+    public string? RefreshState { get; init; }
+    public DateTimeOffset? LastRefreshedAt { get; init; }
     public int RuleCount { get; init; }
     public int PendingAddCount { get; init; }
     public int PendingRemoveCount { get; init; }
@@ -50,6 +52,7 @@ public interface ICollectionRepository
     Task<Collection?> LockForItemMutationStagedAsync(int collectionId, CancellationToken ct = default);
 
     Task<bool> LockForAppendStagedAsync(int collectionId, CancellationToken ct);
+    Task<bool> CanActivateSmartAsync(string observation, CancellationToken ct);
     Task<Guid> AppendStagedAsync(int collectionId, SelectionWrite write, Guid actorId, DateTimeOffset now, CancellationToken ct);
 
     /// <summary>Stages insertion of one new item. Never touches other items or collection details.</summary>

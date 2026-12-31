@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Romd.Admin.Application.Collections;
+using Romd.Admin.Application.Common.Persistence;
 using Romd.Application.Common.Ids;
 using Romd.Contracts.Common.Models;
 using Romd.Contracts.Management.Collections;
@@ -14,6 +16,8 @@ using Romd.Domain.Jobs;
 using Romd.Hosting.IntegrationTests.Infrastructure;
 using Romd.Infrastructure;
 using Romd.Infrastructure.Jobs;
+using Romd.Infrastructure.Libraries;
+using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
 
@@ -28,7 +32,21 @@ public sealed partial class EssentialsLibraryEndpointsTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CuratedRules_EqualCountSwap_RequiresReviewedChoiceAndPreservesOrder(bool keepBothChoices)
+    public Task CuratedRules_EqualCountSwap_RequiresReviewedChoiceAndPreservesOrder(bool keepBothChoices) =>
+        ExerciseSwapAsync(keepBothChoices, false);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task SmartRules_EqualCountSwap_RefreshIsAtomicAndRespectsConcurrentChoices(bool keepBothChoices) =>
+        ExerciseSwapAsync(keepBothChoices, true);
+
+    private sealed class RefreshClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.AddMinutes(2);
+    }
+
+    private static async Task ExerciseSwapAsync(bool keepBothChoices, bool smart)
     {
         await using var fixture = await DeliveryFixture.CreateAsync();
         await using var factory = fixture.CreateAdminHost();
@@ -130,6 +148,33 @@ public sealed partial class EssentialsLibraryEndpointsTests
         await Publish(together);
         await Publish(guests);
 
+        SmartCollectionWorker Worker(TimeProvider clock) =>
+            new(host.Services.GetRequiredService<IServiceScopeFactory>(), clock, NullLogger<SmartCollectionWorker>.Instance);
+
+        if (smart)
+        {
+            var enable = await Change(new([], [], [], Behavior: "Smart"));
+            var start = await Review(enable);
+            start.RulePreview!.Behavior.ShouldBe("Smart");
+            start.Audiences.Count(a => a.IsShelf).ShouldBe(3);
+            (await Read()).CollectionBehavior.ShouldBe("Curated");
+            await Apply(enable, start);
+            var active = await Read();
+            active.CollectionBehavior.ShouldBe("Smart");
+            active.RefreshState.ShouldBe("Current");
+            active.AutomaticCount.ShouldBe(9);
+            // Attaching an automated shelf requires acknowledgement even outside the UI.
+            using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Shelf test"), json);
+            var extra = (await created.Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+            foreach (bool confirm in new[] { false, true })
+            {
+                using var attached = await admin.PutAsJsonAsync($"/api/libraries/{extra.Id}/attachments",
+                    new SetLibraryAttachmentsRequest([new LibraryAttachmentRequest(shelf.PublicId, false, confirm)]), json);
+                attached.StatusCode.ShouldBe(confirm ? HttpStatusCode.NoContent : HttpStatusCode.BadRequest,
+                    await attached.Content.ReadAsStringAsync());
+            }
+        }
+
         await using (var db = fixture.CreateSetupDbContext())
             await db.Titles.Where(t => t.Id == 11 || t.Id == 68).ExecuteUpdateAsync(x =>
                 x.SetProperty(t => t.Genre, t => t.Id == 68 ? "Racing" : "Action"));
@@ -140,7 +185,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var directory = (await admin.GetFromJsonAsync<Page<CollectionSummary>>("/api/collections", json)).ShouldNotBeNull();
         directory.Items.Count(c => c.RuleCount > 0).ShouldBe(2);
         var entry = directory.Items.Single(c => c.Id == shelf.PublicId);
-        entry.Behavior.ShouldBe("Curated");
+        entry.Behavior.ShouldBe(smart ? "Smart" : "Curated");
         entry.PendingAddCount.ShouldBe(1);
         entry.PendingRemoveCount.ShouldBe(1);
         var sync = await Change(new([], [], [], Sync: true));
@@ -168,7 +213,54 @@ public sealed partial class EssentialsLibraryEndpointsTests
             await Apply(sync, swap, HttpStatusCode.Conflict);
             await items.Where(i => i.TitleId == 8).ExecuteUpdateAsync(x => x.SetProperty(i => i.Note, PrivateNote));
         }
-        if (keepBothChoices)
+        if (smart)
+        {
+            pending.RefreshState.ShouldBe("Pending");
+            entry.RefreshState.ShouldBe("Pending");
+            using var blocked = await admin.GetAsync($"/api/libraries/{together.Id}/publication/review");
+            blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+            using var independent = await admin.GetAsync($"/api/libraries/{guests.Id}/publication/review");
+            independent.EnsureSuccessStatusCode();
+            await using var scope = host.Services.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<ISmartCollectionRefreshStore>();
+            var request = (await store.PendingAsync(DateTimeOffset.UtcNow, default)).Single(r => r.Id == shelf.Id);
+            if (keepBothChoices)
+            {
+                // A worker holding a queued revision loses to an editor using another connection.
+                var pin = await Change(new([], [], [eleven]));
+                await Apply(pin, await Review(pin));
+                await using (var tx = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().BeginTransactionAsync())
+                    (await store.StageRefreshAsync(request, DateTimeOffset.UtcNow, default)).ShouldBeFalse();
+                var skip = (await Change(new([], [], [], Sync: true))) with { Except = [last] };
+                await Apply(skip, await Review(skip));
+                await using var db = fixture.CreateSetupDbContext();
+                await db.Titles.Where(t => t.Id == 5).ExecuteUpdateAsync(x => x.SetProperty(t => t.Genre, "Adventure"));
+            }
+            else
+            {
+                // Fail after the departure has been staged, then restart from the durable marker.
+                await using var db = fixture.CreateSetupDbContext();
+                await db.Database.ExecuteSqlRawAsync("""
+                    CREATE FUNCTION romd.reject_arrival() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN RAISE EXCEPTION 'Synthetic interruption'; END; $$;
+                    CREATE TRIGGER reject_arrival BEFORE INSERT ON romd."CollectionItems"
+                    FOR EACH ROW EXECUTE FUNCTION romd.reject_arrival();
+                    """);
+                await Worker(TimeProvider.System).ProcessPendingAsync(default);
+                (await Read()).RefreshState.ShouldBe("Failed");
+                (await db.CollectionItems.Where(i => i.CollectionId == shelf.Id).OrderBy(i => i.SortOrder)
+                    .Select(i => i.TitleId).ToArrayAsync()).ShouldBe(shelf.Titles);
+                using var failed = await admin.GetAsync($"/api/libraries/{together.Id}/publication/review");
+                failed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+                await db.Database.ExecuteSqlRawAsync("DROP TRIGGER reject_arrival ON romd.\"CollectionItems\"; DROP FUNCTION romd.reject_arrival();");
+            }
+            await Worker(new RefreshClock()).ProcessPendingAsync(default);
+            var refreshed = await Read();
+            refreshed.RefreshState.ShouldBe("Current");
+            await Worker(new RefreshClock()).ProcessPendingAsync(default);
+            (await Read()).Revision.ShouldBe(refreshed.Revision);
+        }
+        else if (keepBothChoices)
         {
             sync = sync with { Except = [last], Rules = new([], [], [eleven], Sync: true) };
             var keep = await Review(sync);
@@ -177,7 +269,8 @@ public sealed partial class EssentialsLibraryEndpointsTests
             keep.SavedSkips.ShouldBe(1);
             keep.PinCount.ShouldBe(1);
         }
-        await Apply(sync, await Review(sync));
+        if (!smart)
+            await Apply(sync, await Review(sync));
         var final = await Read();
         final.PendingAddCount.ShouldBe(0);
         final.PendingRemoveCount.ShouldBe(0);
@@ -192,5 +285,34 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var stats = (await admin.GetFromJsonAsync<LibraryPreviewStats>($"/api/libraries/{together.Id}/preview/stats", json)).ShouldNotBeNull();
         stats.LiveCount.ShouldBe(10);
         stats.Draft!.VisibleCount.ShouldBe(keepBothChoices ? 10 : 9);
+        if (smart)
+        {
+            await check.Titles.Where(t => t.Id == 11 || t.Id == 68).ExecuteUpdateAsync(x =>
+                x.SetProperty(t => t.Genre, t => t.Id == 11 ? "Racing" : "Action"));
+            var hold = await Change(new([], [], [], Behavior: "Curated"));
+            var holdPreview = await Review(hold);
+            holdPreview.AddCount.ShouldBe(0);
+            holdPreview.RemoveCount.ShouldBe(0);
+            await Apply(hold, holdPreview);
+            await Worker(new RefreshClock()).ProcessPendingAsync(default);
+            var held = await Read();
+            held.CollectionBehavior.ShouldBe("Curated");
+            held.PendingAddCount.ShouldBe(keepBothChoices ? 0 : 1);
+            held.PendingRemoveCount.ShouldBe(keepBothChoices ? 0 : 1);
+            var resume = await Change(new([], [], [], Behavior: "Smart"));
+            var resumePreview = await Review(resume);
+            resumePreview.AddCount.ShouldBe(held.PendingAddCount);
+            resumePreview.RemoveCount.ShouldBe(held.PendingRemoveCount);
+            await Apply(resume, resumePreview);
+            var lastRule = await Change(new([], [], [], ReplaceGroups: [], Behavior: "Curated"));
+            var keep = await Review(lastRule);
+            keep.RulePreview!.KeptAsHandpicks.ShouldBe(keepBothChoices ? 8 : 9);
+            await Apply(lastRule, keep);
+            var snapshot = await Read();
+            snapshot.PickedCount.ShouldBe(10);
+            snapshot.AutomaticCount.ShouldBe(0);
+            snapshot.CollectionBehavior.ShouldBe("Curated");
+            snapshot.Rules.ShouldBeEmpty();
+        }
     }
 }

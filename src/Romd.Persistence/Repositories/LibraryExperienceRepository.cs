@@ -4,6 +4,7 @@ using Romd.Admin.Application.Libraries;
 using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Libraries;
 using Romd.Persistence.Entities;
+using Romd.Domain.Collections;
 
 namespace Romd.Persistence.Repositories;
 
@@ -49,6 +50,7 @@ public sealed partial class LibraryExperienceRepository(RomdDbContext context) :
             {
                 x.Collection.Id,
                 x.Collection.Name,
+                x.Collection.Behavior,
                 x.Collection.Description,
                 x.Collection.CoverMediaId,
                 x.Attachment.SortOrder,
@@ -62,15 +64,22 @@ public sealed partial class LibraryExperienceRepository(RomdDbContext context) :
             }).ToListAsync(ct);
         return rows.Select(x => new LibraryAttachment(IdCoder.Encode(x.Id), x.Name, x.Description,
             x.CoverMediaId is int cover ? $"/media/{IdCoder.Encode(cover)}" : null,
-            x.SortOrder, x.IsFeatured, x.Visible, x.Total, x.Libraries, x.IsInherited)).ToList();
+            x.SortOrder, x.IsFeatured, x.Visible, x.Total, x.Libraries, x.IsInherited, x.Behavior == CollectionBehavior.Smart)).ToList();
     }
 
-    public async Task<ErrorOr<Success>> SetAttachmentsAsync(int libraryId, IReadOnlyList<(int CollectionId, bool IsFeatured)> items, CancellationToken ct)
+    public async Task<ErrorOr<Success>> SetAttachmentsAsync(int libraryId, IReadOnlyList<(int CollectionId, bool IsFeatured)> items, CancellationToken ct,
+        IReadOnlyList<int>? confirmedSmart = null)
     {
         if (items.Count > 500 || items.Select(x => x.CollectionId).Distinct().Count() != items.Count)
             return Error.Validation("Libraries.InvalidAttachments", "Choose each collection once, up to 500 collections.");
-        await new LibraryRepository(context).LockLibraryGraphAsync(null, ct);
         var ids = items.Select(x => x.CollectionId).ToList();
+        var libraries = new LibraryRepository(context);
+        await libraries.LockSelectionSourcesAsync(ids, ct);
+        await libraries.LockLibraryGraphAsync(null, ct);
+        var uncheckedIds = ids.Except(confirmedSmart ?? []).ToArray();
+        if (await context.Collections.AnyAsync(c => uncheckedIds.Contains(c.Id) && c.Behavior == CollectionBehavior.Smart &&
+            !context.LibraryCollections.Any(s => s.LibraryId == libraryId && s.CollectionId == c.Id), ct))
+            return Error.Validation("Libraries.ConfirmSmartShelf", "Review the automatic shelf updates before attaching a Smart collection.");
         if (await context.Collections.CountAsync(c => ids.Contains(c.Id), ct) != ids.Count)
             return Error.Validation("Libraries.CollectionNotFound", "One or more collections no longer exist.");
         return await new LibraryShelfInheritance(context).ReconcileAsync(libraryId, items, ct);

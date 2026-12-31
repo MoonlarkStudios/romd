@@ -191,11 +191,14 @@ public sealed partial class LibraryDraftEvaluator
             pair.Key.LocalFilesOnly, index is not null ? pair.Value.Length :
             pair.Value.Count(id => !destination.Rules.Skipped.Contains(id) && !exclusions.Contains(id)))).ToArray();
         var current = destination.CurrentMatches();
+        var refresh = destination.Behavior == "Smart"
+            ? await SmartCollectionState.Read(context).SingleOrDefaultAsync(r => r.Id == query.LibraryId, ct) : null;
         return new LibraryPickPage(destination.Name, destination.Revision,
             config is null ? LibraryTitleSelectionMode.IncludeOnly : (LibraryTitleSelectionMode)config.TitleSelectionMode,
             config?.IncludeUntrackedTitles ?? true, config?.ShowMissingGames ?? true,
             picked.Length, page, count, remaining, matchKey, rules, automatic.Length, skipped.Length,
             query.IsCollection ? current.Count(id => !picks.Contains(id)) : 0,
-            query.IsCollection ? following.Count(id => !current.Contains(id)) : 0, index?.Summary, destination.Behavior);
+            query.IsCollection ? following.Count(id => !current.Contains(id)) : 0, index?.Summary, destination.Behavior,
+            refresh?.Label, refresh?.LastChecked);
     }
 }

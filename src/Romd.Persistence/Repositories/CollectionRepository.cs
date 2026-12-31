@@ -77,6 +77,14 @@ public sealed partial class CollectionRepository(
                         PendingRemoveCount = row.Leaving
                     };
         }
+        var smart = summaries.Where(c => c.Behavior == CollectionBehavior.Smart).Select(c => c.Id).ToArray();
+        if (smart.Length > 0)
+        {
+            var states = await SmartCollectionState.Read(context).Where(s => smart.Contains(s.Id)).ToDictionaryAsync(s => s.Id, ct);
+            for (int i = 0; i < summaries.Length; i++)
+                if (states.TryGetValue(summaries[i].Id, out var state))
+                    summaries[i] = summaries[i] with { RefreshState = state.Label, LastRefreshedAt = state.LastChecked };
+        }
         return new PagedList<CollectionSummaryReadModel>(summaries, page.Count > limit ? KeysetCursor.Encode(
             new CollectionPosition(summaries[^1].SortOrder, summaries[^1].Name, summaries[^1].Id), fingerprint) : null, page.Count > limit);
     }
@@ -171,7 +179,8 @@ public sealed partial class CollectionRepository(
                 c.IsSystem,
                 c.SortOrder,
                 c.CreatedAt,
-                c.Items.Count))
+                c.Items.Count)
+            { Behavior = c.Behavior })
             .ToListAsync(ct);
     }
 
@@ -250,7 +259,8 @@ public sealed partial class CollectionRepository(
         return new CollectionSummaryReadModel(
             row.Entity.Id, row.Entity.Name, row.Entity.Description,
             row.Entity.CoverMediaId, row.Entity.PlatformId, row.Entity.IsSystem,
-            row.Entity.SortOrder, row.Entity.CreatedAt, row.ItemCount);
+            row.Entity.SortOrder, row.Entity.CreatedAt, row.ItemCount)
+        { Behavior = row.Entity.Behavior };
     }
 
     public async Task<Collection?> LockForItemMutationStagedAsync(
@@ -277,6 +287,9 @@ public sealed partial class CollectionRepository(
             .ToListAsync(ct);
         return locked.Count > 0;
     }
+
+    public Task<bool> CanActivateSmartAsync(string observation, CancellationToken ct) =>
+        SmartCollectionState.CanActivateAsync(context, observation, ct);
 
     // Called under the same row lock as single-item edits. Only rule-owned
     // items may leave during reconciliation. Releasing a manual pick requires
@@ -305,28 +318,35 @@ public sealed partial class CollectionRepository(
             await CompactOrderAsync(collectionId, ct);
         }
         if (write.Add.Length > 0)
-        {
-            long timestamp = now.ToUnixTimeMilliseconds();
-            var automatic = write.Automatic.ToHashSet();
-            var flags = write.Add.Select(automatic.Contains).ToArray();
-            await context.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO romd."CollectionItems" ("CollectionId", "TitleId", "SortOrder", "AddedAt", "CreatedAt", "CreatedByUserId", "FollowsRule")
-                SELECT {collectionId}, item.title, last_item.position + item.ordinality::integer, {timestamp}, {timestamp}, {actorId},
-                       item.automatic
-                FROM unnest({write.Add}, {flags}) WITH ORDINALITY AS item(title, automatic, ordinality)
-                CROSS JOIN (SELECT COALESCE(MAX("SortOrder"), -1) AS position FROM romd."CollectionItems"
-                            WHERE "CollectionId" = {collectionId}) AS last_item
-                ORDER BY item.ordinality
-                """, ct);
-        }
+            await InsertMembersAsync(collectionId, write.Add, write.Add.Select(write.Automatic.ToHashSet().Contains).ToArray(), actorId, now, ct);
 
         // Rule-only edits also invalidate another curator's outstanding review.
         var revision = Guid.NewGuid();
         string? json = write.Rules.Filters.Count == 0 && write.Rules.Skipped.Count == 0
             ? null : JsonSerializer.Serialize(write.Rules);
+        var behavior = write.Behavior == "Smart" ? CollectionBehavior.Smart : CollectionBehavior.Curated;
         await context.Collections.Where(c => c.Id == collectionId).ExecuteUpdateAsync(setters => setters
-            .SetProperty(c => c.CatalogRulesJson, json).SetProperty(c => c.MembershipRevision, revision), ct);
+            .SetProperty(c => c.CatalogRulesJson, json).SetProperty(c => c.MembershipRevision, revision)
+            .SetProperty(c => c.Behavior, behavior), ct);
+        if (behavior == CollectionBehavior.Curated)
+            await SmartCollectionState.ClearAsync(context, collectionId, ct);
+        else if (write.SmartObservation is { } version)
+            await SmartCollectionState.CompleteAsync(context, collectionId, version, now, ct);
         return revision;
+    }
+
+    private Task InsertMembersAsync(int collectionId, int[] ids, bool[] flags, Guid actorId, DateTimeOffset now, CancellationToken ct)
+    {
+        long timestamp = now.ToUnixTimeMilliseconds();
+        return context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO romd."CollectionItems" ("CollectionId", "TitleId", "SortOrder", "AddedAt", "CreatedAt", "CreatedByUserId", "FollowsRule")
+            SELECT {collectionId}, item.title, last_item.position + item.ordinality::integer, {timestamp}, {timestamp}, {actorId},
+                   item.automatic
+            FROM unnest({ids}, {flags}) WITH ORDINALITY AS item(title, automatic, ordinality)
+            CROSS JOIN (SELECT COALESCE(MAX("SortOrder"), -1) AS position FROM romd."CollectionItems"
+                        WHERE "CollectionId" = {collectionId}) AS last_item
+            ORDER BY item.ordinality
+            """, ct);
     }
 
     private Task CompactOrderAsync(int collectionId, CancellationToken ct) =>

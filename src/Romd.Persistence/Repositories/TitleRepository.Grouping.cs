@@ -55,9 +55,33 @@ public sealed partial class TitleRepository
             .ExecuteUpdateAsync(set => set.SetProperty(item => item.Note,
                 item => sourceItems.Where(source => source.CollectionId == item.CollectionId)
                     .Select(source => source.Note).FirstOrDefault()), cancellationToken);
+        // A duplicate handpick (including a note) survives a merge with an automatic title.
+        await targetItems.Where(item => item.FollowsRule && sourceItems.Any(source =>
+                source.CollectionId == item.CollectionId && (!source.FollowsRule || source.Note != null)))
+            .ExecuteUpdateAsync(set => set.SetProperty(item => item.FollowsRule, false), cancellationToken);
         await sourceItems.Where(item => targetItems.Any(target => target.CollectionId == item.CollectionId))
             .ExecuteDeleteAsync(cancellationToken);
         await sourceItems.ExecuteUpdateAsync(set => set.SetProperty(item => item.TitleId, targetTitleId), cancellationToken);
+
+        // Transfer a skip to the surviving catalog identity unless the editor kept it by hand.
+        // Change only the exception array, retaining any concurrent rule and identity edits.
+        await _context.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE romd."Collections" c
+            SET "MembershipRevision" = gen_random_uuid(),
+                "CatalogRulesJson" = jsonb_set(c."CatalogRulesJson"::jsonb, ARRAY['Skipped'], (
+                    SELECT COALESCE(jsonb_agg(DISTINCT game ORDER BY game), '[]'::jsonb)
+                    FROM (SELECT CASE WHEN value::integer = {sourceTitleId} THEN {targetTitleId} ELSE value::integer END AS game
+                          FROM jsonb_array_elements_text(c."CatalogRulesJson"::jsonb->'Skipped')) merged
+                    WHERE game <> {targetTitleId} OR NOT EXISTS (
+                        SELECT FROM romd."CollectionItems" i WHERE i."CollectionId" = c."Id"
+                        AND i."TitleId" = {targetTitleId} AND NOT i."FollowsRule")
+                ))::text
+            WHERE c."CatalogRulesJson" IS NOT NULL AND (
+                (c."CatalogRulesJson"::jsonb->'Skipped') @> jsonb_build_array({sourceTitleId}::integer)
+                OR ((c."CatalogRulesJson"::jsonb->'Skipped') @> jsonb_build_array({targetTitleId}::integer)
+                    AND EXISTS (SELECT FROM romd."CollectionItems" i WHERE i."CollectionId" = c."Id"
+                                AND i."TitleId" = {targetTitleId} AND NOT i."FollowsRule")))
+            """, cancellationToken);
     }
 
     private async Task ReassignPlayLaterEntriesAsync(int sourceTitleId, int targetTitleId, CancellationToken ct)

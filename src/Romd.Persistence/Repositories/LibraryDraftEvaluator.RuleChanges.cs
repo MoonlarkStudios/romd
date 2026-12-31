@@ -41,6 +41,12 @@ public sealed partial class LibraryDraftEvaluator
             keys.Remove(input.StopKey);
         }
 
+        var behavior = input.Behavior ?? destination.Behavior;
+        if (input.Behavior is not null && input.Behavior == destination.Behavior)
+            return SelectionInput.Changed();
+        if (behavior == "Smart" && filters.Count == 0)
+            return Error.Validation("Selection.SmartRuleRequired", "Keep a rule or switch to Curated and keep these games as handpicks.");
+
         var picked = destination.Picked;
         var blocked = destination.Blocked;
         var automatic = destination.Automatic.ToHashSet();
@@ -79,7 +85,9 @@ public sealed partial class LibraryDraftEvaluator
             followed.UnionWith(ids);
         }
 
-        var reviewRules = input.IsCollection && (input.Sync || input.StopKey is not null);
+        var reviewRules = input.IsCollection && (input.Sync || input.StopKey is not null || input.Behavior is not null);
+        bool freeze = input.Behavior == "Curated" && filters.Count == 0;
+        int[] pins = freeze ? destination.Automatic : input.Pin;
         var current = new HashSet<int>();
         var counts = new List<int>();
         foreach (var filter in filters)
@@ -134,7 +142,8 @@ public sealed partial class LibraryDraftEvaluator
             removals.UnionWith(input.Release.Except(current).Union(input.Release.Intersect(skips)));
         var selected = additions.Union(removals).Union(input.Pin).Union(input.Restore)
             .Union(input.Release).Union(input.Exclude).Union(input.ClearExclusion).ToArray();
-        if (input.Review && selected.Length == 0 && prior.Filters.SequenceEqual(filters) && skips.SetEquals(prior.Skipped))
+        if (input.Review && selected.Length == 0 && input.Behavior is null &&
+            !(behavior == "Smart" && input.Sync) && prior.Filters.SequenceEqual(filters) && skips.SetEquals(prior.Skipped))
             return Error.Validation("Selection.Empty", "Select games or a new rule to review.");
 
         var actions = new Dictionary<int, string>();
@@ -155,10 +164,10 @@ public sealed partial class LibraryDraftEvaluator
         foreach (int id in input.ClearExclusion)
             actions[id] = "ClearExclusion";
         var write = new SelectionWrite(additions.Order().ToArray(), removals.Order().ToArray(),
-            followed.Order().ToArray(), input.Pin, rules, input.Release, input.Exclude, input.ClearExclusion);
+            followed.Order().ToArray(), pins, rules, input.Release, input.Exclude, input.ClearExclusion, behavior);
         var preview = reviewRules ? new CollectionRulePreview(picked.Length + additions.Count - removals.Count,
             current.Count, counts.Sum() - current.Count, current.Count(skips.Contains), counts,
-            additions.Count, removals.Count) : null;
+            additions.Count, removals.Count, behavior, freeze ? pins.Length : 0) : null;
         return new ResolvedChanges(write, matches, additions, removals, selected, actions,
             skips.Except(prior.Skipped).Count, preview);
     }

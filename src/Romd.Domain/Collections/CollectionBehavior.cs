@@ -1,7 +1,8 @@
 namespace Romd.Domain.Collections;
 
-/// <summary>Editable collections require approval before catalog changes affect membership.</summary>
+/// <summary>Curated membership is reviewed. Smart membership follows saved rules on successful refresh.</summary>
 public enum CollectionBehavior
 {
-    Curated
+    Curated,
+    Smart
 }

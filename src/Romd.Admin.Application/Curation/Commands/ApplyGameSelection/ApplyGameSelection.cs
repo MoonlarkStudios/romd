@@ -57,6 +57,8 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
 
             if (input.IsCollection)
             {
+                if (plan.Write.SmartObservation is { } observation && !await collections.CanActivateSmartAsync(observation, token))
+                    return SelectionInput.Changed();
                 var revision = await collections.AppendStagedAsync(id, plan.Write, audit.ActorId, clock.GetUtcNow(), token);
                 return new LibraryPickSummary(revision.ToString(), await collections.CountItemsAsync(id, token));
             }

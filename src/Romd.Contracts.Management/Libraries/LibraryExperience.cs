@@ -5,9 +5,9 @@ namespace Romd.Contracts.Management.Libraries;
 
 public sealed record LibraryAttachment(
     string CollectionId, string Name, string? Description, string? CoverUrl,
-    int SortOrder, bool IsFeatured, int VisibleCount, int TotalCount, int LibraryCount, bool IsInherited = false);
+    int SortOrder, bool IsFeatured, int VisibleCount, int TotalCount, int LibraryCount, bool IsInherited = false, bool IsSmart = false);
 
-public sealed record LibraryAttachmentRequest(string CollectionId, bool IsFeatured);
+public sealed record LibraryAttachmentRequest(string CollectionId, bool IsFeatured, bool ConfirmSmart = false);
 public sealed record SetLibraryAttachmentsRequest(IReadOnlyList<LibraryAttachmentRequest> Collections);
 
 public sealed record LibraryPreviewTitle(string Id, string Name, string PlatformName, string? CoverUrl)

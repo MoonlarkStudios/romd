@@ -21,6 +21,8 @@ public static class CollectionMapping
         ItemCount = model.ItemCount,
         Behavior = model.IsSystem ? null : model.Behavior.ToString(),
         RuleCount = model.RuleCount,
+        RefreshState = model.RefreshState,
+        LastRefreshedAt = model.LastRefreshedAt,
         PendingAddCount = model.PendingAddCount,
         PendingRemoveCount = model.PendingRemoveCount,
         IsSystem = model.IsSystem,
@@ -36,7 +38,7 @@ public static class CollectionMapping
         SystemKey = systemKeys.Optional(entity.PlatformId),
         CoverUrl = entity.CoverMediaId.HasValue ? $"/media/{IdCoder.Encode(entity.CoverMediaId.Value)}" : null,
         ItemCount = itemCount,
-        Behavior = entity.IsSystem ? null : CollectionBehavior.Curated.ToString(),
+        Behavior = entity.IsSystem ? null : entity.Behavior.ToString(),
         IsSystem = entity.IsSystem,
         SortOrder = entity.SortOrder,
         CreatedAt = entity.CreatedAt
@@ -53,6 +55,7 @@ public static class CollectionMapping
             CoverUrl = entity.CoverMediaId.HasValue ? $"/media/{IdCoder.Encode(entity.CoverMediaId.Value)}" : null,
             ItemCount = items.Count,
             IsSystem = entity.IsSystem,
+            Behavior = entity.IsSystem ? null : entity.Behavior.ToString(),
             SortOrder = entity.SortOrder,
             CreatedAt = entity.CreatedAt,
             Items = new Page<ContractCollectionItem>

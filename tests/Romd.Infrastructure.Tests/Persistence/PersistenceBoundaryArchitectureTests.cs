@@ -178,7 +178,17 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireWithinAsync", "ExecuteSqlAsync", 2),
         // Parameterized collection row lock serializes item mutations before membership is read.
         Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "LockForAppendStagedAsync", "SqlQuery"),
-        Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "AppendStagedAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "InsertMembersAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/TitleRepository.Grouping.cs", "TitleRepository", "ReassignTitleReferencesAsync", "ExecuteSqlInterpolatedAsync"),
+        // Smart refresh observation, row claim, activation and publication safeguards.
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "Read", "SqlQuery"),
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "VersionAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "TryGuardAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "CompleteAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "ClearAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "ReadyAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/CollectionRepository.Smart.cs", "CollectionRepository", "StageRefreshAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/CollectionRepository.Smart.cs", "CollectionRepository", "RecordFailureAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "CompactOrderAsync", "ExecuteSqlInterpolatedAsync"),
         // Lock mode depends on which titles need protection against FK inserts.
         Sql(Persistence + "Repositories/TitleRepository.cs", "TitleRepository", "LockMergeSnapshotAsync", "SqlQuery", 2),

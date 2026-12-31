@@ -639,6 +639,9 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         public Task<bool> LockForAppendStagedAsync(int collectionId, CancellationToken ct) =>
             inner.LockForAppendStagedAsync(collectionId, ct);
 
+        public Task<bool> CanActivateSmartAsync(string observation, CancellationToken ct) =>
+            inner.CanActivateSmartAsync(observation, ct);
+
         public Task<Guid> AppendStagedAsync(int collectionId, SelectionWrite write, Guid actorId, DateTimeOffset now, CancellationToken ct) =>
             inner.AppendStagedAsync(collectionId, write, actorId, now, ct);
 

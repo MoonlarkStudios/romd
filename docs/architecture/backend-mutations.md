@@ -182,6 +182,12 @@ level in library ID order before reading the next. Additions preserve
 any pending removal flag. Removals and substitutions set it. No trigger
 writes published projections or schedules a publication.
 
+Smart refreshes use the same collection lock. Each transaction stages the
+entire membership change before activating the new catalog observation.
+A title merge preserves a pin from either duplicate and carries exceptions
+to the surviving title unless a handpick keeps it. See the
+[Smart refresh flow](library-publication.md#reviewed-catalog-selections).
+
 Collection writes validate normalized names (200 characters), descriptions
 (2,000 characters), and item notes (500 characters) before changing state;
 invalid input returns a field-specific 400 error. Domain operations retain their

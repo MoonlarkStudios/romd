@@ -5,7 +5,8 @@ using Romd.Application.Common.Cqrs;
 
 namespace Romd.Admin.Application.Libraries.Commands.SetLibraryAttachments;
 
-public sealed record SetLibraryAttachmentsCommand(int LibraryId, IReadOnlyList<(int CollectionId, bool IsFeatured)> Collections) : ICommand<Success>;
+public sealed record SetLibraryAttachmentsCommand(int LibraryId, IReadOnlyList<(int CollectionId, bool IsFeatured)> Collections,
+    IReadOnlyList<int>? ConfirmedSmart = null) : ICommand<Success>;
 public sealed class SetLibraryAttachmentsCommandHandler(ILibraryExperienceRepository experience, IUnitOfWork unitOfWork,
     ILogger<SetLibraryAttachmentsCommandHandler> logger)
     : ICommandHandler<SetLibraryAttachmentsCommand, Success>
@@ -13,6 +14,6 @@ public sealed class SetLibraryAttachmentsCommandHandler(ILibraryExperienceReposi
     public async Task<ErrorOr<Success>> HandleAsync(SetLibraryAttachmentsCommand command, CancellationToken ct = default)
     {
         return await unitOfWork.ExecuteInTransactionAsync<Success>(
-            token => experience.SetAttachmentsAsync(command.LibraryId, command.Collections, token), logger, ct);
+            token => experience.SetAttachmentsAsync(command.LibraryId, command.Collections, token, command.ConfirmedSmart), logger, ct);
     }
 }

@@ -27,7 +27,8 @@ public sealed record SavedGameRule(string Key, SystemSummary? System, string? Ge
 public sealed record LibraryPickPage(string Name, string Revision, LibraryTitleSelectionMode SelectionMode,
     bool IncludeUntrackedTitles, bool ShowMissingGames, int PickedCount, Page<LibraryPickGame> Titles,
     int MatchCount, int AvailableCount, string MatchKey, IReadOnlyList<SavedGameRule> Rules, int AutomaticCount,
-    int SkippedCount, int PendingAddCount, int PendingRemoveCount, SelectionSummary? Summary = null, string? CollectionBehavior = null);
+    int SkippedCount, int PendingAddCount, int PendingRemoveCount, SelectionSummary? Summary = null, string? CollectionBehavior = null,
+    string? RefreshState = null, DateTimeOffset? LastRefreshedAt = null);
 
 public sealed record UpdateLibraryPicksRequest(IReadOnlyList<string> Add, IReadOnlyList<string> Remove);
 
