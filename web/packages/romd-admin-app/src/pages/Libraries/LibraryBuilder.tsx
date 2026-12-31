@@ -1,4 +1,5 @@
 import {
+  Accordion,
   ActionIcon,
   Alert,
   Badge,
@@ -31,10 +32,15 @@ type Fields = {
   currentId?: string;
   shelves?: string[] | null;
   inModal?: boolean;
+  variant?: 'create' | 'sources' | 'limits';
+  dirty?: boolean;
+  eligible?: Record<string, number> | null;
+  libraryName?: string;
 };
 
 export function hasInclusions(form: LibraryFormState) {
   return (
+    form.includeAllTrackedGames ||
     form.includeMatchingGames ||
     form.includeTitleIds.length > 0 ||
     form.sourceCollectionIds.length > 0 ||
@@ -51,7 +57,7 @@ function LibraryRows({
 }: Fields & {
   inputRole: Role;
 }) {
-  const libraries = useLibraries();
+  const libraries = useLibraries(true, true);
   const [mode, setMode] = useState<LibrarySourceMode>('Published');
   const inputs = value.libraryInputs;
   const primary: LibraryInput | undefined =
@@ -255,7 +261,7 @@ function LibraryRows({
 
 export function LibraryBuilder(props: Fields) {
   const { value: f, onChange: change, inModal, shelves } = props;
-  const collections = useCollections();
+  const collections = useCollections(undefined, props.variant !== 'limits');
   const systems = usePlatforms();
   const facets = useCatalogFilterFacets();
   const platforms = (systems.data ?? []).map((p) => ({
@@ -314,8 +320,7 @@ export function LibraryBuilder(props: Fields) {
             </Text>
             {role === 'Require' && !hasInclusions(f) && (
               <Text size="sm">
-                To start from a single library, turn on Include matching games and require that
-                library here.
+                Add a source first. A required library only narrows the selection.
               </Text>
             )}
             <MultiSelect
@@ -341,7 +346,7 @@ export function LibraryBuilder(props: Fields) {
               {...props}
               inputRole={role}
             />
-            {role === 'Exclude' ? (
+            {role === 'Exclude' && props.variant !== 'sources' ? (
               <TitleOverridePicker
                 label="Exclude specific games"
                 value={f.excludeTitleIds}
@@ -358,6 +363,188 @@ export function LibraryBuilder(props: Fields) {
           </Stack>
         )}
       </div>
+    );
+  }
+  const limits = (
+    <>
+      <div>
+        <Title
+          order={3}
+          className={classes.sectionHeading}
+        >
+          Audience limits
+        </Title>
+        <Text
+          size="sm"
+          c="dimmed"
+        >
+          {f.titleSelectionMode === 'Rules'
+            ? 'Existing individual additions bypass genre and parent library limits.'
+            : 'Applies to every source, including individual additions.'}
+        </Text>
+      </div>
+      <MultiSelect
+        label="Allowed systems"
+        searchable
+        clearable
+        placeholder="All systems"
+        data={platforms}
+        value={f.allowedSystemKeys}
+        comboboxProps={portal}
+        onChange={(ids) =>
+          change({
+            allowedSystemKeys: ids,
+          })
+        }
+      />
+      <MultiSelect
+        label="Allowed genres"
+        searchable
+        clearable
+        placeholder="All genres"
+        data={genres}
+        value={f.allowedGenres}
+        comboboxProps={portal}
+        onChange={(values) =>
+          change({
+            allowedGenres: values,
+          })
+        }
+      />
+      {!!f.allowedGenres.length && (
+        <Select
+          label="When a genre is unknown"
+          data={unknownMetadataPolicyOptions}
+          allowDeselect={false}
+          value={f.unknownGenrePolicy}
+          comboboxProps={portal}
+          onChange={(v) => {
+            if (v)
+              change({
+                unknownGenrePolicy: v as UnknownMetadataPolicyValue,
+              });
+          }}
+        />
+      )}
+    </>
+  );
+  if (props.variant === 'limits') return limits;
+  const tracked = (
+    <Switch
+      label="All tracked games"
+      checked={f.includeAllTrackedGames}
+      description="Add every tracked game to the draft, including games you track later. Audience limits still apply."
+      onChange={(e) =>
+        change({
+          includeAllTrackedGames: e.currentTarget.checked,
+        })
+      }
+    />
+  );
+  if (props.variant) {
+    const advanced = [
+      f.requiredCollectionIds.length
+        ? `Require ${f.requiredCollectionIds.length} ${f.requiredCollectionIds.length === 1 ? 'collection' : 'collections'}`
+        : null,
+      f.excludedCollectionIds.length
+        ? `Exclude ${f.excludedCollectionIds.length} ${f.excludedCollectionIds.length === 1 ? 'collection' : 'collections'}`
+        : null,
+      f.sourceLibraryId
+        ? `Require parent · ${f.sourceMode === 'LiveRules' ? 'Live rules' : 'Published'}${f.inheritCollections ? ' · Inherit shelves' : ''}`
+        : null,
+      ...f.libraryInputs.map(
+        (i) => `${i.role} library · ${i.mode === 'LiveRules' ? 'Live rules' : 'Published'}`,
+      ),
+    ].filter(Boolean);
+    return (
+      <Stack gap="md">
+        <div>
+          <Title
+            order={2}
+            className={classes.sectionHeading}
+          >
+            Game sources
+          </Title>
+          <Text
+            size="sm"
+            c="dimmed"
+            mt={4}
+          >
+            Combine collections here. Overlapping games count once. Manage games and rules in each
+            collection.
+          </Text>
+        </div>
+        <CollectionSources
+          value={f.sourceCollectionIds}
+          libraryId={props.currentId}
+          libraryName={props.libraryName}
+          dirty={props.dirty}
+          inheriting={f.inheritCollections}
+          eligible={props.eligible}
+          unavailable={[
+            ...f.requiredCollectionIds,
+            ...f.excludedCollectionIds,
+          ]}
+          onChange={(ids) =>
+            change({
+              sourceCollectionIds: ids,
+            })
+          }
+        />
+        {tracked}
+        {props.variant === 'create' && (
+          <>
+            {' '}
+            <TitleOverridePicker
+              label="Include specific games"
+              value={f.includeTitleIds}
+              excludeIds={f.excludeTitleIds}
+              withinPortal={!inModal}
+              localFirst
+              onChange={(ids) =>
+                change({
+                  includeTitleIds: ids,
+                })
+              }
+            />
+          </>
+        )}
+        <Accordion variant="separated">
+          <Accordion.Item value="advanced">
+            <Accordion.Control>
+              Advanced sources
+              {advanced.length > 0 && (
+                <Text
+                  component="span"
+                  display="block"
+                  size="xs"
+                  c="dimmed"
+                >
+                  {advanced.join(' • ')}
+                </Text>
+              )}
+            </Accordion.Control>
+            <Accordion.Panel>
+              <Stack gap="sm">
+                <LibraryRows
+                  {...props}
+                  inputRole="Include"
+                />
+                {group('Require')}
+                {group('Exclude')}
+              </Stack>
+            </Accordion.Panel>
+          </Accordion.Item>
+        </Accordion>
+        {props.variant === 'create' && !hasInclusions(f) && (
+          <Text
+            size="sm"
+            role="status"
+          >
+            No games selected. Limits alone cannot add games.
+          </Text>
+        )}
+      </Stack>
     );
   }
   return (
@@ -417,6 +604,7 @@ export function LibraryBuilder(props: Fields) {
           })
         }
       />
+      {tracked}
       <Switch
         label="Include matching games"
         checked={f.includeMatchingGames}
@@ -474,63 +662,7 @@ export function LibraryBuilder(props: Fields) {
       )}
       {group('Require')}
       {group('Exclude')}
-      <div>
-        <Title
-          order={3}
-          className={classes.sectionHeading}
-        >
-          Audience limits
-        </Title>
-        <Text
-          size="sm"
-          c="dimmed"
-        >
-          Applies to every source, including individual additions.
-        </Text>
-      </div>
-      <MultiSelect
-        label="Allowed systems"
-        searchable
-        clearable
-        placeholder="All systems"
-        data={platforms}
-        value={f.allowedSystemKeys}
-        comboboxProps={portal}
-        onChange={(ids) =>
-          change({
-            allowedSystemKeys: ids,
-          })
-        }
-      />
-      <MultiSelect
-        label="Allowed genres"
-        searchable
-        clearable
-        placeholder="All genres"
-        data={genres}
-        value={f.allowedGenres}
-        comboboxProps={portal}
-        onChange={(values) =>
-          change({
-            allowedGenres: values,
-          })
-        }
-      />
-      {!!f.allowedGenres.length && (
-        <Select
-          label="When a genre is unknown"
-          data={unknownMetadataPolicyOptions}
-          allowDeselect={false}
-          value={f.unknownGenrePolicy}
-          comboboxProps={portal}
-          onChange={(v) => {
-            if (v)
-              change({
-                unknownGenrePolicy: v as UnknownMetadataPolicyValue,
-              });
-          }}
-        />
-      )}
+      {limits}
     </Stack>
   );
 }

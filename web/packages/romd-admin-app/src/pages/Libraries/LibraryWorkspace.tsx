@@ -69,17 +69,18 @@ import { LibraryPeople } from './LibraryPeople';
 import { LibraryPicks } from './LibraryPicks';
 import { LibraryPublicationProgress, LibraryPublishDialog } from './LibraryPublishDialog';
 import { LibraryRules } from './LibraryRules';
+import { LibrarySetup } from './LibrarySetup';
 import { LibraryRelationships } from './LibrarySource';
 import { libraryDirectory, previewPath } from './libraryNavigation';
 import { awaitsFirstPublication, needsLibraryRefresh, publicationStatus } from './libraryRefresh';
 import { SelectionWorkspace } from './SelectionWorkspace';
 
 const tabs = [
-  'overview',
   'games',
   'collections',
   'access',
   'preview',
+  'overview',
 ] as const;
 
 export function LibraryWorkspace() {
@@ -101,7 +102,15 @@ export function LibraryWorkspace() {
   const browse = direct && params.get('tab') === 'browse';
   return (
     <DraftGuardProvider>
-      {direct && params.get('tab') === 'sources' ? (
+      {direct &&
+      (params.get('tab') === 'limits' ||
+        (params.get('tab') === 'sources' &&
+          !Array.from(params.keys()).some((key) => key.startsWith('choice')))) ? (
+        <LibrarySetup
+          key={libraryId}
+          libraryId={libraryId}
+        />
+      ) : direct && params.get('tab') === 'sources' ? (
         <SelectionWorkspace
           key={libraryId}
           targetId={libraryId}
@@ -563,18 +572,21 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
             <Tabs.Tab value="browse">Browse games</Tabs.Tab>
           )}
           {!inspect && <Tabs.Tab value="sources">Sources</Tabs.Tab>}
-          {tabs.map((tab) => (
-            <Tabs.Tab
-              key={tab}
-              value={tab}
-            >
-              {tab === 'access'
-                ? 'People'
-                : tab === 'collections'
-                  ? 'Shelves'
-                  : tab.charAt(0).toUpperCase() + tab.slice(1)}
-            </Tabs.Tab>
-          ))}
+          {!inspect && <Tabs.Tab value="limits">Audience limits</Tabs.Tab>}
+          {tabs
+            .filter((tab) => tab !== 'games' || active === 'games' || !!inspect)
+            .map((tab) => (
+              <Tabs.Tab
+                key={tab}
+                value={tab}
+              >
+                {tab === 'access'
+                  ? 'People'
+                  : tab === 'collections'
+                    ? 'Shelves'
+                    : tab.charAt(0).toUpperCase() + tab.slice(1)}
+              </Tabs.Tab>
+            ))}
         </Tabs.List>
       </Tabs>
       {active === 'overview' && (
@@ -674,7 +686,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 {...workspaceActionProps}
                 size="compact-sm"
                 mt="md"
-                onClick={() => go('games')}
+                onClick={() => go(inspect ? 'games' : 'limits')}
               >
                 Edit content ratings
               </Button>

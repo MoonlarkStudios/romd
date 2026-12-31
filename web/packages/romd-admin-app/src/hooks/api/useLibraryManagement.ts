@@ -12,12 +12,14 @@ import {
   deleteLibrary,
   getCatalogFilters,
   getLibrary,
+  getLibrarySetup,
   getLibraryTitleVisibility,
   getTitle,
   listLibraries,
   listLibraryTitleReleaseDiagnostics,
   materializeLibrary,
   updateLibrary,
+  updateLibrarySetup,
 } from '@romd/admin-api-client';
 import {
   onlineManager,
@@ -184,14 +186,24 @@ function getApiErrorMessage(error: unknown, fallback: string): string {
   return error.detail ?? error.title ?? fallback;
 }
 
-export function useLibraries(enabled = true) {
+export function useLibraries(enabled = true, setupOnly = false) {
   return useQuery({
     enabled,
-    queryKey: libraryManagementKeys.list(),
+    queryKey: setupOnly
+      ? [
+          ...libraryManagementKeys.list(),
+          'setup',
+        ]
+      : libraryManagementKeys.list(),
     queryFn: async () => {
       return collectPages(async (cursor) => {
         const response = await listLibraries({
           query: {
+            ...(setupOnly
+              ? {
+                  setupOnly: true,
+                }
+              : {}),
             cursor,
             limit: 100,
           },
@@ -200,6 +212,26 @@ export function useLibraries(enabled = true) {
           throw new ApiClientError('Failed to fetch libraries', response.response?.status);
         return response.data;
       });
+    },
+  });
+}
+
+export function useLibrarySetup(libraryId: string) {
+  return useQuery({
+    queryKey: [
+      ...libraryManagementKeys.detail(libraryId),
+      'setup',
+    ],
+    queryFn: async ({ signal }) => {
+      const response = await getLibrarySetup({
+        path: {
+          libraryId,
+        },
+        signal,
+      });
+      if (response.error || !response.data)
+        throw new ApiClientError('Could not load this library.', response.response?.status);
+      return response.data;
     },
   });
 }
@@ -375,16 +407,29 @@ export function useUpdateLibrary() {
     mutationFn: async ({
       libraryId,
       request,
+      revision,
     }: {
       libraryId: string;
       request: UpdateLibraryRequest;
+      revision?: string;
     }) => {
-      const response = await updateLibrary({
-        path: {
-          libraryId,
-        },
-        body: request,
-      });
+      const response =
+        revision && request.configuration
+          ? await updateLibrarySetup({
+              path: {
+                libraryId,
+              },
+              headers: {
+                'If-Match': `"${revision}"`,
+              },
+              body: request.configuration,
+            })
+          : await updateLibrary({
+              path: {
+                libraryId,
+              },
+              body: request,
+            });
       if (response.error) {
         throw new ApiClientError(
           getApiErrorMessage(response.error, 'Failed to update library'),
@@ -395,6 +440,14 @@ export function useUpdateLibrary() {
       return response.data as Library;
     },
     onSuccess: (library) => {
+      if (library.revision)
+        queryClient.setQueryData(
+          [
+            ...libraryManagementKeys.detail(library.id),
+            'setup',
+          ],
+          library,
+        );
       void invalidateLibraries(queryClient);
       queryClient.invalidateQueries({
         queryKey: libraryManagementKeys.detail(library.id),

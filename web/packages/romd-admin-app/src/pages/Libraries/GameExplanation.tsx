@@ -144,6 +144,7 @@ function Explanation({
           <Text size="sm">Waiting for review before joining this collection.</Text>
         )}
         {game.isSkipped && !rules.length && <Text size="sm">No rules currently match.</Text>}
+        {detail.fromAllTrackedGames && <Text size="sm">All tracked games</Text>}
         {detail.matchesBuilder && (
           <Text size="sm">
             {page.selectionMode === 'Rules'

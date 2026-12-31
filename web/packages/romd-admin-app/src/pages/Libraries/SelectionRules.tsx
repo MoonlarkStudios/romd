@@ -17,7 +17,13 @@ export function ruleLabel(rule: SavedGameRule) {
   );
 }
 
-export function RuleChoices({ browser }: { browser: LibraryPicksState }) {
+export function RuleChoices({
+  browser,
+  once = false,
+}: {
+  browser: LibraryPicksState;
+  once?: boolean;
+}) {
   const { page, rules, captures, following, collection, stop, sync } = browser;
   if (stop || sync)
     return (
@@ -41,17 +47,19 @@ export function RuleChoices({ browser }: { browser: LibraryPicksState }) {
       aria-label="Selected filters"
     >
       {captures.map(({ label, filter, count }) => {
-        const reason = filter.query
-          ? 'Title searches can only be added once. Clear search to follow a filter.'
-          : page?.selectionMode === 'Rules'
-            ? 'Use the library builder to combine filters with your existing rules.'
-            : browser.existingRule(filter)
-              ? collection
-                ? 'Already following. These games will stay pinned if they stop matching.'
-                : 'Already following this filter.'
-              : !filter.keepUpdated && rules.length + following.length >= 32
-                ? 'You can follow up to 32 filters.'
-                : undefined;
+        const reason = once
+          ? 'Only these games. Select a highlighted game to skip it.'
+          : filter.query
+            ? 'Title searches can only be added once. Clear search to follow a filter.'
+            : page?.selectionMode === 'Rules'
+              ? 'Use the library builder to combine filters with your existing rules.'
+              : browser.existingRule(filter)
+                ? collection
+                  ? 'Already following. These games will stay pinned if they stop matching.'
+                  : 'Already following this filter.'
+                : !filter.keepUpdated && rules.length + following.length >= 32
+                  ? 'You can follow up to 32 filters.'
+                  : undefined;
         return (
           <div
             className={classes.captures}

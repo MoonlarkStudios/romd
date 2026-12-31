@@ -124,6 +124,7 @@ export const defaultLibraryConfiguration: Required<LibraryConfiguration> = {
   excludedCollectionIds: [],
   requiredCollectionIds: [],
   libraryInputs: [],
+  includeAllTrackedGames: false,
   includeMatchingGames: false,
   matchingSystemKeys: [],
   matchingGenres: [],

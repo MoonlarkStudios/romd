@@ -1779,7 +1779,7 @@ describe('Collections', () => {
     const link = await screen.findByRole('link', {
       name: 'Kids',
     });
-    expect(link).toHaveAttribute('href', '/libraries/kids?tab=games');
+    expect(link).toHaveAttribute('href', '/libraries/kids?tab=sources');
     expect(screen.getByText('Supplies games to')).toBeInTheDocument();
     expect(screen.getAllByText('Not used in a library')).toHaveLength(1);
   });

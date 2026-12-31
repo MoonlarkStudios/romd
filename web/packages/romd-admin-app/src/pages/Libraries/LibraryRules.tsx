@@ -12,9 +12,15 @@ import {
   TextInput,
   Title,
 } from '@mantine/core';
-import type { Library, LibraryConfiguration, RatingBoard } from '@romd/admin-api-client';
+import type {
+  Library,
+  LibraryConfiguration,
+  LibraryEvaluation,
+  RatingBoard,
+} from '@romd/admin-api-client';
 import { IconPlus } from '@tabler/icons-react';
 import { type ReactNode, useEffect, useId, useState } from 'react';
+import { Link } from 'react-router';
 import { useDraft } from '../../components/Administration/DraftGuard';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useDats } from '../../hooks/api/useDats';
@@ -27,9 +33,10 @@ import {
 import { usePlatforms } from '../../hooks/api/usePlatforms';
 import { HandpickConversion } from './HandpickConversion';
 import classes from './Libraries.module.css';
-import { LibraryBuilder } from './LibraryBuilder';
+import { hasInclusions, LibraryBuilder } from './LibraryBuilder';
 import { LibraryDiscSets } from './LibraryDiscSets';
 import { LibrarySource, requiresSource } from './LibrarySource';
+import { LocalChoices } from './LocalChoices';
 import { TitleOverridePicker, toConfiguration, toFormState } from './libraryForm';
 import {
   type MaxMinimumAgeValue,
@@ -48,7 +55,11 @@ export function LibraryRules({
   onAddGames,
   layout,
   onPreview,
+  onReload,
+  evaluation,
 }: {
+  evaluation?: LibraryEvaluation;
+  onReload?: () => void;
   library: Library;
   onAddGames?: (scope: 'Available' | 'Picked') => void;
   onPreview?: () => void;
@@ -59,9 +70,11 @@ export function LibraryRules({
     override: GameOverride,
     saving: boolean,
   ) => ReactNode;
-  section: 'games' | 'settings';
+  section: 'games' | 'settings' | 'sources' | 'limits';
 }) {
   const formId = useId();
+  const compact = section === 'sources' || section === 'limits';
+  const [revision, setRevision] = useState(library.revision);
   const [preserve, setPreserve] = useState(false);
   const [needsRecheck, setNeedsRecheck] = useState(false);
   function clearConversion() {
@@ -79,8 +92,24 @@ export function LibraryRules({
   );
   const shelves =
     library.collectionIds ?? summaries.data?.find((item) => item.id === library.id)?.collectionIds;
-  const needsLibrary = section === 'games' && requiresSource(form);
+  const needsLibrary = section !== 'settings' && requiresSource(form);
   const dirty = saved !== JSON.stringify(form);
+  const stale =
+    compact &&
+    (library.revision !== revision ||
+      (update.error instanceof ApiClientError && update.error.status === 412));
+  useEffect(() => {
+    if (!compact || dirty || revision === library.revision) return;
+    const current = toFormState(library);
+    setForm(current);
+    setSaved(JSON.stringify(current));
+    setRevision(library.revision);
+  }, [
+    compact,
+    dirty,
+    library,
+    revision,
+  ]);
   useDraft(
     dirty,
     'Your edits have not been saved. Stay here to finish, or discard them.',
@@ -133,22 +162,35 @@ export function LibraryRules({
       ],
     }));
   };
+  const configuration = toConfiguration(form);
+  if (compact && savedMode === 'IncludeOnly') {
+    configuration.allowedSystemKeys = form.allowedSystemKeys;
+    configuration.allowedGenres = form.allowedGenres;
+    configuration.unknownGenrePolicy = form.unknownGenrePolicy;
+  }
+  const empty =
+    compact &&
+    savedMode === 'Builder' &&
+    !hasInclusions(form) &&
+    !library.handpickedCount &&
+    !library.catalogRuleCount;
   const editor = (
     <form
       id={formId}
       onSubmit={async (e) => {
         e.preventDefault();
-        if (needsRecheck || needsLibrary || update.isPending || !dirty) return;
+        if (stale || needsRecheck || needsLibrary || update.isPending || !dirty) return;
         const preview =
           (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'preview';
         try {
-          await update.mutateAsync({
+          const result = await update.mutateAsync({
+            revision: compact ? (revision ?? undefined) : undefined,
             libraryId: library.id,
             request: {
               name: section === 'settings' ? form.name.trim() : library.name,
               configuration:
-                section === 'games' || !library.configuration
-                  ? toConfiguration(form)
+                section !== 'settings' || !library.configuration
+                  ? configuration
                   : {
                       ...library.configuration,
                     },
@@ -160,6 +202,7 @@ export function LibraryRules({
               isDefault: section === 'settings' ? form.isDefault : library.isDefault,
             },
           });
+          if (compact) setRevision(result.revision);
           setSaved(JSON.stringify(form));
           clearConversion();
           if (preview) onPreview?.();
@@ -186,6 +229,72 @@ export function LibraryRules({
           <Alert color="yellow">
             This library’s saved rules need repair. Saving replaces them with the rules shown here.
           </Alert>
+        )}
+        {section === 'sources' && (
+          <>
+            {savedMode === 'Builder' ? (
+              <LibraryBuilder
+                variant="sources"
+                dirty={dirty}
+                eligible={evaluation?.eligibleByCollection}
+                currentId={library.id}
+                libraryName={library.name}
+                value={form}
+                onChange={(patch) =>
+                  setForm((v) => ({
+                    ...v,
+                    ...patch,
+                  }))
+                }
+              />
+            ) : (
+              <Alert title={savedMode === 'Rules' ? 'Selected by rules' : 'Handpicked library'}>
+                {savedMode === 'Rules'
+                  ? 'Individual additions can bypass genre and parent library limits. '
+                  : 'This setup uses individual games. '}
+                To add collections, review your current selection and choose Use library builder.
+                Your saved setup stays in place until you confirm the change.
+                <Group mt="xs">
+                  <Button
+                    variant="light"
+                    component={Link}
+                    to="?tab=games"
+                  >
+                    Review conversion
+                  </Button>
+                </Group>
+              </Alert>
+            )}
+            <LocalChoices library={library} />
+          </>
+        )}
+        {section === 'limits' && (
+          <>
+            {savedMode === 'IncludeOnly' ? (
+              <Alert>
+                Handpicked libraries use tracking and ratings. Review conversion in Advanced setup
+                to add system and genre limits.
+              </Alert>
+            ) : (
+              <LibraryBuilder
+                variant="limits"
+                currentId={library.id}
+                value={form}
+                onChange={(patch) =>
+                  setForm((v) => ({
+                    ...v,
+                    ...patch,
+                  }))
+                }
+              />
+            )}
+            <Switch
+              label="Include untracked titles"
+              description="Allow untracked games supplied by your sources. All tracked games always follows tracking."
+              checked={form.includeUntrackedTitles}
+              onChange={(e) => set('includeUntrackedTitles', e.currentTarget.checked)}
+            />
+          </>
         )}
         {section === 'games' && (
           <>
@@ -268,6 +377,7 @@ export function LibraryRules({
                           'includeTitleIds',
                           'excludeTitleIds',
                           'includeMatchingGames',
+                          'includeAllTrackedGames',
                           'matchingSystemKeys',
                           'matchingGenres',
                         ].includes(key),
@@ -421,7 +531,7 @@ export function LibraryRules({
             ) : null}
           </>
         )}
-        {section === 'games' && (
+        {(section === 'games' || section === 'limits') && (
           <>
             <div>
               <Title
@@ -551,7 +661,7 @@ export function LibraryRules({
             </Accordion>
           </>
         )}
-        {section === 'games' && (
+        {(section === 'games' || section === 'limits') && (
           <>
             <Switch
               label="Include missing games"
@@ -615,7 +725,7 @@ export function LibraryRules({
   );
   return (
     <>
-      {layout ? layout(editor, toConfiguration(form), override, update.isPending) : editor}
+      {layout ? layout(editor, configuration, override, update.isPending) : editor}
       <div
         className={classes.workspaceSave}
         data-dirty={dirty || undefined}
@@ -632,7 +742,34 @@ export function LibraryRules({
             </Button>
           </Alert>
         )}
-        {update.isError && <Alert color="red">{update.error.message}</Alert>}
+        {!empty && dirty && compact && evaluation?.matchingCount === 0 && (
+          <Alert color="orange">
+            No games qualify under these settings. Check your sources and audience limits before
+            saving.
+          </Alert>
+        )}
+        {empty && dirty && (
+          <Alert
+            color="orange"
+            title="No games will be supplied"
+          >
+            Saving leaves an empty draft. Shelves stay in place and game access changes only on
+            publication.
+          </Alert>
+        )}
+        {stale ? (
+          <Alert color="orange">
+            This draft changed elsewhere. Reload to discard these edits and review the latest setup.{' '}
+            <Button
+              variant="subtle"
+              onClick={onReload}
+            >
+              Reload saved setup
+            </Button>
+          </Alert>
+        ) : (
+          update.isError && <Alert color="red">{update.error.message}</Alert>
+        )}
         <Group
           justify="space-between"
           className={classes.saveBar}
@@ -645,8 +782,12 @@ export function LibraryRules({
             {update.isPending
               ? 'Saving…'
               : dirty
-                ? 'You have unsaved changes.'
-                : 'All changes saved.'}
+                ? compact && evaluation
+                  ? `${evaluation.matchingCount.toLocaleString()} eligible · ${evaluation.addedCount.toLocaleString()} added · ${evaluation.removedCount.toLocaleString()} removed`
+                  : 'You have unsaved changes.'
+                : compact
+                  ? 'Saved to draft. Publish to change game access.'
+                  : 'All changes saved.'}
           </Text>
           <Group>
             <Button
@@ -664,10 +805,10 @@ export function LibraryRules({
               {...workspaceActionProps}
               type="submit"
               form={formId}
-              disabled={needsRecheck || needsLibrary || !dirty || !form.name.trim()}
+              disabled={stale || needsRecheck || needsLibrary || !dirty || !form.name.trim()}
               loading={update.isPending}
             >
-              Save changes
+              {compact ? 'Save draft' : 'Save changes'}
             </Button>
             {onPreview && (
               <Button
@@ -677,7 +818,12 @@ export function LibraryRules({
                 form={formId}
                 value="preview"
                 disabled={
-                  needsRecheck || needsLibrary || !dirty || !form.name.trim() || update.isPending
+                  stale ||
+                  needsRecheck ||
+                  needsLibrary ||
+                  !dirty ||
+                  !form.name.trim() ||
+                  update.isPending
                 }
               >
                 Save and preview

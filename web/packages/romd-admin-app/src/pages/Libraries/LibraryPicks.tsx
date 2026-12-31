@@ -320,6 +320,8 @@ function PickerResults({
   setView: (value: CatalogView) => void;
 }) {
   const { filters, filter, changes, games, page, eligible, remaining, pages, busy } = browser;
+  const [params] = useSearchParams();
+  const once = !browser.collection && params.get('from') === 'sources';
   const filtered = !!(
     filters.search ||
     filters.genre ||
@@ -385,7 +387,7 @@ function PickerResults({
   );
   return (
     <>
-      <SavedRules browser={browser} />
+      {!once && <SavedRules browser={browser} />}
       <Group
         justify="space-between"
         gap="xs"
@@ -451,7 +453,10 @@ function PickerResults({
         )}
       </Group>
       <PickerFilters browser={browser} />
-      <RuleChoices browser={browser} />
+      <RuleChoices
+        browser={browser}
+        once={once}
+      />
       <div
         className={classes.toolbar}
         ref={controls}
@@ -461,7 +466,8 @@ function PickerResults({
             view={view}
             setView={setView}
           />
-          {!busy &&
+          {!once &&
+            !busy &&
             page &&
             !browser.updating &&
             !page.availableCount &&
@@ -756,7 +762,9 @@ export function LibraryPicks({
               : page?.selectionMode === 'Builder'
                 ? 'Picks join your sources. Removing a pick lets the sources decide.'
                 : 'Choose games from the catalog. Library limits still apply.'}{' '}
-            Live stays the same until you publish.
+            Live stays the same until you publish.{' '}
+            {fromManagement &&
+              'These are one-time picks. Use a Smart collection to follow future matches.'}
           </>
         )}
       </Text>

@@ -40,7 +40,7 @@ function emptyBuilder(ids: string[] = []): ReturnType<typeof toFormState> {
 }
 
 export function Libraries() {
-  const libraries = useLibraries();
+  const libraries = useLibraries(true, true);
   const create = useCreateLibrary();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -259,7 +259,9 @@ export function Libraries() {
                     {library.configuration?.titleSelectionMode === 'IncludeOnly'
                       ? 'Handpicked games'
                       : library.configuration?.titleSelectionMode === 'Builder'
-                        ? 'Library builder · ' +
+                        ? (library.configuration.includeAllTrackedGames
+                            ? 'All tracked games · '
+                            : '') +
                           (library.configuration.sourceCollectionIds?.length ?? 0) +
                           (library.configuration.sourceCollectionIds?.length === 1
                             ? ' included collection'
@@ -329,7 +331,7 @@ export function Libraries() {
                 configuration: all ? allTitlesLibraryConfiguration : toConfiguration(form),
               })
               .catch(() => null);
-            if (library) navigate(`/libraries/${library.id}?tab=games`);
+            if (library) navigate(`/libraries/${library.id}?tab=sources`);
           }}
         >
           <Stack>
@@ -369,6 +371,7 @@ export function Libraries() {
             ) : (
               <>
                 <LibraryBuilder
+                  variant="create"
                   value={form}
                   inModal
                   onChange={(patch) =>

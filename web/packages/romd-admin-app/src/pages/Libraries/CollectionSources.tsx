@@ -1,24 +1,37 @@
 import { ActionIcon, Alert, Button, Checkbox, Group, Stack, Text, TextInput } from '@mantine/core';
 import { IconSearch, IconStack2, IconX } from '@tabler/icons-react';
 import { useId, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useCollections } from '../../hooks/api/useCollectionManagement';
 import classes from './Libraries.module.css';
+import { SourceCards } from './SourceCards';
 
 export function CollectionSources({
   value,
   onChange,
   shelves,
+  libraryId,
+  libraryName,
+  inheriting,
+  dirty,
+  eligible,
   unavailable = [],
 }: {
   value: string[];
   onChange: (ids: string[]) => void;
   shelves?: string[] | null;
+  libraryId?: string;
+  libraryName?: string;
+  dirty?: boolean;
+  inheriting?: boolean;
+  eligible?: Record<string, number> | null;
   unavailable?: string[];
 }) {
   const prefix = useId();
   const query = useCollections();
   const [search, setSearch] = useState('');
-  const [expanded, setExpanded] = useState(!value.length);
+  const [params] = useSearchParams();
+  const [expanded, setExpanded] = useState(!value.length || params.get('choose') === '1');
   const byId = new Map(
     query.data?.map((c) => [
       c.id,
@@ -57,15 +70,17 @@ export function CollectionSources({
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
-          {expanded ? 'Done choosing' : 'Choose collections'}
+          {expanded ? 'Done choosing' : libraryId ? 'Add collection' : 'Choose collections'}
         </Button>
       </Group>
-      <Text
-        size="xs"
-        c="dimmed"
-      >
-        Choose which collections to display separately in Shelves.
-      </Text>
+      {!libraryId && (
+        <Text
+          size="xs"
+          c="dimmed"
+        >
+          Choose which collections to display separately in Shelves.
+        </Text>
+      )}
       {query.isError && (
         <Alert color="red">
           Collections could not be loaded.{' '}
@@ -151,6 +166,7 @@ export function CollectionSources({
                   size="xs"
                   c="dimmed"
                 >
+                  {c.isSystem ? 'System' : c.behavior === 'Smart' ? 'Smart' : 'Curated'} ·{' '}
                   {c.itemCount ?? 0} {c.itemCount === 1 ? 'game' : 'games'}
                 </Text>
               </label>
@@ -158,7 +174,20 @@ export function CollectionSources({
           </fieldset>
         </>
       )}
-      {value.length > 0 && (!expanded || search.trim()) && (
+      {libraryId && value.length > 0 && (
+        <SourceCards
+          ids={value}
+          byId={byId}
+          loading={query.isPending}
+          remove={toggle}
+          libraryName={libraryName}
+          libraryId={libraryId}
+          dirty={dirty}
+          inheriting={inheriting}
+          eligible={eligible}
+        />
+      )}
+      {!libraryId && value.length > 0 && (!expanded || search.trim()) && (
         <ul
           className={classes.sourceList}
           aria-label="Selected game sources"
@@ -215,7 +244,7 @@ export function CollectionSources({
           size="sm"
           c="dimmed"
         >
-          You can also include games from libraries, individual picks or rules.
+          New sources supply games only. You can show them as shelves after saving.
         </Text>
       )}
       {value.length >= 500 && <Text size="xs">You can choose up to 500 collections.</Text>}

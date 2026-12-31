@@ -1,5 +1,36 @@
 import { reviewReturnPath, titleReturnPath } from '../../components/Title/reviewHandoff';
 
+export const libraryTabs = [
+  [
+    'browse',
+    'Browse games',
+  ],
+  [
+    'sources',
+    'Sources',
+  ],
+  [
+    'limits',
+    'Audience limits',
+  ],
+  [
+    'collections',
+    'Shelves',
+  ],
+  [
+    'access',
+    'People',
+  ],
+  [
+    'preview',
+    'Preview',
+  ],
+  [
+    'overview',
+    'Overview',
+  ],
+];
+
 // Carry only directory filters and the inspection origin across library tabs.
 export function libraryDirectory(params: URLSearchParams) {
   const search = params.get('q') ?? '';

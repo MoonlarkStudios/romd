@@ -42,7 +42,7 @@ import { CollectionRuleEditor } from '../Collections/CollectionRuleEditor';
 import { collectionDirectory } from '../Collections/collectionNavigation';
 import { ChangeTray } from './GameSelectionReview';
 import rail from './LibraryBrowser.module.css';
-import { libraryDirectory } from './libraryNavigation';
+import { libraryDirectory, libraryTabs } from './libraryNavigation';
 import { SelectionRow } from './SelectionRow';
 import { ruleLabel } from './SelectionRules';
 import classes from './SelectionWorkspace.module.css';
@@ -239,7 +239,7 @@ function useSavedSelection(targetId: string, collection: boolean) {
       ? filters.scope
       : undefined;
     for (const [key, value] of Object.entries({
-      choice: group,
+      choice: group ?? (collection ? undefined : 'Selected'),
       choiceGame: filters.titleId,
       choiceRule: filters.ruleKey,
       choiceSource: filters.sourceId,
@@ -296,36 +296,7 @@ function SelectionHeader({ browser, targetId }: { browser: LibraryPicksState; ta
           'Preview',
         ],
       ]
-    : [
-        [
-          'browse',
-          'Browse games',
-        ],
-        [
-          'sources',
-          'Sources',
-        ],
-        [
-          'overview',
-          'Overview',
-        ],
-        [
-          'games',
-          'Games',
-        ],
-        [
-          'collections',
-          'Shelves',
-        ],
-        [
-          'access',
-          'People',
-        ],
-        [
-          'preview',
-          'Preview',
-        ],
-      ];
+    : libraryTabs;
   const path = (tab: string) => {
     const next = new URLSearchParams(params);
     next.set('tab', tab);
@@ -370,7 +341,7 @@ function SelectionHeader({ browser, targetId }: { browser: LibraryPicksState; ta
           <Button
             component={Link}
             {...backProps}
-            to={directory.directoryPath}
+            to={collection ? directory.directoryPath : `?${path('sources')}`}
             state={
               collection
                 ? {
@@ -379,7 +350,7 @@ function SelectionHeader({ browser, targetId }: { browser: LibraryPicksState; ta
                 : undefined
             }
           >
-            All {collection ? 'collections' : 'libraries'}
+            {collection ? 'All collections' : 'Back to sources'}
           </Button>
         )}
         <div className={classes.mobileBadge}>{badge}</div>
@@ -408,7 +379,7 @@ function SelectionHeader({ browser, targetId }: { browser: LibraryPicksState; ta
           }}
           leftSection={<IconPlus size={16} />}
         >
-          Add games
+          {collection ? 'Add games' : 'Add individual games'}
         </Button>
       </Group>
       <Tabs
@@ -684,9 +655,9 @@ export function SelectionWorkspace({
                 <Anchor
                   component={Link}
                   size="sm"
-                  to="?tab=games"
+                  to="?tab=sources"
                 >
-                  Edit sources & limits
+                  Edit sources
                 </Anchor>
               )}
             </Group>

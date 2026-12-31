@@ -52,7 +52,7 @@ function CollectionEditor() {
   const permissions = usePermissions();
   const collection = useCollection(collectionId);
   const placements = useCollectionPlacements(collectionId, permissions.canManageUsers);
-  const libraries = useLibraries(permissions.canManageUsers);
+  const libraries = useLibraries(permissions.canManageUsers, true);
   const sources = permissions.canManageUsers
     ? (libraries.data ?? []).filter((l) => collectionRole(l, collectionId))
     : [];
@@ -335,7 +335,7 @@ function CollectionEditor() {
                   <Text
                     component={Link}
                     key={library.id}
-                    to={`/libraries/${library.id}?tab=games`}
+                    to={`/libraries/${library.id}?tab=sources`}
                     size="sm"
                     className={classes.relationshipLink}
                   >
@@ -353,7 +353,7 @@ function CollectionEditor() {
                     <Text
                       component={Link}
                       key={l.id}
-                      to={`/libraries/${l.id}?tab=games`}
+                      to={`/libraries/${l.id}?tab=sources`}
                       size="sm"
                       className={classes.relationshipLink}
                     >

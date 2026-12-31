@@ -56,6 +56,7 @@ export function HandpickConversion({
       : null;
   const compatible =
     !form.includeMatchingGames &&
+    !form.includeAllTrackedGames &&
     !form.libraryInputs.length &&
     !form.excludedCollectionIds.length &&
     !form.requiredCollectionIds.length;

@@ -604,28 +604,28 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
           </Button>
           <Button
             component={Link}
-            to={tab('games')}
+            to={tab('limits')}
             state={location.state}
             onClick={(e) => rememberCatalogPosition(returnTo, e)}
             id="edit-game-access"
             variant="light"
             size="sm"
           >
-            Edit game access
+            Audience limits
           </Button>
           <Button
             component={Link}
-            to={tab('picks')}
+            to={`${tab('sources')}&choose=1`}
             state={{
               ...location.state,
-              pickLibraryName: data?.name,
+              selectionOrigin: data?.name,
             }}
             onClick={(e) => rememberCatalogPosition(returnTo, e)}
             id="add-games"
             leftSection={<IconPlus size={16} />}
             size="sm"
           >
-            Add games
+            Add collection
           </Button>
         </Group>
       </Group>

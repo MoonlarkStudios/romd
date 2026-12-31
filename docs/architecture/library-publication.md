@@ -89,10 +89,21 @@ current child revision. No dependent publication job is enqueued.
 ## Collection sources
 
 `Builder` (2) unions included collections, library inputs, individual picks
-and an optional system-and-genre match. It intersects all required inputs
+and optional tracked or rule-based inputs. `IncludeAllTrackedGames` tests
+tracking at selection time even if `IncludeUntrackedTitles` allows games
+from other inputs. Tracking changes must therefore invalidate this source
+even when untracked titles are allowed. It intersects all required inputs
 and subtracts every exclusion. A missing positive selection yields no titles.
 Tracking, allowed systems and genres, ratings, release and disc restrictions
 always apply. Existing `Rules` and `IncludeOnly` policies retain their meanings.
+The Admin setup representation omits individual title IDs and reports their
+counts. The setup read supplies an ETag. Updating setup requires If-Match
+under the graph lock, keeps the saved mode, picks, exclusions and catalog
+rules, and rotates the validator when configuration changes. Configuration
+previews using saved choices report their observed revision, distinct owned
+and playable counts and eligible totals for each supplying collection.
+A shared game counts once in each relevant collection and once overall.
+
 Builder publication requires a reviewed revision at acceptance and execution,
 including jobs queued before conversion.
 

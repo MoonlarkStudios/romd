@@ -16,6 +16,7 @@ import { useDebouncedValue } from '@mantine/hooks';
 import {
   type Library,
   type LibraryConfiguration,
+  type LibraryEvaluation,
   previewLibraryConfiguration,
 } from '@romd/admin-api-client';
 import { useQuery } from '@tanstack/react-query';
@@ -32,15 +33,26 @@ import { exclusionReasons } from './libraryEvaluation';
 export function LibraryGames({
   library,
   onDirtyChange,
+  section = 'games',
+  onReload,
   onAddGames,
   onPreview,
 }: {
   library: Library;
   onDirtyChange: (dirty: boolean) => void;
+  section?: 'games' | 'sources' | 'limits';
+  onReload?: () => void;
   onAddGames?: (scope: 'Available' | 'Picked') => void;
   onPreview?: () => void;
 }) {
   const [panel, setPanel] = useState('rules');
+  const [evaluation, setEvaluation] = useState<LibraryEvaluation>();
+  // A switch between editor tabs should always reveal the requested controls.
+  useLayoutEffect(() => {
+    if (section !== 'games') setPanel('rules');
+  }, [
+    section,
+  ]);
   return (
     <div>
       <SegmentedControl
@@ -51,18 +63,27 @@ export function LibraryGames({
         data={[
           {
             value: 'rules',
-            label: 'Game selection',
+            label:
+              section === 'games'
+                ? 'Game selection'
+                : section === 'sources'
+                  ? 'Sources'
+                  : 'Audience limits',
           },
           {
             value: 'results',
-            label: 'Results',
+            label: evaluation
+              ? `Results · ${evaluation.matchingCount.toLocaleString()}`
+              : 'Results',
           },
         ]}
         mb="lg"
       />
       <LibraryRules
         library={library}
-        section="games"
+        section={section}
+        onReload={onReload}
+        evaluation={evaluation}
         onAddGames={onAddGames}
         onDirtyChange={onDirtyChange}
         onPreview={onPreview}
@@ -78,6 +99,7 @@ export function LibraryGames({
                   configuration={configuration}
                   override={override}
                   saving={saving}
+                  onEvaluation={section === 'games' ? undefined : setEvaluation}
                 />
               )}
             </div>
@@ -93,14 +115,21 @@ function DraftResults({
   configuration,
   override,
   saving,
+  onEvaluation,
 }: {
+  onEvaluation?: (current: LibraryEvaluation | undefined) => void;
   override: GameOverride;
   saving: boolean;
   library: Library;
   configuration: LibraryConfiguration;
 }) {
   const sources = useCollections(undefined, configuration.titleSelectionMode === 'Builder');
-  const libraries = useLibraries(configuration.titleSelectionMode === 'Builder');
+  const compact = !!library.revision;
+  const libraries = useLibraries(
+    configuration.titleSelectionMode === 'Builder' &&
+      (!compact || !!configuration.sourceLibraryId || !!configuration.libraryInputs?.length),
+    compact,
+  );
   const libraryName = (id: string) => libraries.data?.find((l) => l.id === id)?.name ?? 'Library';
   const names = new Map(
     sources.data?.map((c) => [
@@ -125,6 +154,7 @@ function DraftResults({
   const waiting = serialized !== debounced || search !== debouncedSearch;
   // Associate the cursor with the exact draft and filters that produced it.
   const filterKey = JSON.stringify([
+    library.revision,
     serialized,
     search,
     view,
@@ -153,6 +183,7 @@ function DraftResults({
       ...libraryManagementKeys.evaluations(),
       library.id,
       library.configuration,
+      library.revision,
       debounced,
       view,
       debouncedSearch,
@@ -171,6 +202,12 @@ function DraftResults({
         },
         body: {
           configuration: JSON.parse(debounced) as LibraryConfiguration,
+          ...(compact
+            ? {
+                useSavedChoices: true,
+                limit: 24,
+              }
+            : {}),
           view,
           query: debouncedSearch,
           cursor: activeCursor,
@@ -191,11 +228,19 @@ function DraftResults({
             ? response.error.detail
             : 'Could not evaluate these rules.',
         );
+      if (compact && response.data.setupRevision !== library.revision)
+        throw new Error('This draft changed. Reload saved setup to see the latest games.');
       return response.data;
     },
   });
   const refreshing = waiting || query.isFetching;
   const data = refreshing || query.isError ? undefined : query.data;
+  useLayoutEffect(() => {
+    onEvaluation?.(data);
+  }, [
+    onEvaluation,
+    data,
+  ]);
   const previous = useRef<typeof data>(undefined);
   const rows = data ?? (focus.current && !query.isError ? previous.current : undefined);
   useLayoutEffect(() => {
@@ -279,6 +324,15 @@ function DraftResults({
             >
               {data.matchingCount.toLocaleString()} eligible games
             </Text>
+            {compact && (
+              <Group
+                gap="md"
+                mt={4}
+              >
+                <Text size="sm">{data.visibleOwnedCount?.toLocaleString()} visible owned</Text>
+                <Text size="sm">{data.playableCount?.toLocaleString()} playable</Text>
+              </Group>
+            )}
             <Group gap="sm">
               <Button
                 size="compact-sm"
@@ -436,6 +490,11 @@ function DraftResults({
                                   ? 'Required · '
                                   : '') + (names.get(id) ?? 'Selected collection'),
                           ),
+                          ...(game.fromAllTrackedGames
+                            ? [
+                                'All tracked games',
+                              ]
+                            : []),
                           ...(game.ruleMatched
                             ? [
                                 'Matching rule',
@@ -491,7 +550,18 @@ function DraftResults({
                         ].join(' · ')}
                       </Text>
                     )}
-                    {configuration.titleSelectionMode === 'Builder' && (
+                    {compact && (
+                      <Button
+                        component={Link}
+                        variant="subtle"
+                        size="compact-xs"
+                        w="fit-content"
+                        to={`?tab=sources&choiceGame=${game.id}`}
+                      >
+                        Manage local choice
+                      </Button>
+                    )}
+                    {!compact && configuration.titleSelectionMode === 'Builder' && (
                       <NativeSelect
                         size="xs"
                         aria-label={`Selection for ${game.name}`}

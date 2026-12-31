@@ -34,6 +34,7 @@ export interface LibraryFormState extends SourceSettings {
   libraryInputs: NonNullable<LibraryConfiguration['libraryInputs']>;
   requiredCollectionIds: string[];
   excludedCollectionIds: string[];
+  includeAllTrackedGames: boolean;
   includeMatchingGames: boolean;
   matchingSystemKeys: string[];
   matchingGenres: string[];
@@ -100,6 +101,7 @@ export function toFormState(library: Library | null): LibraryFormState {
     libraryInputs: configuration.libraryInputs ?? [],
     requiredCollectionIds: configuration.requiredCollectionIds ?? [],
     excludedCollectionIds: configuration.excludedCollectionIds ?? [],
+    includeAllTrackedGames: configuration.includeAllTrackedGames ?? false,
     includeMatchingGames: configuration.includeMatchingGames ?? false,
     matchingSystemKeys: configuration.matchingSystemKeys ?? [],
     matchingGenres: configuration.matchingGenres ?? [],
@@ -170,6 +172,11 @@ export function toConfiguration(form: LibraryFormState): LibraryConfiguration {
           libraryInputs: form.libraryInputs,
           requiredCollectionIds: form.requiredCollectionIds,
           excludedCollectionIds: form.excludedCollectionIds,
+          ...(form.includeAllTrackedGames
+            ? {
+                includeAllTrackedGames: true,
+              }
+            : {}),
           includeMatchingGames: form.includeMatchingGames,
           matchingSystemKeys: form.includeMatchingGames ? form.matchingSystemKeys : [],
           matchingGenres: form.includeMatchingGames ? form.matchingGenres : [],

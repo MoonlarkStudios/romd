@@ -177,10 +177,17 @@ it('shows the first Live page before counts and keeps directory filters separate
   expect(
     screen
       .getByRole('link', {
-        name: 'Edit game access',
+        name: 'Audience limits',
       })
       .getAttribute('href'),
-  ).toContain('tab=games');
+  ).toContain('tab=limits');
+  expect(
+    screen
+      .getByRole('link', {
+        name: 'Add collection',
+      })
+      .getAttribute('href'),
+  ).toContain('tab=sources&choose=1');
   const request = api.browseLibraryTitles.mock.calls[0][0];
   expect(request.path.libraryId).toBe('home');
   expect(request.query).toMatchObject({
@@ -284,7 +291,7 @@ it('bounds results to one page and remembers shelf layout independently of Catal
   expect(
     screen
       .getByRole('link', {
-        name: 'Edit game access',
+        name: 'Audience limits',
       })
       .getAttribute('href'),
   ).toContain('layout=list');
@@ -511,7 +518,7 @@ it('explains a Live result with current Draft sources, both filters and a rating
 });
 it('stages a library-only exclusion, switches sources and undoes without loading the library editor', async () => {
   api.listLibraryPicks.mockResolvedValue(savedSources());
-  open('&tab=sources');
+  open('&tab=sources&choice=Selected');
   fireEvent.click(
     await screen.findByRole('button', {
       name: 'Exclude G00001 from Household only',
@@ -556,7 +563,7 @@ it('stages a library-only exclusion, switches sources and undoes without loading
   expect(api.applyGameSelection).not.toHaveBeenCalled();
   expect(api.getLibrary).not.toHaveBeenCalled();
 });
-it('goes straight from Live to a bounded catalog and reviews only edits across filters and pages', async () => {
+it('opens a filtered handpick link to a bounded catalog and reviews only edits across filters and pages', async () => {
   api.listLibraryPicks.mockImplementation(({ query }) => {
     if (query.scope === 'Picked')
       return picks(
@@ -588,12 +595,7 @@ it('goes straight from Live to a bounded catalog and reviews only edits across f
       revision: 'draft-4',
     },
   });
-  open('&tab=browse&systemKey=snes&genre=Racing');
-  fireEvent.click(
-    await screen.findByRole('link', {
-      name: 'Add games',
-    }),
-  );
+  open('&tab=picks&systemKey=snes&genre=Racing');
   expect(
     await screen.findByRole('button', {
       name: /Add Solar/,
@@ -817,13 +819,15 @@ it('captures a whole system, skips and restores games and saves only the reviewe
       pickedCount: 31841,
     },
   });
-  open('&tab=picks&systemKey=snes');
+  open('&tab=picks&systemKey=snes&from=sources');
   fireEvent.click(
     await screen.findByRole('button', {
       name: 'Add all 1,842 matching',
     }),
   );
   await screen.findByText('1,842 to add');
+  expect(screen.queryByText('Keep updated')).toBeNull();
+  expect(screen.getByText(/Use a Smart collection to follow future matches/)).toBeVisible();
   fireEvent.click(
     screen.getByRole('button', {
       name: /Undo Solar/,

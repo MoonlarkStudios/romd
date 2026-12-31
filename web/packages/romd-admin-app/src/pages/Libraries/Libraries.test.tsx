@@ -46,6 +46,8 @@ import { defaultLibraryConfiguration } from './libraryOptions';
 vi.mock('@romd/admin-api-client', async () => ({
   ...(await vi.importActual('@romd/admin-api-client')),
   getLibrary: vi.fn(),
+  getLibrarySetup: vi.fn(),
+  updateLibrarySetup: vi.fn(),
   getCollection: vi.fn(),
   getLibraryPreviewStats: vi.fn(),
   getLibraryTitleVisibility: vi.fn(),
@@ -79,6 +81,7 @@ import {
   getJob,
   getLibraryPreviewStats,
   getLibraryPublicationStatus,
+  getLibrarySetup,
   getLibraryTitleVisibility,
   getTitle,
   listAdminSystems,
@@ -94,6 +97,7 @@ import {
   replaceLibraryAttachments,
   reviewLibraryPublication,
   updateLibrary,
+  updateLibrarySetup,
 } from '@romd/admin-api-client';
 
 const library: Library = {
@@ -353,6 +357,342 @@ beforeEach(() => {
       name: 'Mario',
     },
   } as never);
+});
+
+describe('Library sources and audience limits', () => {
+  function setup(
+    handpickedCount = 0,
+    configuration: Library['configuration'] = {
+      ...defaultLibraryConfiguration,
+      titleSelectionMode: 'Builder',
+      sourceCollectionIds: [
+        'arcade',
+      ],
+    },
+  ) {
+    let current: Library = {
+      ...library,
+      revision: 'revision-1',
+      handpickedCount,
+      excludedCount: 3,
+      configuration,
+    };
+    vi.mocked(listCollections).mockResolvedValue({
+      data: finalPage([
+        {
+          id: 'arcade',
+          name: 'Arcade Essentials',
+          behavior: 'Smart',
+          itemCount: 222,
+        },
+        {
+          id: 'coop',
+          name: 'Couch Co-op',
+          behavior: 'Curated',
+          itemCount: 18,
+        },
+      ]),
+    } as never);
+    vi.mocked(getLibrarySetup).mockImplementation(
+      async () =>
+        ({
+          data: current,
+        }) as never,
+    );
+    vi.mocked(updateLibrarySetup).mockImplementation(async ({ body }) => {
+      current = {
+        ...current,
+        configuration: body,
+        revision: 'revision-2',
+      };
+      return {
+        data: current,
+      } as never;
+    });
+    vi.mocked(previewLibraryConfiguration).mockImplementation(
+      async () =>
+        ({
+          data: evaluationPage({
+            setupRevision: current.revision,
+            eligibleByCollection: {
+              arcade: 10,
+            },
+            visibleOwnedCount: 9,
+            playableCount: 8,
+            evaluatedAt: library.updatedAt,
+            savedCount: 12,
+            matchingCount: 10,
+            addedCount: 0,
+            removedCount: 2,
+            removalReasons: [],
+            items: [],
+          }),
+        }) as never,
+    );
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/libraries/:libraryId',
+          element: <LibraryWorkspace />,
+        },
+      ],
+      {
+        initialEntries: [
+          '/libraries/kids?tab=sources',
+        ],
+      },
+    );
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+        },
+      },
+    });
+    renderBare(
+      <MantineProvider env="test">
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </MantineProvider>,
+    );
+    return router;
+  }
+  it('combines source and limit edits without fetching 30,000 picks, updating shelves or publishing', async () => {
+    const router = setup(30000);
+    const user = userEvent.setup();
+    expect(await screen.findByText('10 eligible games')).toBeVisible();
+    expect(screen.getByText('9 visible owned')).toBeVisible();
+    expect(screen.getByText('10 of 222 eligible')).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'View selection in Arcade Essentials',
+      }),
+    ).toHaveAttribute('href', '/collections/arcade?tab=selection');
+    expect(screen.getByText('8 playable')).toBeVisible();
+    expect(screen.getByText('30,000 handpicked').closest('a')).toHaveAttribute(
+      'href',
+      '/libraries/kids?tab=sources&choice=Handpicked',
+    );
+    expect(screen.getByText('3 excluded here').closest('a')).toHaveAttribute(
+      'href',
+      '/libraries/kids?tab=sources&choice=Excluded',
+    );
+    expect(previewLibraryConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          useSavedChoices: true,
+          limit: 24,
+        }),
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Add collection',
+      }),
+    );
+    await user.click(
+      await screen.findByRole('checkbox', {
+        name: 'Couch Co-op',
+      }),
+    );
+    expect(screen.getByLabelText('Display Couch Co-op')).toBeDisabled();
+    await user.click(
+      screen.getByRole('tab', {
+        name: 'Audience limits',
+      }),
+    );
+    await user.click(
+      await screen.findByLabelText('Maximum content-rating age', {
+        selector: 'input',
+      }),
+    );
+    await user.click(
+      await screen.findByRole('option', {
+        name: '10+',
+        hidden: true,
+      }),
+    );
+    await user.click(
+      screen.getByRole('tab', {
+        name: 'Sources',
+      }),
+    );
+    expect(screen.getByText('Couch Co-op')).toBeVisible();
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Save draft',
+      }),
+    );
+    await waitFor(() =>
+      expect(updateLibrarySetup).toHaveBeenCalledWith({
+        path: {
+          libraryId: 'kids',
+        },
+        headers: {
+          'If-Match': '"revision-1"',
+        },
+        body: expect.objectContaining({
+          sourceCollectionIds: [
+            'arcade',
+            'coop',
+          ],
+          includeTitleIds: [],
+          excludeTitleIds: [],
+          contentRatingPolicy: expect.objectContaining({
+            maxMinimumAge: 10,
+          }),
+        }),
+      }),
+    );
+    expect(router.state.location.search).toBe('?tab=sources');
+    expect(getLibrary).not.toHaveBeenCalled();
+    expect(updateLibrary).not.toHaveBeenCalled();
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
+  it('warns on the last source and keeps the edit until a stale setup is explicitly reloaded', async () => {
+    setup();
+    const user = userEvent.setup();
+    vi.mocked(updateLibrarySetup).mockResolvedValueOnce({
+      error: {
+        detail: 'Draft changed',
+      },
+      response: {
+        status: 412,
+      },
+    } as never);
+    await user.click(await screen.findByLabelText('Remove Arcade Essentials as a game source'));
+    expect(screen.getByText('No games will be supplied')).toBeVisible();
+    await user.click(
+      screen.getByRole('switch', {
+        name: /All tracked games/,
+      }),
+    );
+    expect(screen.queryByText('No games will be supplied')).toBeNull();
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Save draft',
+      }),
+    );
+    const reload = await screen.findByRole('button', {
+      name: 'Reload saved setup',
+    });
+    expect(
+      screen.getByRole('switch', {
+        name: /All tracked games/,
+      }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole('button', {
+        name: 'Save draft',
+      }),
+    ).toBeDisabled();
+    await user.click(reload);
+    expect(await screen.findByLabelText('Remove Arcade Essentials as a game source')).toBeVisible();
+    expect(
+      screen.getByRole('switch', {
+        name: /All tracked games/,
+      }),
+    ).not.toBeChecked();
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+  });
+  it('keeps large legacy handpicked libraries intact until explicit conversion', async () => {
+    setup(30000, {
+      ...defaultLibraryConfiguration,
+      titleSelectionMode: 'IncludeOnly',
+    });
+    const user = userEvent.setup();
+    expect(
+      await screen.findByRole('link', {
+        name: 'Review conversion',
+      }),
+    ).toHaveAttribute('href', '/libraries/kids?tab=games');
+    expect(
+      screen.queryByRole('switch', {
+        name: /All tracked games/,
+      }),
+    ).toBeNull();
+    expect(screen.getByText('30,000 handpicked')).toBeVisible();
+    await user.click(
+      screen.getByRole('tab', {
+        name: 'Audience limits',
+      }),
+    );
+    await user.click(
+      await screen.findByRole('switch', {
+        name: /Include untracked titles/,
+      }),
+    );
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Save draft',
+      }),
+    );
+    await waitFor(() =>
+      expect(updateLibrarySetup).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            titleSelectionMode: 'IncludeOnly',
+            includeTitleIds: [],
+            excludeTitleIds: [],
+            includeUntrackedTitles: true,
+          }),
+        }),
+      ),
+    );
+    expect(getLibrary).not.toHaveBeenCalled();
+    expect(updateLibrary).not.toHaveBeenCalled();
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
+  it('confirms a Smart shelf separately, preserves order and highlights and leaves access alone', async () => {
+    setup(0, {
+      ...defaultLibraryConfiguration,
+      titleSelectionMode: 'Builder',
+      sourceCollectionIds: [
+        'arcade',
+      ],
+      sourceLibraryId: 'parent',
+      inheritCollections: true,
+    });
+    const user = userEvent.setup();
+    const select = await screen.findByRole('combobox', {
+      name: 'Display Arcade Essentials',
+    });
+    await waitFor(() => expect(select).toHaveValue('games'));
+    await user.selectOptions(select, 'shelf');
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.getByText(/Smart shelf updates automatically/)).toBeVisible();
+    expect(dialog.getByText(/sets the shelf order locally/)).toBeVisible();
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+    await user.click(
+      dialog.getByRole('button', {
+        name: 'Change shelf now',
+      }),
+    );
+    await waitFor(() =>
+      expect(replaceLibraryAttachments).toHaveBeenCalledWith({
+        path: {
+          libraryId: 'kids',
+        },
+        body: {
+          collections: [
+            {
+              collectionId: 'coop',
+              isFeatured: true,
+            },
+            {
+              collectionId: 'arcade',
+              isFeatured: false,
+              confirmSmart: true,
+            },
+          ],
+        },
+      }),
+    );
+    expect(updateLibrarySetup).not.toHaveBeenCalled();
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
 });
 
 it('queues an explicit library ZIP with the selected format and links its progress', async () => {
@@ -991,8 +1331,9 @@ describe('audience libraries', () => {
         }),
       );
     }
+    await userEvent.click(form.getByText('Advanced sources'));
     await userEvent.click(
-      form.getByRole('combobox', {
+      await form.findByRole('combobox', {
         name: 'Include library',
       }),
     );
@@ -1480,7 +1821,7 @@ describe('audience libraries', () => {
       }),
     );
     await waitFor(() => expect(router.state.location.pathname).toBe('/libraries/kids'));
-    expect(router.state.location.search).toBe('?tab=games');
+    expect(router.state.location.search).toBe('?tab=sources');
     expect(createLibrary).toHaveBeenCalledWith(
       expect.objectContaining({
         body: expect.objectContaining({
@@ -1654,7 +1995,7 @@ describe('audience libraries', () => {
     ).toBeDisabled();
     await userEvent.click(
       screen.getByRole('switch', {
-        name: /Include matching games/,
+        name: /All tracked games/,
       }),
     );
     await userEvent.click(
@@ -3315,8 +3656,9 @@ describe('library inheritance', () => {
       }),
       'Family',
     );
+    await userEvent.click(screen.getByText('Advanced sources'));
     await userEvent.click(
-      screen.getByRole('button', {
+      await screen.findByRole('button', {
         name: 'Only keep games in',
       }),
     );
@@ -3374,7 +3716,7 @@ describe('library inheritance', () => {
     await userEvent.keyboard('{Escape}');
     await userEvent.click(
       screen.getByRole('switch', {
-        name: /Include matching games/,
+        name: /All tracked games/,
       }),
     );
     await userEvent.click(create);
@@ -3382,6 +3724,7 @@ describe('library inheritance', () => {
     expect(vi.mocked(createLibrary).mock.calls.at(-1)?.[0].body.configuration).toMatchObject({
       sourceLibraryId: draft.id,
       sourceMode: 'LiveRules',
+      includeAllTrackedGames: true,
       includeUntrackedTitles: false,
     });
   });
@@ -3462,9 +3805,10 @@ describe('library inheritance', () => {
     );
     await userEvent.click(
       screen.getByRole('switch', {
-        name: /Include matching games/,
+        name: /All tracked games/,
       }),
     );
+    await userEvent.click(screen.getByText('Advanced sources'));
     await userEvent.click(screen.getByText('Only keep games in'));
     await userEvent.click(
       screen.getByRole('combobox', {

@@ -77,7 +77,7 @@ export function CollectionAudiences({
         c="dimmed"
       >
         Shelf edits show up immediately for games the audience can access. To use this collection to
-        select games, open Games in the library.
+        select games, open Sources in the library.
       </Text>
       {placements.isError ? (
         <Alert color="red">{placements.error.message}</Alert>
@@ -221,7 +221,7 @@ function CollectionAttachmentPicker({
   onBusyChange: (busy: boolean) => void;
   onAttached?: (message: string) => void;
 }) {
-  const libraries = useLibraries();
+  const libraries = useLibraries(true, true);
   const placements = useCollectionPlacements(collectionId);
   const attach = useAttachCollectionToLibraries(collectionId, smart);
   const [approval, setApproval] = useState('');

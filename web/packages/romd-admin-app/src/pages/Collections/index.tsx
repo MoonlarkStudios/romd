@@ -26,7 +26,7 @@ import { collectionDirectory, collectionTab } from './collectionNavigation';
 export function Collections() {
   const { canUploadRoms, canManageUsers } = usePermissions();
   const query = useCollections();
-  const libraries = useLibraries(canManageUsers);
+  const libraries = useLibraries(canManageUsers, true);
   const [params, setParams] = useSearchParams();
   const { search, suffix } = collectionDirectory(params);
   const { state } = useLocation();
@@ -347,21 +347,21 @@ export function Collections() {
                         {[
                           {
                             label: 'Supplies games to',
-                            tab: 'games',
+                            tab: 'sources',
                             links: sources.filter(
                               (l) => collectionRole(l, collection.id) === 'Includes',
                             ),
                           },
                           {
                             label: 'Required by',
-                            tab: 'games',
+                            tab: 'sources',
                             links: sources.filter(
                               (l) => collectionRole(l, collection.id) === 'Requires',
                             ),
                           },
                           {
                             label: 'Excluded by',
-                            tab: 'games',
+                            tab: 'sources',
                             links: sources.filter(
                               (l) => collectionRole(l, collection.id) === 'Excludes',
                             ),
