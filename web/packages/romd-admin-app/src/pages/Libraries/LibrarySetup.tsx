@@ -106,7 +106,7 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
           color="teal"
         >
           {library.publishedGameCount != null
-            ? `${library.publishedGameCount.toLocaleString()} games live`
+            ? `${library.publishedGameCount.toLocaleString()} ${library.publishedGameCount === 1 ? 'game' : 'games'} live`
             : library.lastMaterializedAt
               ? 'Live'
               : 'Unpublished draft'}

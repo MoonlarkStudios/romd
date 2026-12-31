@@ -180,11 +180,13 @@ export function CollectionGames({
           c="dimmed"
           py="lg"
         >
-          {filtered || cursor
-            ? 'No matching games on this page.'
-            : canEdit
-              ? 'No games yet. Add games from the catalog to start this collection.'
-              : 'No games in this collection yet.'}
+          {cursor
+            ? 'No more games on this page.'
+            : filtered
+              ? 'No games in this collection match these filters.'
+              : canEdit
+                ? 'No games yet. Add games from the catalog to start this collection.'
+                : 'No games in this collection yet.'}
         </Text>
       ) : (
         <ol

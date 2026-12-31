@@ -2202,7 +2202,7 @@ describe('Collections', () => {
     expect(listCollectionItems).toHaveBeenLastCalledWith(
       expect.objectContaining({
         query: expect.objectContaining({
-          search: 'last',
+          query: 'last',
           cursor: undefined,
         }),
       }),

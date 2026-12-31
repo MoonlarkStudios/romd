@@ -9185,7 +9185,7 @@ export type ListCollectionItemsData = {
     };
     query?: {
         cursor?: string;
-        search?: string;
+        query?: string;
         automatic?: boolean;
         limit?: number;
     };

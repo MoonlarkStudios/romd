@@ -109,10 +109,10 @@ public static class CollectionEndpoints
             errors => errors.ToProblem());
     }
 
-    private static async Task<IResult> ListItems(Sqid collectionId, string? cursor, string? search, bool? automatic, ICollectionRepository repository,
+    private static async Task<IResult> ListItems(Sqid collectionId, string? cursor, string? query, bool? automatic, ICollectionRepository repository,
         IReferenceCatalogService referenceCatalog, CancellationToken ct, [Range(1, 100)] int limit = 50)
     {
-        var result = await repository.GetItemPageAsync(collectionId.Value, cursor, limit, ct, search, automatic);
+        var result = await repository.GetItemPageAsync(collectionId.Value, cursor, limit, ct, query, automatic);
         if (result.IsError)
             return result.Errors.ToProblem();
         var keys = await referenceCatalog.GetSystemKeysAsync(ct);

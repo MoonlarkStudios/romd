@@ -154,7 +154,7 @@ export function useMemberPage(
         },
         query: {
           cursor,
-          search: term || undefined,
+          query: term || undefined,
           automatic,
           limit: 50,
         },

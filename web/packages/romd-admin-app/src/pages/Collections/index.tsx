@@ -360,7 +360,7 @@ function CollectionList({
                       size="xs"
                       c="dimmed"
                     >
-                      {count} {count === 1 ? 'title' : 'titles'}
+                      {count.toLocaleString()} {count === 1 ? 'title' : 'titles'}
                       {!collection.coverUrl ? ' · No artwork' : ''}
                       {!!collection.ruleCount &&
                         ` · ${collection.ruleCount} ${collection.ruleCount === 1 ? 'rule' : 'rules'}`}

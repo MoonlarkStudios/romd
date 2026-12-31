@@ -266,6 +266,7 @@ public sealed class LibraryEndpointsTests
         AssertParameters("ForceMaterialize",
             typeof(Sqid),
             typeof(Guid?),
+            typeof(string),
             typeof(ICommandHandler<ForceMaterializeLibraryCommand, Guid>),
             typeof(CancellationToken));
         AssertParameters("GetPlatformFacets",
@@ -487,6 +488,7 @@ public sealed class LibraryEndpointsTests
             "ForceMaterialize",
             new Sqid(7),
             null,
+            "approved-review",
             handler,
             CancellationToken.None);
 
@@ -494,7 +496,7 @@ public sealed class LibraryEndpointsTests
         accepted.Location.ShouldBe($"/api/jobs/{jobId}");
         accepted.Value.ShouldBe(new JobReference(jobId));
         await handler.Received(1).HandleAsync(
-            new ForceMaterializeLibraryCommand(7),
+            new ForceMaterializeLibraryCommand(7, null, "approved-review"),
             Arg.Any<CancellationToken>());
     }
 
@@ -625,7 +627,7 @@ public sealed class LibraryEndpointsTests
             "Delete" => await InvokeMissingCommand<DeleteLibraryCommand, Deleted>(methodName, new Sqid(7)),
             "ForceMaterialize" => await InvokeMissingCommand<ForceMaterializeLibraryCommand, Guid>(
                 methodName,
-                new Sqid(7), null!),
+                new Sqid(7), null!, null!),
             _ => throw new ArgumentOutOfRangeException(nameof(methodName))
         };
     }

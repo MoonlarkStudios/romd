@@ -185,7 +185,7 @@ export function BundlePicker({
         ]
       : [],
   );
-  const [selectedOnly, setSelectedOnly] = useState(false);
+  const [selectedOnly, setSelectedOnly] = useState(chosen.length > 0);
   const [skips, setSkips] = useState<Record<string, string[]>>({});
   const [placements, setPlacements] = useState(form.shelves);
   const [bundleNames, setBundleNames] = useState<Record<string, string>>({});
@@ -320,7 +320,7 @@ export function BundlePicker({
         kind: 'bundle',
         id: b.id,
         name: b.name,
-        detail: `Bundle · ${b.collectionCount} ${b.collectionCount === 1 ? 'collection' : 'collections'} · ${b.gameCount.toLocaleString()} distinct games`,
+        detail: `Bundle · ${b.collectionCount} ${b.collectionCount === 1 ? 'collection' : 'collections'} · ${b.gameCount.toLocaleString()} distinct ${b.gameCount === 1 ? 'game' : 'games'}`,
       }),
     ),
     ...Array.from(byId.values())
@@ -331,7 +331,7 @@ export function BundlePicker({
           id: c.id,
           name: c.name,
           cover: c.coverUrl,
-          detail: `${c.isSystem ? 'System' : collectionBehaviorLabel(c.behavior)} collection · ${(c.itemCount ?? 0).toLocaleString()} games`,
+          detail: `${c.isSystem ? 'System' : collectionBehaviorLabel(c.behavior)} collection · ${(c.itemCount ?? 0).toLocaleString()} ${c.itemCount === 1 ? 'game' : 'games'}`,
         }),
       ),
     ...builtIns
@@ -671,8 +671,8 @@ export function BundlePicker({
               size="sm"
               fw={550}
             >
-              {draftDelta(preview.data)} · {preview.data.matchingCount.toLocaleString()} distinct
-              games after limits
+              {draftDelta(preview.data)} · {preview.data.matchingCount.toLocaleString()} distinct{' '}
+              {preview.data.matchingCount === 1 ? 'game' : 'games'} after limits
             </Text>
           ) : (
             <Text

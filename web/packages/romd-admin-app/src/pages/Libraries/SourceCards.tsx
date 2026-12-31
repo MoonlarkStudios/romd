@@ -192,7 +192,7 @@ export function CollectionRow({
     skipped ? 'Skipped here' : kind + ' collection',
     active &&
       item &&
-      `${eligible?.[id] != null ? `${eligible[id].toLocaleString()} of ` : ''}${(item.itemCount ?? 0).toLocaleString()} games`,
+      `${eligible?.[id] != null ? `${eligible[id].toLocaleString()} of ` : ''}${(item.itemCount ?? 0).toLocaleString()} ${item.itemCount === 1 ? 'game' : 'games'}`,
     remaining.length > 0 && (skipped ? 'Still ' : 'Also ') + remaining.join(' · '),
   ]
     .filter(Boolean)

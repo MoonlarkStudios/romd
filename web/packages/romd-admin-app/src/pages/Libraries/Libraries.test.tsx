@@ -523,6 +523,41 @@ describe('Library sources and audience limits', () => {
     );
   }
 
+  it('opens directly on display choices after Use in library, without applying the selection', async () => {
+    const router = setup();
+    await act(async () => {
+      await router.navigate('/libraries/kids?tab=sources&addCollection=coop');
+    });
+    const picker = within(
+      await screen.findByRole('dialog', {
+        name: 'Add to Kids',
+      }),
+    );
+    expect(
+      await picker.findByRole('checkbox', {
+        name: 'Couch Co-op',
+      }),
+    ).toBeChecked();
+    expect(
+      picker.getByRole('combobox', {
+        name: 'Couch Co-op display in Kids',
+      }),
+    ).toHaveValue('games');
+    expect(
+      picker.getByRole('button', {
+        name: 'Show all',
+      }),
+    ).toBeVisible();
+    expect(updateLibrarySetup).not.toHaveBeenCalled();
+    await userEvent.click(
+      picker.getByRole('button', {
+        name: 'Cancel',
+      }),
+    );
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=sources'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('uses the compact editor for 30,000 allowed games and opens bounded draft results on demand', async () => {
     setup(30000);
     const results = await screen.findByRole('button', {

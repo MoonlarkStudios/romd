@@ -238,7 +238,7 @@ public class CollectionEndpointsTests : IDisposable
         await ShouldBeFieldErrorAsync(invalid, "position", "Collections.InvalidPosition");
         using var moved = await _client.PutAsJsonAsync(move, new { position = 1 });
         moved.StatusCode.ShouldBe(HttpStatusCode.NoContent);
-        var page = await _client.GetFromJsonAsync<JsonElement>($"{path}?search=media&automatic=false&limit=2");
+        var page = await _client.GetFromJsonAsync<JsonElement>($"{path}?query=media&automatic=false&limit=2");
         var ids = page.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("titleId").GetString());
         ids.ShouldBe([titles[2], titles[0]]);
         page.GetProperty("hasNextPage").GetBoolean().ShouldBeTrue();

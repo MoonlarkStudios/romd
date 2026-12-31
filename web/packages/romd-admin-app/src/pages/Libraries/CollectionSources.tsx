@@ -8,7 +8,8 @@ import {
   IconPlus,
 } from '@tabler/icons-react';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
+import { useDraftGuard } from '../../components/Administration/DraftGuard';
 import { useCollections } from '../../hooks/api/useCollectionManagement';
 import { BundlePicker } from './BundlePicker';
 import classes from './BundlePicker.module.css';
@@ -49,10 +50,12 @@ export function CollectionSources({
   eligible?: Record<string, number> | null;
 }) {
   const query = useCollections();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
+  const guard = useDraftGuard();
   const requested = params.get('addCollection') || undefined;
-  const [initial, setInitial] = useState(requested);
-  const [open, toggle] = useState(params.get('choose') === '1' || !!requested);
+  const requestedPicker = params.get('choose') === '1' || !!requested;
+  const [open, toggle] = useState(false);
   const byId = new Map(
     query.data?.map((c) => [
       c.id,
@@ -65,8 +68,19 @@ export function CollectionSources({
     Number(form.includeAllTitles) +
     Number(form.includeAllTrackedGames);
   const close = () => {
-    setInitial(undefined);
     toggle(false);
+    if (requestedPicker) {
+      const next = new URLSearchParams(params);
+      next.delete('choose');
+      next.delete('addCollection');
+      guard.navigateWithinEditor(() =>
+        setParams(next, {
+          state,
+          replace: true,
+          preventScrollReset: true,
+        }),
+      );
+    }
   };
   return (
     <Stack gap="lg">
@@ -119,12 +133,12 @@ export function CollectionSources({
             Start with a collection or bundle. Overlapping games count once.
           </Text>
         )}
-        {open && query.data && (
+        {(open || requestedPicker) && query.data && (
           <BundlePicker
             byId={byId}
             form={form}
             library={library}
-            initialCollectionId={initial}
+            initialCollectionId={requested}
             onClose={close}
             onAdd={(next) => {
               close();

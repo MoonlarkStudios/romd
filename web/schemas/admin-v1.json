@@ -11324,7 +11324,7 @@
             }
           },
           {
-            "name": "search",
+            "name": "query",
             "in": "query",
             "schema": {
               "type": "string"
