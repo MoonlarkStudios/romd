@@ -18,10 +18,12 @@ draft**. **Edit library** opens with an empty lineup. Start with
 **Add collections…**. When you start from selected rows in Collections,
 the draft already includes those collections.
 
-Open **Games** for published games, **Edit library** for the draft,
-**People** for assignments and **Settings** for draft health. In Settings,
-open **Library actions** to edit the details or export a ZIP of the
-published library. The library list and Settings count distinct owned games and
+**Games** opens the published game list. Before the first publication,
+it searches the draft and shows which games qualify. Use **Edit library**
+to choose collections, arrange shelves and set limits. Open **People** for
+assignments, **Settings** for draft health and **Preview** to see what this
+audience can browse. In **Settings**, open **Library actions** to edit the details or export
+a ZIP of the published library. The library list and Settings count distinct owned games and
 published releases separately. Regional versions can give a game several
 releases. See [Your first library](first-library.md) for a walkthrough.
 
@@ -33,8 +35,8 @@ library keeps your search and status filter.
 
 ## Browse published games
 
-In **Games**, **Live** shows what people can access now. Use **Preview
-draft** to see proposed changes or inspect an unpublished library.
+In **Games**, **Live** shows what people can access now. Use **Preview →
+Draft** to see proposed changes or inspect an unpublished library.
 
 - Press `/` to search by title or alternate name. Combine system, genre and
   availability filters. Type a system abbreviation such as `SNES` in the
@@ -60,8 +62,8 @@ filters intact. Use **Refresh games** if the results change again.
 
 ## Manage sources
 
-In **Edit library**, choose **Add collections…**, or **Add…** once the
-library has a lineup. Search collections and bundles together. Open the
+In **Edit library**, choose **Add collections**, or **Add** on a phone.
+Search collections and bundles together. Open the
 arrow beside a result to inspect it. Check the entries you want, continue
 searching and choose the selected count to see your choices.
 
@@ -205,22 +207,29 @@ when updating setup. Exception decisions require their own review.
 
 ## Arrange collections
 
-Choose **Edit library → Arrange shelves**. **Add shelf only…** displays a
-collection using games already available to the audience. It grants no
-access. **Show all … as shelves** adds browsable shelves. Feature them
-individually and check the **Featured on Home** preview.
+Open **Edit library**. **Shelves** sits beside **Collections** on a wide
+screen and below it on a phone. Selecting **Browsable shelf** or **Featured
+on Home** on a collection adds it to this list. **Add shelf** also lets you
+display a collection using games that the audience can already access.
+Adding a shelf alone grants no access.
 
-Use **Show collections** to find empty or newly visible shelves. Choose
-**All attached collections** to reorder with the up and down controls or
-**Move to position**. Detaching a shelf preserves its game source.
-Check the saved status or **Undo**. If another editor changed placement,
-choose **Reload placements** and check the new order before editing again.
+Drag a numbered handle to reorder. You can also select the handle to enter
+a position, or focus it and use the arrow keys, Home or End. Select a star
+to feature a shelf on Home. Choose **Remove shelf only** in the shelf menu
+to hide it while keeping its game source. Changes save to the draft.
+Use **Undo** to reverse the last saved edit.
+
+Use **Show shelves** on longer lists to find empty or newly visible shelves.
+Choose **All shelves** to reorder. If another editor changed the layout,
+check the latest saved setup before applying another edit.
 
 ## Preview an audience
 
 **Settings → Draft health** summarizes selected, visible owned and playable
 games. **Without a shelf** finds visible games outside all displayed
-collections. Select **Preview draft** to see the audience experience.
+collections. Open the **Preview** tab at the end of the library navigation.
+Choose the audience view and device width above the window. Scroll inside
+the window to browse the audience's shelves without leaving the preview.
 
 - **Draft** shows the saved lineup, audience limits, exceptions and shelves
   as they would appear after publication.

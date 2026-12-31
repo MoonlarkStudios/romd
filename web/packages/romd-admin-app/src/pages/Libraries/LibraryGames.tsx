@@ -85,9 +85,11 @@ export function draftDelta(data: LibraryEvaluation) {
 export function DraftResults({
   library,
   configuration,
+  browse = false,
 }: {
   library: Library;
   configuration: LibraryConfiguration;
+  browse?: boolean;
 }) {
   const sources = useCollections();
   const names = new Map(
@@ -124,10 +126,21 @@ export function DraftResults({
             aria-label="Checking game eligibility"
           />
         ) : (
-          <Group gap="sm">
-            <Text size="sm">{rows.matchingCount.toLocaleString()} eligible games</Text>
-            <Text size="sm">{rows.visibleOwnedCount?.toLocaleString()} visible owned</Text>
-            <Text size="sm">{rows.playableCount?.toLocaleString()} playable</Text>
+          <Group
+            gap="sm"
+            className={browse ? classes.draftCounts : undefined}
+          >
+            <Text size="sm">
+              {rows.matchingCount.toLocaleString()} {browse ? 'eligible' : 'eligible games'}
+            </Text>
+            {rows.visibleOwnedCount != null && (
+              <Text size="sm">
+                {rows.visibleOwnedCount.toLocaleString()} {browse ? 'owned' : 'visible owned'}
+              </Text>
+            )}
+            {rows.playableCount != null && (
+              <Text size="sm">{rows.playableCount.toLocaleString()} playable</Text>
+            )}
             {rows.visibleOwnedCount != null &&
               rows.playableCount != null &&
               rows.visibleOwnedCount > rows.playableCount && (
@@ -139,40 +152,42 @@ export function DraftResults({
           </Group>
         )}
       </div>
-      <TextInput
-        label="Find a game in the catalog"
-        value={search}
-        onChange={(e) => {
-          firstPage();
-          setSearch(e.currentTarget.value);
-          setView('all');
-        }}
-      />
-      <Select
-        label="Show results"
-        value={view}
-        allowDeselect={false}
-        onChange={(v) => {
-          if (v) {
+      <div className={browse ? classes.draftFilters : undefined}>
+        <TextInput
+          label={browse ? 'Search games' : 'Find a game in the catalog'}
+          value={search}
+          onChange={(e) => {
             firstPage();
-            setView(v);
-          }
-        }}
-        data={[
-          {
-            value: 'matching',
-            label: 'Matching games',
-          },
-          {
-            value: 'excluded',
-            label: 'Excluded games',
-          },
-          {
-            value: 'all',
-            label: 'All catalog games',
-          },
-        ]}
-      />
+            setSearch(e.currentTarget.value);
+            if (!browse) setView('all');
+          }}
+        />
+        <Select
+          label="Show results"
+          value={view}
+          allowDeselect={false}
+          onChange={(v) => {
+            if (v) {
+              firstPage();
+              setView(v);
+            }
+          }}
+          data={[
+            {
+              value: 'matching',
+              label: 'Matching games',
+            },
+            {
+              value: 'excluded',
+              label: 'Excluded games',
+            },
+            {
+              value: 'all',
+              label: 'All catalog games',
+            },
+          ]}
+        />
+      </div>
       {rows && (
         <>
           {rows.page.items.length === 0 ? (
@@ -182,148 +197,191 @@ export function DraftResults({
               className={classes.evaluationList}
               aria-label="Game results"
             >
-              {rows.page.items.map((game) => (
-                <li
-                  key={game.id}
-                  className={classes.evaluationRow}
-                >
-                  <GameCover
-                    url={game.coverUrl}
-                    className={classes.evaluationCover}
-                  />
-                  <Stack
-                    gap={5}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                    }}
+              {rows.page.items.map((game) =>
+                browse ? (
+                  <li
+                    key={game.id}
+                    className={classes.draftGame}
                   >
-                    <Group
-                      justify="space-between"
-                      gap="xs"
-                    >
-                      <Text fw={600}>{game.name}</Text>
-                      <Badge color={game.isEligible ? 'teal' : 'gray'}>
-                        {game.isEligible
-                          ? game.audienceBlocks?.length
-                            ? 'Allowed by exception'
-                            : 'Eligible'
-                          : 'Excluded'}
-                      </Badge>
-                    </Group>
+                    <GameCover
+                      url={game.coverUrl}
+                      className={classes.evaluationCover}
+                    />
+                    <div>
+                      <Link to={`/titles/${game.id}`}>{game.name}</Link>
+                      <Text
+                        size="sm"
+                        c="dimmed"
+                      >
+                        {game.platformName}
+                      </Text>
+                    </div>
                     <Text
-                      size="xs"
-                      c="dimmed"
+                      size="sm"
+                      c={game.isEligible ? 'dimmed' : 'orange'}
                     >
-                      {game.platformName}
-                    </Text>
-                    <Text size="sm">
                       {game.reason
                         ? (exclusionReasons[game.reason] ?? game.reason)
-                        : game.isPlayable
-                          ? 'Owned and playable'
-                          : game.isOwned
-                            ? 'Missing required files'
-                            : 'No owned release'}
+                        : game.audienceBlocks?.length
+                          ? 'Allowed by exception'
+                          : game.isPlayable
+                            ? 'Playable'
+                            : game.isOwned
+                              ? 'Missing required files'
+                              : 'No owned release'}
                     </Text>
-                    {game.ratingCategory && (
-                      <Text
-                        size="xs"
-                        c="dimmed"
-                      >
-                        Selected rating: {game.ratingBoard?.toUpperCase()} · {game.ratingCategory}
-                        {game.ratingAge != null ? ` · age ${game.ratingAge}` : ''}
-                      </Text>
-                    )}
-                    {configuration.titleSelectionMode === 'Builder' && (
-                      <Text
-                        size="xs"
-                        c="dimmed"
-                      >
-                        {[
-                          ...(game.sourceCollectionIds ?? []).map(
-                            (id) =>
-                              (configuration.excludedCollectionIds?.includes(id)
-                                ? 'Excluded by '
-                                : configuration.requiredCollectionIds?.includes(id)
-                                  ? 'Required · '
-                                  : '') + (names.get(id) ?? 'Selected collection'),
-                          ),
-                          ...(configuration.includeAllTitles
-                            ? [
-                                'All titles',
-                              ]
-                            : []),
-                          ...(game.fromAllTrackedGames
-                            ? [
-                                'All tracked games',
-                              ]
-                            : []),
-                          ...(game.ruleMatched
-                            ? [
-                                'Matching rule',
-                              ]
-                            : []),
-                          ...(game.isEligible ? [] : (game.audienceBlocks ?? []))
-                            .filter((b) => b !== game.reason && b !== 'OutsideSourceLibrary')
-                            .map((b) => exclusionReasons[b] ?? b),
-                        ].join(' · ')}
-                      </Text>
-                    )}
-                    {game.isEligible && !!game.audienceBlocks?.length && (
-                      <Text
-                        size="xs"
-                        c="dimmed"
-                      >
-                        Bypasses{' '}
-                        {game.audienceBlocks
-                          .map(
-                            (limit) =>
-                              ({
-                                ContentRating: 'the rating age limit',
-                                RefusedClassification: 'the refused classification limit',
-                                UnknownRatingHidden: 'the unrated game limit',
-                                UnknownRatingNeedsReview: 'unrated review',
-                                Genre: 'the genre limit',
-                                UnknownGenreHidden: 'the unknown genre limit',
-                                UnknownGenreNeedsReview: 'unknown genre review',
-                                SystemScope: 'the system limit',
-                                Untracked: 'the tracking requirement',
-                              })[limit] ?? limit,
-                          )
-                          .join(', ')}
-                      </Text>
-                    )}
                     <Button
                       component={Link}
                       variant="subtle"
-                      size="compact-xs"
-                      w="fit-content"
+                      size="compact-sm"
                       to={`?tab=exceptions&choiceGame=${game.id}`}
                     >
                       Manage exception
                     </Button>
-                    {game.attachedCollectionCount > 0 && (
+                  </li>
+                ) : (
+                  <li
+                    key={game.id}
+                    className={classes.evaluationRow}
+                  >
+                    <GameCover
+                      url={game.coverUrl}
+                      className={classes.evaluationCover}
+                    />
+                    <Stack
+                      gap={5}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                      }}
+                    >
+                      <Group
+                        justify="space-between"
+                        gap="xs"
+                      >
+                        <Text fw={600}>{game.name}</Text>
+                        <Badge color={game.isEligible ? 'teal' : 'gray'}>
+                          {game.isEligible
+                            ? game.audienceBlocks?.length
+                              ? 'Allowed by exception'
+                              : 'Eligible'
+                            : 'Excluded'}
+                        </Badge>
+                      </Group>
                       <Text
                         size="xs"
                         c="dimmed"
                       >
-                        In {game.attachedCollectionCount} attached collection
-                        {game.attachedCollectionCount === 1 ? '' : 's'}
+                        {game.platformName}
                       </Text>
-                    )}
-                    <Button
-                      component={Link}
-                      to={`/titles/${game.id}`}
-                      size="compact-xs"
-                      variant="subtle"
-                      w="fit-content"
-                    >
-                      Title details
-                    </Button>
-                  </Stack>
-                </li>
-              ))}
+                      <Text size="sm">
+                        {game.reason
+                          ? (exclusionReasons[game.reason] ?? game.reason)
+                          : game.isPlayable
+                            ? 'Owned and playable'
+                            : game.isOwned
+                              ? 'Missing required files'
+                              : 'No owned release'}
+                      </Text>
+                      {game.ratingCategory && (
+                        <Text
+                          size="xs"
+                          c="dimmed"
+                        >
+                          Selected rating: {game.ratingBoard?.toUpperCase()} · {game.ratingCategory}
+                          {game.ratingAge != null ? ` · age ${game.ratingAge}` : ''}
+                        </Text>
+                      )}
+                      {configuration.titleSelectionMode === 'Builder' && (
+                        <Text
+                          size="xs"
+                          c="dimmed"
+                        >
+                          {[
+                            ...(game.sourceCollectionIds ?? []).map(
+                              (id) =>
+                                (configuration.excludedCollectionIds?.includes(id)
+                                  ? 'Excluded by '
+                                  : configuration.requiredCollectionIds?.includes(id)
+                                    ? 'Required · '
+                                    : '') + (names.get(id) ?? 'Selected collection'),
+                            ),
+                            ...(configuration.includeAllTitles
+                              ? [
+                                  'All titles',
+                                ]
+                              : []),
+                            ...(game.fromAllTrackedGames
+                              ? [
+                                  'All tracked games',
+                                ]
+                              : []),
+                            ...(game.ruleMatched
+                              ? [
+                                  'Matching rule',
+                                ]
+                              : []),
+                            ...(game.isEligible ? [] : (game.audienceBlocks ?? []))
+                              .filter((b) => b !== game.reason && b !== 'OutsideSourceLibrary')
+                              .map((b) => exclusionReasons[b] ?? b),
+                          ].join(' · ')}
+                        </Text>
+                      )}
+                      {game.isEligible && !!game.audienceBlocks?.length && (
+                        <Text
+                          size="xs"
+                          c="dimmed"
+                        >
+                          Bypasses{' '}
+                          {game.audienceBlocks
+                            .map(
+                              (limit) =>
+                                ({
+                                  ContentRating: 'the rating age limit',
+                                  RefusedClassification: 'the refused classification limit',
+                                  UnknownRatingHidden: 'the unrated game limit',
+                                  UnknownRatingNeedsReview: 'unrated review',
+                                  Genre: 'the genre limit',
+                                  UnknownGenreHidden: 'the unknown genre limit',
+                                  UnknownGenreNeedsReview: 'unknown genre review',
+                                  SystemScope: 'the system limit',
+                                  Untracked: 'the tracking requirement',
+                                })[limit] ?? limit,
+                            )
+                            .join(', ')}
+                        </Text>
+                      )}
+                      <Button
+                        component={Link}
+                        variant="subtle"
+                        size="compact-xs"
+                        w="fit-content"
+                        to={`?tab=exceptions&choiceGame=${game.id}`}
+                      >
+                        Manage exception
+                      </Button>
+                      {game.attachedCollectionCount > 0 && (
+                        <Text
+                          size="xs"
+                          c="dimmed"
+                        >
+                          In {game.attachedCollectionCount} attached collection
+                          {game.attachedCollectionCount === 1 ? '' : 's'}
+                        </Text>
+                      )}
+                      <Button
+                        component={Link}
+                        to={`/titles/${game.id}`}
+                        size="compact-xs"
+                        variant="subtle"
+                        w="fit-content"
+                      >
+                        Title details
+                      </Button>
+                    </Stack>
+                  </li>
+                ),
+              )}
             </ul>
           )}
           <Group justify="space-between">

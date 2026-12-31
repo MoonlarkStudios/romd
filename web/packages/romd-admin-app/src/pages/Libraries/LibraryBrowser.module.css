@@ -1,4 +1,5 @@
-.workspace { display: grid; grid-template-columns: 13.5rem minmax(0, 1fr); align-items: start; gap: 1.5rem; border-top: 1px solid var(--mantine-color-default-border); padding-top: 1rem; }
+@media (max-width: 23em) { .addLabel { display: none; } }
+.workspace { display: grid; grid-template-columns: 13.5rem minmax(0, 1fr); align-items: start; gap: 1.5rem; }
 .rail { position: sticky; top: calc(var(--app-shell-header-offset, 60px) + 1rem); max-height: calc(100dvh - var(--app-shell-header-offset, 60px) - 2rem); overflow: auto; padding-inline-end: 0.75rem; border-inline-end: 1px solid var(--mantine-color-default-border); }
 .scope { display: flex; width: 100%; align-items: center; gap: 0.5rem; font-size: var(--mantine-font-size-sm); padding: 0.65rem 0.5rem; border-radius: var(--mantine-radius-sm); overflow-wrap: anywhere; }
 .scope svg { flex-shrink: 0; }

@@ -26,8 +26,8 @@ import { completePage } from '../../test/fixtures/referencePages';
 import { render } from '../../test/utils/render';
 import { evaluationPage, finalPage } from '../../test/workspacePages';
 import { Libraries } from './index';
-import { LibraryCollections } from './LibraryCollections';
 import { LibraryRules } from './LibraryRules';
+import { LibrarySetup } from './LibrarySetup';
 import { LibraryRelationships } from './LibrarySource';
 import { LibraryWorkspace } from './LibraryWorkspace';
 
@@ -558,6 +558,87 @@ describe('Library sources and audience limits', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('reorders and undoes a shelf inline with the saved collection choices and current revision', async () => {
+    const initial = [
+      {
+        collectionId: 'arcade',
+        isFeatured: false,
+      },
+      {
+        collectionId: 'coop',
+        isFeatured: true,
+      },
+    ];
+    const router = setup(0, {
+      ...linked,
+      shelves: initial,
+    });
+    fireEvent.keyDown(
+      await screen.findByRole('button', {
+        name: 'Move Arcade Essentials to position',
+      }),
+      {
+        key: 'End',
+      },
+    );
+    const undo = await screen.findByRole('button', {
+      name: 'Undo',
+    });
+    expect(lastWrite()).toMatchObject({
+      headers: {
+        'If-Match': '"revision-1"',
+      },
+      body: {
+        shelves: [
+          initial[1],
+          initial[0],
+        ],
+        sourceCollectionIds: linked.sourceCollectionIds,
+        bundles: linked.bundles,
+      },
+    });
+    await userEvent.click(undo);
+    await waitFor(() =>
+      expect(lastWrite()).toMatchObject({
+        headers: {
+          'If-Match': '"revision-2"',
+        },
+        body: {
+          shelves: initial,
+        },
+      }),
+    );
+    expect(router.state.location.search).toBe('?tab=sources');
+    expect(
+      screen.getByRole('tab', {
+        name: 'Edit library',
+        selected: true,
+      }),
+    ).toBeVisible();
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
+
+  it('starts Preview on Home after returning to the editor from a filtered shelf', async () => {
+    const router = setup();
+    await act(async () =>
+      router.navigate(
+        '/libraries/kids?tab=sources&mode=Live&section=shelf&shelf=coop&filter=Hidden&placements=empty',
+      ),
+    );
+    await userEvent.click(
+      await screen.findByRole('tab', {
+        name: 'Preview',
+      }),
+    );
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=preview&mode=Draft'));
+    expect(
+      await screen.findByRole('tab', {
+        name: 'Preview',
+        selected: true,
+      }),
+    ).toBeVisible();
+  });
+
   it('uses the compact editor for 30,000 allowed games and opens bounded draft results on demand', async () => {
     setup(30000);
     const results = await screen.findByRole('button', {
@@ -569,6 +650,7 @@ describe('Library sources and audience limits', () => {
       'Edit library',
       'People',
       'Settings',
+      'Preview',
     ]);
     expect(screen.queryByText(/Handpick games/)).toBeNull();
     expect(getLibrary).not.toHaveBeenCalled();
@@ -2106,8 +2188,8 @@ it('keeps failed audience limit saves until the user explicitly discards them', 
     }),
   );
   await userEvent.click(
-    screen.getByRole('button', {
-      name: 'Preview draft',
+    screen.getByRole('tab', {
+      name: 'Preview',
     }),
   );
   expect(await screen.findByText('Discard unsaved changes?')).toBeInTheDocument();
@@ -2123,8 +2205,8 @@ it('keeps failed audience limit saves until the user explicitly discards them', 
   ).toBeChecked();
   expect(router.state.location.search).toBe('?tab=limits');
   await userEvent.click(
-    screen.getByRole('button', {
-      name: 'Preview draft',
+    screen.getByRole('tab', {
+      name: 'Preview',
     }),
   );
   await userEvent.click(
@@ -2136,7 +2218,8 @@ it('keeps failed audience limit saves until the user explicitly discards them', 
   expect(await screen.findByText('Audience shelves and games')).toBeInTheDocument();
   expect(
     screen.getByRole('tab', {
-      name: 'Edit library',
+      name: 'Preview',
+      selected: true,
     }),
   ).toHaveAttribute('tabIndex', '0');
 });
@@ -2232,19 +2315,38 @@ it('drops the library details draft after a discarded Back within the same libra
 });
 
 it('refreshes attached library cards after editing the shared collection', async () => {
-  vi.mocked(listLibraryAttachments)
+  vi.mocked(getLibrarySetup).mockResolvedValue({
+    data: {
+      ...library,
+      revision: 'shared',
+      configuration: {
+        ...defaultLibraryConfiguration,
+        titleSelectionMode: 'Builder',
+        shelves: [
+          {
+            collectionId: 'coop',
+            isFeatured: true,
+          },
+        ],
+      },
+    },
+  } as never);
+  vi.mocked(listCollections)
     .mockResolvedValueOnce({
-      data: [
-        attachment,
-      ],
+      data: finalPage([
+        {
+          id: 'coop',
+          name: 'Couch Co-op',
+        },
+      ]),
     } as never)
     .mockResolvedValue({
-      data: [
+      data: finalPage([
         {
-          ...attachment,
+          id: 'coop',
           name: 'Weekend Co-op',
         },
-      ],
+      ]),
     } as never);
   vi.mocked(updateCollection).mockResolvedValue({
     data: {
@@ -2272,7 +2374,7 @@ it('refreshes attached library cards after editing the shared collection', async
   }
   render(
     <>
-      <LibraryCollections libraryId="kids" />
+      <LibrarySetup libraryId="kids" />
       <SharedEditor />
     </>,
   );
@@ -2347,7 +2449,11 @@ it('keeps published previews available after uploads and refreshes only on reque
   );
 
   expect(await screen.findByText('Unpublished changes')).toBeInTheDocument();
-  expect(screen.getByText(/Your audience keeps the published library/)).toBeInTheDocument();
+  expect(
+    screen.getByRole('status', {
+      name: 'Publication status',
+    }),
+  ).toHaveAccessibleDescription(/Your audience keeps the published library/);
   expect(await screen.findByText('Audience shelves and games')).toBeInTheDocument();
   expect(materializeLibrary).not.toHaveBeenCalled();
   await userEvent.click(
@@ -2566,7 +2672,11 @@ it('keeps the published preview while access-narrowing changes wait for an expli
     </MantineProvider>,
   );
 
-  expect(await screen.findByText(/Your audience keeps the published library/)).toBeInTheDocument();
+  expect(
+    await screen.findByRole('status', {
+      name: 'Publication status',
+    }),
+  ).toHaveAccessibleDescription(/Your audience keeps the published library/);
   expect(await screen.findByText('Audience shelves and games')).toBeInTheDocument();
   expect(materializeLibrary).not.toHaveBeenCalled();
 });
@@ -2608,8 +2718,10 @@ it('never describes a withdrawn publication as the published library', async () 
   );
 
   expect(
-    await screen.findByText(/Review the games in this draft, then publish it/),
-  ).toBeInTheDocument();
+    await screen.findByRole('status', {
+      name: 'Publication status',
+    }),
+  ).toHaveAccessibleDescription(/Review the games in this draft/);
   expect(screen.queryByText(/Your audience keeps the published library/)).not.toBeInTheDocument();
 });
 
@@ -2659,8 +2771,10 @@ it('previews a new library before publishing without granting access', async () 
   );
 
   expect(
-    await screen.findByText(/Review the games in this draft, then publish it/),
-  ).toBeInTheDocument();
+    await screen.findByRole('status', {
+      name: 'Publication status',
+    }),
+  ).toHaveAccessibleDescription(/Review the games in this draft/);
   expect(await screen.findByText('Not published')).toBeInTheDocument();
   expect(
     screen.getByRole('radio', {
@@ -2760,7 +2874,7 @@ describe('existing library dependencies', () => {
     render(
       <>
         <LibraryRelationships library={source} />
-        <LibraryCollections libraryId={derived.id} />
+        <LibrarySetup libraryId={derived.id} />
       </>,
     );
     expect(
@@ -2770,7 +2884,12 @@ describe('existing library dependencies', () => {
     ).toHaveAttribute('href', '/libraries/kids');
     await userEvent.click(
       await screen.findByRole('button', {
-        name: 'Hide Couch Co-op',
+        name: 'Shelf options for Couch Co-op',
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole('menuitem', {
+        name: 'Remove shelf only',
       }),
     );
     await waitFor(() =>
@@ -2812,8 +2931,21 @@ describe('Essentials saved audience workflow', () => {
         configuration: {
           ...defaultLibraryConfiguration,
           titleSelectionMode: 'Builder',
+          shelves: stats.collections.map(({ collectionId, isFeatured }) => ({
+            collectionId,
+            isFeatured,
+          })),
         },
       },
+    } as never);
+    vi.mocked(listCollections).mockResolvedValue({
+      data: finalPage(
+        stats.collections.map((s) => ({
+          id: s.collectionId,
+          name: s.name,
+          itemCount: s.totalCount,
+        })),
+      ),
     } as never);
     vi.mocked(getLibraryPreviewStats).mockResolvedValue({
       data: stats,
@@ -3032,8 +3164,8 @@ describe('Essentials saved audience workflow', () => {
     });
     await userEvent.click(toggle);
     await userEvent.click(
-      screen.getByRole('button', {
-        name: 'Preview draft',
+      screen.getByRole('tab', {
+        name: 'Preview',
       }),
     );
     await screen.findByText('Saving your changes');

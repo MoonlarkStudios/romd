@@ -109,3 +109,68 @@
   .pickerBody > * { flex-shrink: 0; }
   .pickerBody .options { min-block-size: 7rem; flex: 1; max-block-size: none; }
 }
+
+.workbench {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.composition {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  grid-template-areas:
+    "collections shelves"
+    "options shelves";
+  grid-template-rows: auto 1fr;
+  gap: var(--mantine-spacing-lg) var(--mantine-spacing-xl);
+  align-items: start;
+}
+
+.collections { grid-area: collections; min-width: 0; }
+.collections > ul {
+  max-block-size: min(60dvh, 36rem);
+  overflow-y: auto;
+}
+.composition > section { grid-area: shelves; }
+.preferences { grid-area: options; }
+.jump { display: none; }
+.placeholder {
+  border-radius: var(--mantine-radius-lg);
+  border: 1px dashed var(--mantine-color-default-border);
+  padding: var(--mantine-spacing-xl) var(--mantine-spacing-md);
+}
+.collections .member { gap: var(--mantine-spacing-xs); }
+.collections .displayInput {
+  cursor: pointer;
+  background: transparent;
+  border-color: transparent;
+}
+.collections .displayInput[data-display='featured'] {
+  color: var(--mantine-primary-color-light-color);
+}
+.collections .displayInput:hover, .collections .displayInput:focus-visible {
+  background: var(--mantine-color-default-hover);
+  border-color: var(--mantine-color-default-border);
+}
+@container (width < 61rem) {
+  .composition {
+    grid-template-columns: minmax(0,1fr);
+    grid-template-areas: "collections" "shelves" "options";
+    grid-template-rows: auto;
+  }
+  .jump { display: inline-flex; }
+}
+@container (width < 38rem) {
+  .collections .member { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+  .collections .display { grid-column: 1 / -1; grid-row: 2; inline-size: 100%; max-inline-size: none; }
+  .collections .displayInput { border-color: var(--mantine-color-default-border); }
+  .collections .members { padding-inline-start: var(--mantine-spacing-sm); }
+}
+
+@container (width < 27rem) {
+  .jump + button .addLabel { display: none; }
+}
+@container (width < 21rem) {
+  .addLabel { display: none; }
+  .jump { padding-inline: 0; }
+}

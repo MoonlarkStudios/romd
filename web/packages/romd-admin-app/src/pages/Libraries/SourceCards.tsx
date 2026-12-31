@@ -19,7 +19,7 @@ import {
   IconDots,
   IconLayersLinked,
   IconStack2,
-  IconStar,
+  IconStarFilled,
 } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -188,11 +188,14 @@ export function CollectionRow({
   ];
   const active = !skipped || remaining.length > 0;
   const kind = item?.isSystem ? 'System' : collectionBehaviorLabel(item?.behavior);
+  const total = (item?.itemCount ?? 0).toLocaleString();
   const detail = [
-    skipped ? 'Skipped here' : kind + ' collection',
+    skipped ? 'Skipped here' : kind,
     active &&
       item &&
-      `${eligible?.[id] != null ? `${eligible[id].toLocaleString()} of ` : ''}${(item.itemCount ?? 0).toLocaleString()} ${item.itemCount === 1 ? 'game' : 'games'}`,
+      (eligible?.[id] != null
+        ? `${eligible[id].toLocaleString()} of ${total} eligible`
+        : `${total} ${item.itemCount === 1 ? 'game' : 'games'}`),
     remaining.length > 0 && (skipped ? 'Still ' : 'Also ') + remaining.join(' · '),
   ]
     .filter(Boolean)
@@ -257,7 +260,7 @@ export function CollectionRow({
     });
   };
   const Action =
-    display === 'games' ? IconDeviceGamepad2 : display === 'shelf' ? IconBooks : IconStar;
+    display === 'games' ? IconDeviceGamepad2 : display === 'shelf' ? IconBooks : IconStarFilled;
   return (
     <div className={classes.row + ' ' + classes.member}>
       {!review && !bundle ? (
@@ -298,6 +301,10 @@ export function CollectionRow({
       {active && (
         <NativeSelect
           className={classes.display}
+          classNames={{
+            input: classes.displayInput,
+          }}
+          data-display={display}
           size="sm"
           aria-label={`${name} display in ${library.name}${bundle ? ' via ' + bundle.name : ''}`}
           value={display}

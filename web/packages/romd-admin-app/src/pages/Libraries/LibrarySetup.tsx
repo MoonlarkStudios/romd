@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Group, Loader, Stack, Title } from '@mantine/core';
+import { Alert, Button, Loader, Stack } from '@mantine/core';
 import { IconArrowLeft, IconRefresh } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -6,13 +6,13 @@ import { useDiscardEpoch, useDraftGuard } from '../../components/Administration/
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useLibrarySetup } from '../../hooks/api/useLibraryManagement';
 import { useLibraryPublicationStatus } from '../../hooks/api/useLibraryPublication';
-import editor from './BundlePicker.module.css';
 import classes from './Libraries.module.css';
+import { LibraryHeader } from './LibraryHeader';
 import { LibraryPublishDialog } from './LibraryPublishDialog';
 import { LibraryRules } from './LibraryRules';
 import { LibrarySections } from './LibrarySections';
 import { libraryDirectory, previewPath } from './libraryNavigation';
-import { needsLibraryRefresh } from './libraryRefresh';
+import { needsLibraryRefresh, publicationStatus } from './libraryRefresh';
 
 export function LibrarySetup({ libraryId }: { libraryId: string }) {
   const [params, setParams] = useSearchParams();
@@ -31,6 +31,7 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
   const path = (tab: string) => {
     const next = new URLSearchParams(params);
     next.set('tab', tab);
+    next.delete('placements');
     next.delete('choose');
     next.delete('addCollection');
     return next;
@@ -65,6 +66,20 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
     );
   const onTab = (tab: string | null) => {
     if (!tab || tab === active) return;
+    if (tab === 'preview') {
+      void navigate(
+        previewPath(path('preview'), {
+          mode: 'Draft',
+        }),
+        {
+          state: {
+            ...state,
+            selectionOrigin: undefined,
+          },
+        },
+      );
+      return;
+    }
     const go = () =>
       setParams(path(tab), {
         state: {
@@ -82,64 +97,24 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
     else go();
   };
   return (
-    <Stack
-      className={`${classes.page} ${editor.editor}`}
-      gap="md"
-    >
-      <Group
-        justify="space-between"
-        gap="xs"
-      >
-        <Button
-          variant="subtle"
-          color="gray"
-          p={0}
-          leftSection={<IconArrowLeft size={15} />}
-          onClick={() =>
-            state?.selectionOrigin ? navigate(-1) : navigate(directory.directoryPath)
-          }
-        >
-          {state?.selectionOrigin ? 'Back to games' : 'All libraries'}
-        </Button>
-        <Badge
-          variant="light"
-          color="teal"
-        >
-          {library.publishedGameCount != null
-            ? `${library.publishedGameCount.toLocaleString()} ${library.publishedGameCount === 1 ? 'game' : 'games'} live`
-            : library.lastMaterializedAt
-              ? 'Live'
-              : 'Unpublished draft'}
-        </Badge>
-      </Group>
-      <Group
-        justify="space-between"
-        gap="xs"
-        className={classes.hero}
-      >
-        <Title
-          order={1}
-          className={classes.heading}
-        >
-          {library.name}
-        </Title>
-        <Group gap="xs">
+    <div className={classes.page}>
+      <LibraryHeader
+        name={library.name}
+        status={publicationStatus(library)}
+        back={
           <Button
-            {...workspaceActionProps}
-            variant="light"
+            variant="subtle"
+            color="gray"
+            px={0}
+            leftSection={<IconArrowLeft size={15} />}
             onClick={() =>
-              void navigate(
-                previewPath(path('preview'), {
-                  mode: 'Draft',
-                }),
-                {
-                  state,
-                },
-              )
+              state?.selectionOrigin ? navigate(-1) : navigate(directory.directoryPath)
             }
           >
-            Preview draft
+            {state?.selectionOrigin ? 'Back to games' : 'All libraries'}
           </Button>
+        }
+        actions={
           <Button
             disabled={dirty || library.configurationState !== 'Valid' || publishing}
             {...workspaceActionProps}
@@ -147,126 +122,129 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
           >
             {publishing ? 'Publishing…' : 'Review & publish'}
           </Button>
-        </Group>
-      </Group>
-      {review && (
-        <LibraryPublishDialog
-          libraryId={libraryId}
-          libraryName={library.name}
-          action={
-            !library.lastMaterializedAt
-              ? 'Publish library'
-              : needsLibraryRefresh(library)
-                ? 'Publish changes'
-                : 'Republish library'
-          }
-          blockedReason={publishing ? 'A publication is already running.' : undefined}
-          close={() => setReview(false)}
-          accepted={(jobId) => {
-            setReview(false);
-            setParams(path('overview'), {
-              state: {
-                ...state,
-                publishedLibraryJobId: jobId,
-              },
-            });
-          }}
+        }
+      >
+        <LibrarySections
+          active={active}
+          onChange={onTab}
         />
-      )}
-      <LibrarySections
-        active={active}
-        onChange={onTab}
-      />
-      {active === 'sources' &&
-        state?.linkedSourceId &&
-        library.configuration?.sourceCollectionIds?.includes(state.linkedSourceId) && (
-          <Alert
-            color="teal"
-            title="Collection linked to Draft"
-            withCloseButton
-            onClose={() =>
-              setParams(params, {
-                replace: true,
+      </LibraryHeader>
+      <Stack gap="md">
+        {review && (
+          <LibraryPublishDialog
+            libraryId={libraryId}
+            libraryName={library.name}
+            action={
+              !library.lastMaterializedAt
+                ? 'Publish library'
+                : needsLibraryRefresh(library)
+                  ? 'Publish changes'
+                  : 'Republish library'
+            }
+            blockedReason={publishing ? 'A publication is already running.' : undefined}
+            close={() => setReview(false)}
+            accepted={(jobId) => {
+              setReview(false);
+              setParams(path('overview'), {
                 state: {
                   ...state,
-                  linkedSourceId: undefined,
+                  publishedLibraryJobId: jobId,
                 },
-              })
-            }
-          >
-            Choose Browsable shelf or Featured on Home to let people browse it after publication.
-            {library.configuration.sourceCollectionIds.length > 1 && (
-              <Button
-                variant="subtle"
-                size="compact-xs"
-                color="teal"
-                onClick={() => {
-                  const link = document.getElementById(`linked-source-${state.linkedSourceId}`);
-                  link?.focus({
-                    preventScroll: true,
-                  });
-                  link?.scrollIntoView({
-                    block: 'center',
-                  });
-                }}
-              >
-                Show linked collection
-              </Button>
-            )}
-          </Alert>
-        )}
-      {library.configuration && library.configuration.titleSelectionMode !== 'Builder' ? (
-        <Alert
-          color="orange"
-          title="This library needs a new draft"
-        >
-          Build a new library with collections to edit game access.
-          <Button
-            component={Link}
-            variant="subtle"
-            to="/libraries?new=1"
-          >
-            New library
-          </Button>
-        </Alert>
-      ) : !library.configuration || !library.revision ? (
-        <Alert color="orange">
-          Check this library’s configuration.
-          <Button
-            component={Link}
-            to={`?${path('overview')}`}
-            variant="subtle"
-          >
-            Library settings
-          </Button>
-        </Alert>
-      ) : (
-        <>
-          {query.isError && (
-            <Alert color="orange">
-              Could not refresh saved settings.{' '}
-              <Button
-                variant="subtle"
-                leftSection={<IconRefresh size={14} />}
-                onClick={() => void query.refetch()}
-              >
-                Reload
-              </Button>
-            </Alert>
-          )}
-          <LibraryRules
-            key={`${reset}:${epoch}`}
-            library={library}
-            section={active}
-            onDirtyChange={setDirty}
-            onTab={onTab}
-            onReload={async () => {
-              const result = await query.refetch();
-              if (result.isSuccess) setReset((n) => n + 1);
+              });
             }}
           />
-        </>
-      )}
-    </Stack>
+        )}
+        {active === 'sources' &&
+          state?.linkedSourceId &&
+          library.configuration?.sourceCollectionIds?.includes(state.linkedSourceId) && (
+            <Alert
+              color="teal"
+              title="Collection linked to Draft"
+              withCloseButton
+              onClose={() =>
+                setParams(params, {
+                  replace: true,
+                  state: {
+                    ...state,
+                    linkedSourceId: undefined,
+                  },
+                })
+              }
+            >
+              Choose Browsable shelf or Featured on Home to let people browse it after publication.
+              {library.configuration.sourceCollectionIds.length > 1 && (
+                <Button
+                  variant="subtle"
+                  size="compact-xs"
+                  color="teal"
+                  onClick={() => {
+                    const link = document.getElementById(`linked-source-${state.linkedSourceId}`);
+                    link?.focus({
+                      preventScroll: true,
+                    });
+                    link?.scrollIntoView({
+                      block: 'center',
+                    });
+                  }}
+                >
+                  Show linked collection
+                </Button>
+              )}
+            </Alert>
+          )}
+        {library.configuration && library.configuration.titleSelectionMode !== 'Builder' ? (
+          <Alert
+            color="orange"
+            title="This library needs a new draft"
+          >
+            Build a new library with collections to edit game access.
+            <Button
+              component={Link}
+              variant="subtle"
+              to="/libraries?new=1"
+            >
+              New library
+            </Button>
+          </Alert>
+        ) : !library.configuration || !library.revision ? (
+          <Alert color="orange">
+            Check this library’s configuration.
+            <Button
+              component={Link}
+              to={`?${path('overview')}`}
+              variant="subtle"
+            >
+              Library settings
+            </Button>
+          </Alert>
+        ) : (
+          <>
+            {query.isError && (
+              <Alert color="orange">
+                Could not refresh saved settings.{' '}
+                <Button
+                  variant="subtle"
+                  leftSection={<IconRefresh size={14} />}
+                  onClick={() => void query.refetch()}
+                >
+                  Reload
+                </Button>
+              </Alert>
+            )}
+            <LibraryRules
+              key={`${reset}:${epoch}`}
+              library={library}
+              section={active}
+              onDirtyChange={setDirty}
+              onTab={onTab}
+              onReload={async () => {
+                const result = await query.refetch();
+                if (result.isSuccess) setReset((n) => n + 1);
+              }}
+            />
+          </>
+        )}
+      </Stack>
+    </div>
   );
 }

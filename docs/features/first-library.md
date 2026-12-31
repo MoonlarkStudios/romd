@@ -74,7 +74,7 @@ Use [artwork completion](unified-artwork-completion.md) and
 On a fresh installation, the initial administrator already has a draft
 library named **All Titles**. Its settings allow owned games across all
 systems, including untracked and unrated games and refused classifications.
-Check **Libraries → All Titles → Preview draft** before sharing it.
+Check **Libraries → All Titles → Preview → Draft** before sharing it.
 
 For a narrower audience, try building a library of SNES games.
 
@@ -111,7 +111,7 @@ leave global tracking and shared collections unchanged.
 
 ## 5. Publish and assign people
 
-Choose **Preview draft**, then **Review & publish**. Check games entering
+Choose **Preview → Draft**, then **Review & publish**. Check games entering
 or leaving, allowances that bypass limits and any shelf changes. Confirm
 the requested approvals and choose **Publish library**. After later edits
 or imports, choose **Publish changes**. People keep their published games

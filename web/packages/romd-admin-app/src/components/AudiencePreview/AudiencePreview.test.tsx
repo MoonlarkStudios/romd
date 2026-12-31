@@ -1,5 +1,5 @@
 import { client, type ListLibraryPreviewTitlesData } from '@romd/admin-api-client';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { useLocation, useNavigate } from 'react-router';
@@ -22,11 +22,12 @@ beforeEach(() =>
     baseUrl: window.location.origin,
   }),
 );
-afterEach(() =>
+afterEach(() => {
+  sessionStorage.clear();
   client.setConfig({
     baseUrl: '',
-  }),
-);
+  });
+});
 
 function History() {
   const navigate = useNavigate();
@@ -143,6 +144,76 @@ it('previews the saved Essentials Home before publication with the same spotligh
   expect(document.querySelector('figure img[src$="/T17/Backdrop/v1"]')).toBeInTheDocument();
   expect(document.querySelector('figure a, figure button')).toBeNull();
   expect(pages).toHaveLength(5);
+});
+
+it('offers real destinations when no shelf qualifies for Home without fetching or inventing games', async () => {
+  const { pages } = open('draft');
+  server.use(
+    http.get(statsUrl, () => {
+      const stats = essentialsStats('draft');
+      for (const shelf of stats.collections) shelf.isFeatured = false;
+      return HttpResponse.json(stats);
+    }),
+  );
+  expect(
+    await screen.findByRole('heading', {
+      name: 'No featured shelves yet',
+    }),
+  ).toBeVisible();
+  expect(screen.queryByRole('figure')).toBeNull();
+  fireEvent.click(
+    screen.getByRole('link', {
+      name: 'View collections',
+    }),
+  );
+  expect(names('.romd-collection-name')).toContain('Family Night');
+  expect(pages).toHaveLength(0);
+});
+
+it('keeps audience navigation in one scrollable preview and compares changes outside it', async () => {
+  const { pages } = open('published');
+  const frame = await screen.findByRole('region', {
+    name: 'Library preview',
+  });
+  const audience = within(frame).getByRole('navigation', {
+    name: 'Audience content',
+  });
+  expect(
+    within(audience).getByRole('link', {
+      name: 'Home',
+    }),
+  ).toHaveAttribute('aria-current', 'page');
+  expect(within(frame).queryByRole('radiogroup')).toBeNull();
+  const viewport = await within(frame).findByRole('region', {
+    name: 'Consumer presentation',
+  });
+  expect(viewport).toHaveAttribute('tabindex', '0');
+  expect(viewport).toHaveAttribute('data-scrollbars', 'y');
+  expect(viewport).not.toContainElement(audience);
+  const requests = pages.length;
+  fireEvent.click(screen.getByLabelText('Mobile'));
+  expect(within(viewport).getByRole('figure')).toHaveAccessibleName(
+    'Mobile preview, 390 pixels wide',
+  );
+  expect(pages).toHaveLength(requests);
+  fireEvent.click(within(audience).getByText('Collections'));
+  expect(within(frame).getByRole('figure')).toHaveAccessibleName('Mobile preview, 390 pixels wide');
+  fireEvent.click(within(audience).getByText('Games'));
+  await within(frame).findByText('Show more games');
+  expect(screen.getByLabelText('Mobile')).toBeChecked();
+  expect(within(frame).getByRole('figure')).toHaveAccessibleName('Mobile preview, 390 pixels wide');
+  fireEvent.click(screen.getByLabelText('Changes'));
+  expect(await screen.findByText('No games added.')).toBeVisible();
+  expect(
+    screen.queryByRole('region', {
+      name: 'Library preview',
+    }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole('radiogroup', {
+      name: 'Preview device',
+    }),
+  ).toBeNull();
 });
 
 it('limits six featured collections on Home, then opens an ordered shelf from the full directory and restores focus on Back', async () => {

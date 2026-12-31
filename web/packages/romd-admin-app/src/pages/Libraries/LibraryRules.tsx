@@ -363,7 +363,7 @@ function DraftEditor({ library, onDirtyChange, section, onReload, onTab }: Edito
       (update.error instanceof ApiClientError && update.error.status === 412));
   useEditorGuard(dirty, update.isPending, onDirtyChange);
   const { hasDraft } = useDraftGuard();
-  // A return from Exceptions or Arrange shelves can paint the cached setup first.
+  // A return from Exceptions can paint the cached setup first.
   // Refresh a pristine editor without interrupting a picker or a failed write.
   useEffect(() => {
     if (
@@ -425,7 +425,7 @@ function DraftEditor({ library, onDirtyChange, section, onReload, onTab }: Edito
   const change = (next: LibraryFormState) => void save(next);
   return (
     <Stack
-      className={editor.editor}
+      className={section === 'limits' ? editor.editor : undefined}
       gap="lg"
     >
       {stale ? (
@@ -502,6 +502,7 @@ function DraftEditor({ library, onDirtyChange, section, onReload, onTab }: Edito
             library={baseline}
             form={form}
             eligible={data?.eligibleByCollection}
+            disabled={update.isPending || stale}
             onChange={change}
             onTab={onTab}
           />

@@ -2,7 +2,6 @@ import {
   ActionIcon,
   Alert,
   Anchor,
-  Badge,
   Button,
   Checkbox,
   Group,
@@ -41,6 +40,7 @@ import {
   useInspectorSize,
 } from '../../components/Workspace/useInspectorSelection';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
+import { useLibrarySetup } from '../../hooks/api/useLibraryManagement';
 import { useLibraryPreviewStats } from '../../hooks/api/useLibraryPreview';
 import { useManagedSystems } from '../../hooks/api/useManagedSystems';
 import { GENRES } from '../Catalog/CatalogFilters';
@@ -56,6 +56,8 @@ import {
 import { GameExplanation } from './GameExplanation';
 import workspace from './Libraries.module.css';
 import classes from './LibraryBrowser.module.css';
+import { DraftResults } from './LibraryGames';
+import { LibraryHeader } from './LibraryHeader';
 import { LibrarySections } from './LibrarySections';
 import { libraryDirectory, previewPath } from './libraryNavigation';
 import { type LibraryBrowserState, useLibraryBrowser } from './useLibraryBrowser';
@@ -128,7 +130,7 @@ function ScopeRail({
             to={arrange}
             size="xs"
           >
-            Arrange
+            Edit shelves
           </Anchor>
         </Group>
         {options.length > 7 && (
@@ -396,6 +398,10 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
   const directory = libraryDirectory(params);
   const navigate = useNavigate();
   const tab = (value: string) => {
+    if (value === 'preview')
+      return previewPath(params, {
+        mode: 'Draft',
+      });
     const next = new URLSearchParams(params);
     next.set('tab', value);
     return `?${next}`;
@@ -503,16 +509,7 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
         to={tab('overview')}
       />
     );
-  if (data && !data.publishedAt)
-    return (
-      <Navigate
-        replace
-        to={previewPath(params, {
-          mode: 'Draft',
-          section: 'games',
-        })}
-      />
-    );
+  const draft = data && !data.publishedAt;
   const hasFilters = !!(
     filters.query ||
     filters.systemKey ||
@@ -526,73 +523,22 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
   };
   return (
     <div className={workspace.page}>
-      <Anchor
-        component={Link}
-        to={directory.directoryPath}
-        c="dimmed"
-        size="sm"
-      >
-        <Group gap={6}>
-          <IconArrowLeft size={14} />
-          All libraries
-        </Group>
-      </Anchor>
-      <Group
-        justify="space-between"
-        my="md"
-        gap="sm"
-      >
-        <Group gap="sm">
-          {data ? (
-            <Title
-              order={1}
-              className={workspace.heading}
-            >
-              {data.name}
-            </Title>
-          ) : (
-            <Skeleton
-              w={180}
-              h={32}
-            />
-          )}
-          <Badge
-            color="teal"
-            variant="light"
-          >
-            Live
-          </Badge>
-          {data?.hasPendingChanges && (
-            <Badge
-              variant="light"
-              color="orange"
-            >
-              Unpublished changes
-            </Badge>
-          )}
-        </Group>
-        <Group gap="xs">
+      <LibraryHeader
+        name={data?.name}
+        status={draft ? 'Draft' : data?.hasPendingChanges ? 'Unpublished changes' : null}
+        back={
           <Button
-            {...workspaceActionProps}
             component={Link}
-            state={location.state}
-            to={`${tab('overview')}&review=publication`}
-            variant={data?.hasPendingChanges ? 'filled' : 'light'}
+            to={directory.directoryPath}
+            variant="subtle"
+            color="gray"
+            px={0}
+            leftSection={<IconArrowLeft size={15} />}
           >
-            Review &amp; publish
+            All libraries
           </Button>
-          <Button
-            {...workspaceActionProps}
-            component={Link}
-            state={location.state}
-            to={previewPath(params, {
-              mode: 'Draft',
-            })}
-            variant="default"
-            size="sm"
-          >
-            Preview draft
-          </Button>
+        }
+        extras={
           <Button
             component={Link}
             to={`${tab('sources')}&choose=1`}
@@ -602,281 +548,325 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
             }}
             onClick={(e) => rememberCatalogPosition(returnTo, e)}
             id="add-games"
+            aria-label="Add collections…"
+            variant="subtle"
             leftSection={<IconPlus size={16} />}
             size="sm"
           >
-            Add collections…
+            Add<span className={classes.addLabel}>&nbsp;collections…</span>
           </Button>
-        </Group>
-      </Group>
-      <LibrarySections
-        active="browse"
-        returnTo={returnTo}
-        onChange={(destination) =>
-          navigate(tab(destination), {
-            state: {
-              ...location.state,
-              selectionOrigin: destination === 'sources' ? data?.name : undefined,
-            },
-          })
         }
-      />
-      <div className={classes.workspace}>
-        <ScopeRail
-          browser={browser}
-          shelves={shelves}
-          arrange={tab('collections')}
-        />
-        <div
-          ref={size.ref}
-          className={classes.main}
-        >
-          <InspectorLayout
-            wide={size.wide}
-            narrow="stack"
-            inspector={
-              selected && (
-                <InspectorPanel
-                  id={catalogInspectorId}
-                  title={selected.name}
-                  onClose={preview.close}
-                  navigation={{
-                    onPrevious: selected !== titles[0] ? () => preview.move(-1) : undefined,
-                    onNext: selected !== titles.at(-1) ? () => preview.move(1) : undefined,
-                  }}
-                >
-                  <Stack gap="sm">
-                    <div className={classes.poster}>
-                      <ArtworkFrame
-                        artworkRole="Poster"
-                        title={selected.name}
-                        src={poster?.url ?? selected.coverUrl}
-                        fit={poster?.fit === 'Cover' ? 'Cover' : 'Contain'}
-                      />
-                    </div>
-                    <Text
-                      fw={600}
-                      size="sm"
-                    >
-                      {selected.system?.name ?? selected.platformName}
-                      {selected.releaseDate ? ` · ${selected.releaseDate.slice(0, 4)}` : ''}
-                    </Text>
-                    <Text size="sm">
-                      {selected.isPlayable
-                        ? 'At least one eligible release is complete in this library.'
-                        : 'No eligible release is complete in this library. Check the required files.'}
-                    </Text>
-                    <GameExplanation
-                      targetId={libraryId}
-                      gameId={selected.id}
-                      name={selected.name}
-                    />
-                    <Text
-                      fw={650}
-                      size="xs"
-                      c="dimmed"
-                      tt="uppercase"
-                    >
-                      On shelves
-                    </Text>
-                    {memberships.length ? (
-                      memberships.map((id) => (
-                        <Anchor
-                          key={id}
-                          component="button"
-                          size="sm"
-                          ta="left"
-                          onClick={() => browser.scope(`s:${id}`)}
-                        >
-                          {shelves.data?.collections.find((s) => s.collectionId === id)?.name ??
-                            'View shelf'}
-                        </Anchor>
-                      ))
-                    ) : (
-                      <Text size="sm">No shelf yet</Text>
-                    )}
-                    <Button
-                      component={Link}
-                      to={titleSectionPath(selected.id, 'releases')}
-                      state={titleState}
-                      onClick={(e) => rememberCatalogPosition(returnTo, e)}
-                      id="open-game-releases"
-                      variant="light"
-                    >
-                      View releases
-                    </Button>
-                    <Button
-                      component={Link}
-                      to={titleSectionPath(selected.id)}
-                      state={titleState}
-                      onClick={(e) => rememberCatalogPosition(returnTo, e)}
-                      id="open-game-title"
-                      variant="default"
-                    >
-                      Open title
-                    </Button>
-                  </Stack>
-                </InspectorPanel>
-              )
-            }
+        actions={
+          <Button
+            {...workspaceActionProps}
+            component={Link}
+            state={location.state}
+            to={`${tab('overview')}&review=publication`}
+            variant={draft || data?.hasPendingChanges ? 'filled' : 'light'}
           >
-            <Stack
-              gap="sm"
-              style={{
-                '--catalog-toolbar-height': `${toolbar.height}px`,
-              }}
+            Review &amp; publish
+          </Button>
+        }
+      >
+        <LibrarySections
+          active="browse"
+          returnTo={returnTo}
+          onChange={(destination) =>
+            navigate(tab(destination), {
+              state: {
+                ...location.state,
+                selectionOrigin: destination === 'sources' ? data?.name : undefined,
+              },
+            })
+          }
+        />
+      </LibraryHeader>
+      {draft ? (
+        <UnpublishedGames libraryId={libraryId} />
+      ) : (
+        <div className={classes.workspace}>
+          <ScopeRail
+            browser={browser}
+            shelves={shelves}
+            arrange={tab('collections')}
+          />
+          <div
+            ref={size.ref}
+            className={classes.main}
+          >
+            <InspectorLayout
+              wide={size.wide}
+              narrow="stack"
+              inspector={
+                selected && (
+                  <InspectorPanel
+                    id={catalogInspectorId}
+                    title={selected.name}
+                    onClose={preview.close}
+                    navigation={{
+                      onPrevious: selected !== titles[0] ? () => preview.move(-1) : undefined,
+                      onNext: selected !== titles.at(-1) ? () => preview.move(1) : undefined,
+                    }}
+                  >
+                    <Stack gap="sm">
+                      <div className={classes.poster}>
+                        <ArtworkFrame
+                          artworkRole="Poster"
+                          title={selected.name}
+                          src={poster?.url ?? selected.coverUrl}
+                          fit={poster?.fit === 'Cover' ? 'Cover' : 'Contain'}
+                        />
+                      </div>
+                      <Text
+                        fw={600}
+                        size="sm"
+                      >
+                        {selected.system?.name ?? selected.platformName}
+                        {selected.releaseDate ? ` · ${selected.releaseDate.slice(0, 4)}` : ''}
+                      </Text>
+                      <Text size="sm">
+                        {selected.isPlayable
+                          ? 'At least one eligible release is complete in this library.'
+                          : 'No eligible release is complete in this library. Check the required files.'}
+                      </Text>
+                      <GameExplanation
+                        targetId={libraryId}
+                        gameId={selected.id}
+                        name={selected.name}
+                      />
+                      <Text
+                        fw={650}
+                        size="xs"
+                        c="dimmed"
+                        tt="uppercase"
+                      >
+                        On shelves
+                      </Text>
+                      {memberships.length ? (
+                        memberships.map((id) => (
+                          <Anchor
+                            key={id}
+                            component="button"
+                            size="sm"
+                            ta="left"
+                            onClick={() => browser.scope(`s:${id}`)}
+                          >
+                            {shelves.data?.collections.find((s) => s.collectionId === id)?.name ??
+                              'View shelf'}
+                          </Anchor>
+                        ))
+                      ) : (
+                        <Text size="sm">No shelf yet</Text>
+                      )}
+                      <Button
+                        component={Link}
+                        to={titleSectionPath(selected.id, 'releases')}
+                        state={titleState}
+                        onClick={(e) => rememberCatalogPosition(returnTo, e)}
+                        id="open-game-releases"
+                        variant="light"
+                      >
+                        View releases
+                      </Button>
+                      <Button
+                        component={Link}
+                        to={titleSectionPath(selected.id)}
+                        state={titleState}
+                        onClick={(e) => rememberCatalogPosition(returnTo, e)}
+                        id="open-game-title"
+                        variant="default"
+                      >
+                        Open title
+                      </Button>
+                    </Stack>
+                  </InspectorPanel>
+                )
+              }
             >
-              {shelves.isError && (
-                <Alert color="orange">
-                  Could not load shelves.{' '}
-                  <Anchor
-                    component="button"
-                    onClick={() => void shelves.refetch()}
-                  >
-                    Retry
-                  </Anchor>
-                </Alert>
-              )}
-              {shelf && (
-                <ShelfHeading
-                  shelf={shelf}
-                  titles={titles}
-                />
-              )}
-              <BrowserFilters browser={browser} />
-              {browser.refreshed && !browser.expired && (
-                <Text
-                  role="status"
-                  size="sm"
-                >
-                  The library changed. Showing fresh results from the first page.
-                </Text>
-              )}
-              <div
-                className={classes.toolbar}
-                ref={toolbarRef}
-                tabIndex={-1}
+              <Stack
+                gap="sm"
+                style={{
+                  '--catalog-toolbar-height': `${toolbar.height}px`,
+                }}
               >
-                <Group
-                  gap="xs"
-                  wrap="nowrap"
-                >
-                  <Text
-                    size="sm"
-                    fw={650}
-                    truncate
-                  >
-                    {scopeLabel}
-                  </Text>
-                  <Text
-                    size="sm"
-                    c="dimmed"
-                    role="status"
-                    className={classes.range}
-                  >
-                    {start && titles.length
-                      ? `${start.toLocaleString()}–${(start + titles.length - 1).toLocaleString()} of `
-                      : ''}
-                    {total?.toLocaleString() ?? (browser.countFailed ? '—' : '…')}
-                  </Text>
-                  {browser.countFailed && (
+                {shelves.isError && (
+                  <Alert color="orange">
+                    Could not load shelves.{' '}
                     <Anchor
                       component="button"
-                      size="xs"
-                      onClick={() => void browser.recount()}
+                      onClick={() => void shelves.refetch()}
                     >
-                      Retry count
+                      Retry
                     </Anchor>
-                  )}
-                </Group>
-                <Group
-                  gap="xs"
-                  wrap="nowrap"
-                >
-                  <NativeSelect
-                    aria-label="Sort games"
-                    size="xs"
-                    value={order}
-                    data={[
-                      ...(filters.collectionId
-                        ? [
-                            {
-                              value: 'Shelf',
-                              label: 'Shelf order',
-                            },
-                          ]
-                        : []),
-                      {
-                        value: 'Name',
-                        label: 'Title A–Z',
-                      },
-                      {
-                        value: 'System',
-                        label: 'System',
-                      },
-                    ]}
-                    onChange={(e) =>
-                      browser.filter({
-                        order: e.currentTarget.value,
-                      })
-                    }
+                  </Alert>
+                )}
+                {shelf && (
+                  <ShelfHeading
+                    shelf={shelf}
+                    titles={titles}
                   />
-                  <GameLayoutControl
-                    view={view}
-                    setView={setView}
-                    label="Game layout"
-                  />
-                  {pagination}
-                </Group>
-              </div>
-              {browser.expired || error ? (
-                <Alert
-                  color="orange"
-                  title={browser.expired ? 'The library changed' : 'Could not load these games'}
-                >
-                  <Group>
-                    <Button
-                      size="xs"
-                      variant="light"
-                      onClick={browser.refresh}
-                    >
-                      Refresh games
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="subtle"
-                      onClick={browser.reset}
-                    >
-                      Reset to all games
-                    </Button>
-                  </Group>
-                </Alert>
-              ) : (
-                <GameResults
-                  library
-                  titles={titles}
-                  view={view}
-                  isLoading={!data}
-                  preview={preview}
-                  hasFilters={hasFilters}
-                  onResetFilters={browser.clear}
-                />
-              )}
-              {(next || previous) && (
-                <Group justify="flex-end">
+                )}
+                <BrowserFilters browser={browser} />
+                {browser.refreshed && !browser.expired && (
                   <Text
+                    role="status"
                     size="sm"
-                    c="dimmed"
                   >
-                    {titles.length} games on this page
+                    The library changed. Showing fresh results from the first page.
                   </Text>
-                  {pagination}
-                </Group>
-              )}
-            </Stack>
-          </InspectorLayout>
+                )}
+                <div
+                  className={classes.toolbar}
+                  ref={toolbarRef}
+                  tabIndex={-1}
+                >
+                  <Group
+                    gap="xs"
+                    wrap="nowrap"
+                  >
+                    <Text
+                      size="sm"
+                      fw={650}
+                      truncate
+                    >
+                      {scopeLabel}
+                    </Text>
+                    <Text
+                      size="sm"
+                      c="dimmed"
+                      role="status"
+                      className={classes.range}
+                    >
+                      {start && titles.length
+                        ? `${start.toLocaleString()}–${(start + titles.length - 1).toLocaleString()} of `
+                        : ''}
+                      {total?.toLocaleString() ?? (browser.countFailed ? '—' : '…')}
+                    </Text>
+                    {browser.countFailed && (
+                      <Anchor
+                        component="button"
+                        size="xs"
+                        onClick={() => void browser.recount()}
+                      >
+                        Retry count
+                      </Anchor>
+                    )}
+                  </Group>
+                  <Group
+                    gap="xs"
+                    wrap="nowrap"
+                  >
+                    <NativeSelect
+                      aria-label="Sort games"
+                      size="xs"
+                      value={order}
+                      data={[
+                        ...(filters.collectionId
+                          ? [
+                              {
+                                value: 'Shelf',
+                                label: 'Shelf order',
+                              },
+                            ]
+                          : []),
+                        {
+                          value: 'Name',
+                          label: 'Title A–Z',
+                        },
+                        {
+                          value: 'System',
+                          label: 'System',
+                        },
+                      ]}
+                      onChange={(e) =>
+                        browser.filter({
+                          order: e.currentTarget.value,
+                        })
+                      }
+                    />
+                    <GameLayoutControl
+                      view={view}
+                      setView={setView}
+                      label="Game layout"
+                    />
+                    {pagination}
+                  </Group>
+                </div>
+                {browser.expired || error ? (
+                  <Alert
+                    color="orange"
+                    title={browser.expired ? 'The library changed' : 'Could not load these games'}
+                  >
+                    <Group>
+                      <Button
+                        size="xs"
+                        variant="light"
+                        onClick={browser.refresh}
+                      >
+                        Refresh games
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="subtle"
+                        onClick={browser.reset}
+                      >
+                        Reset to all games
+                      </Button>
+                    </Group>
+                  </Alert>
+                ) : (
+                  <GameResults
+                    library
+                    titles={titles}
+                    view={view}
+                    isLoading={!data}
+                    preview={preview}
+                    hasFilters={hasFilters}
+                    onResetFilters={browser.clear}
+                  />
+                )}
+                {(next || previous) && (
+                  <Group justify="flex-end">
+                    <Text
+                      size="sm"
+                      c="dimmed"
+                    >
+                      {titles.length} games on this page
+                    </Text>
+                    {pagination}
+                  </Group>
+                )}
+              </Stack>
+            </InspectorLayout>
+          </div>
         </div>
-      </div>
+      )}
     </div>
+  );
+}
+
+function UnpublishedGames({ libraryId }: { libraryId: string }) {
+  const setup = useLibrarySetup(libraryId);
+  if (setup.isPending) return <Skeleton h={260} />;
+  if (!setup.data?.configuration || setup.isError)
+    return (
+      <Alert
+        color="orange"
+        title="Could not load the draft"
+      >
+        <Button
+          variant="subtle"
+          onClick={() => void setup.refetch()}
+        >
+          Retry
+        </Button>
+      </Alert>
+    );
+  return (
+    <DraftResults
+      library={setup.data}
+      configuration={setup.data.configuration}
+      browse
+    />
   );
 }

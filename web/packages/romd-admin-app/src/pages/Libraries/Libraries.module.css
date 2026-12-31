@@ -16,7 +16,19 @@
 .sectionHeading { composes: sectionHeading from "../../components/Workspace/Workspace.module.css"; }
 .stat { font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: 0; }
 .overviewStat { min-width: 0; padding: 0 0 18px; border-bottom: 1px solid var(--mantine-color-default-border); }
+.libraryHeader { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: var(--mantine-spacing-md); margin-block-end: var(--mantine-spacing-xl); }
+.libraryTitle { display: flex; flex-wrap: wrap; gap: var(--mantine-spacing-sm); align-items: center; justify-content: space-between; }
 .tabs { composes: tabs from "../../components/Workspace/Workspace.module.css"; }
+.libraryHeader .tabs { margin: 0; }
+.tabsList .previewTab { margin-inline-start: auto; }
+@media (max-width: 40em) {
+  .libraryTitle > :last-child { width: 100%; }
+  .libraryTitle > :last-child > * { flex: 1; padding-inline: 8px; }
+  .libraryHeader .tabsList { gap: 4px; justify-content: space-between; }
+  .libraryHeader .tab { font-size: var(--mantine-font-size-xs); padding-inline: 2px; }
+  .tabsList .previewTab { margin-inline-start: 0; }
+  .previewTab svg { display: none; }
+}
 .tabsList { composes: tabsList from "../../components/Workspace/Workspace.module.css"; }
 .tab { composes: tab from "../../components/Workspace/Workspace.module.css"; }
 .shelf { border: 1px solid var(--mantine-color-default-border); border-radius: 14px; padding: 20px; background: var(--mantine-color-default); }
@@ -28,6 +40,17 @@
 .gamesWorkspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
 .resultsPanel { min-width: 0; padding: 26px; border: 1px solid var(--mantine-color-default-border); border-radius: 16px; background: var(--mantine-color-default); }
 .changeSummary { background: var(--mantine-primary-color-light); border-radius: 12px; padding: 18px; }
+.draftCounts > * + *::before { content: "·"; margin-inline-end: var(--mantine-spacing-sm); color: var(--mantine-color-dimmed); }
+.draftFilters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 28%); gap: var(--mantine-spacing-md); }
+.draftGame { display:grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items:center; gap: 16px; padding-block:12px; border-bottom:1px solid var(--mantine-color-default-border); }
+.draftGame > div a { color:inherit; text-decoration:none; font-weight:600; overflow-wrap:anywhere; }
+.draftGame > div a:hover { text-decoration:underline; }
+@media (max-width:46em) {
+  .draftFilters { grid-template-columns: 1fr; }
+  .draftGame { grid-template-columns:auto minmax(0,1fr); gap:4px 12px; }
+  .draftGame > :first-child { grid-row:span 3; }
+  .draftGame > :last-child { justify-self:start; padding-inline:0; }
+}
 .evaluationList { list-style: none; margin: 0; padding: 0; }
 .evaluationRow { display: flex; gap: 14px; padding: 18px 0; border-bottom: 1px solid var(--mantine-color-default-border); }
 .evaluationCover { width: 56px; height: 76px; border-radius: 6px; }

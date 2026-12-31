@@ -185,6 +185,96 @@ beforeEach(() => {
     },
   });
 });
+it('keeps an unpublished library in the searchable Games workspace until Preview is chosen', async () => {
+  api.browseLibraryTitles.mockResolvedValue({
+    data: {
+      ...result().data,
+      publishedAt: null,
+      titles: {
+        items: [],
+        hasNextPage: false,
+      },
+    },
+  });
+  api.getLibrarySetup.mockResolvedValue({
+    data: {
+      id: 'home',
+      name: 'Household',
+      revision: 'draft-1',
+      configuration: {
+        titleSelectionMode: 'Builder',
+      },
+    },
+  });
+  api.listCollections.mockResolvedValue({
+    data: {
+      items: [],
+    },
+  });
+  api.previewLibraryConfiguration.mockResolvedValue({
+    data: {
+      setupRevision: 'draft-1',
+      evaluatedAt: '2026-12-01T10:00:00Z',
+      visibleOwnedCount: 30000,
+      matchingCount: 30000,
+      playableCount: 234,
+      page: {
+        items: [
+          {
+            id: 'one',
+            name: 'Solar Sprint',
+            platformName: 'SNES',
+            isEligible: true,
+            isPlayable: true,
+          },
+        ],
+        nextCursor: 'next',
+      },
+    },
+  });
+  open('&tab=browse');
+  expect(
+    await screen.findByRole('link', {
+      name: 'Solar Sprint',
+    }),
+  ).toHaveAttribute('href', '/titles/one');
+  expect(
+    screen.getByRole('tab', {
+      name: 'Games',
+      selected: true,
+    }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('tab', {
+      name: 'Preview',
+      selected: false,
+    }),
+  ).toBeVisible();
+  expect(screen.queryByLabelText('Preview mode')).toBeNull();
+  expect(
+    screen.getByRole('button', {
+      name: 'Next games',
+    }),
+  ).toBeEnabled();
+  fireEvent.change(screen.getByLabelText('Search games'), {
+    target: {
+      value: 'Solar',
+    },
+  });
+  await waitFor(() =>
+    expect(api.previewLibraryConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          query: 'Solar',
+          limit: 24,
+          view: 'matching',
+          useSavedChoices: true,
+        }),
+      }),
+    ),
+  );
+});
+
 it('shows the first Live page before counts and keeps directory filters separate from game search', async () => {
   const count = Promise.withResolvers<unknown>();
   api.countLibraryTitles.mockReturnValue(count.promise);

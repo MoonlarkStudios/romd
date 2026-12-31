@@ -1,4 +1,5 @@
 import { Tabs } from '@mantine/core';
+import { IconEye } from '@tabler/icons-react';
 import { rememberCatalogPosition } from '../Catalog/catalogNavigation';
 import classes from './Libraries.module.css';
 
@@ -19,6 +20,10 @@ const destinations = [
     'overview',
     'Settings',
   ],
+  [
+    'preview',
+    'Preview',
+  ],
 ];
 
 export function LibrarySections({
@@ -38,8 +43,7 @@ export function LibrarySections({
     'collections',
     'exceptions',
   ].includes(active);
-  // Preview is a separate action. An unmatched tab value would take every destination out of the keyboard order.
-  const selected = editing ? 'sources' : active === 'preview' ? null : active;
+  const selected = editing ? 'sources' : active;
   const choose = (tab: string | null) => {
     if (tab && tab !== active) onChange(tab);
   };
@@ -59,6 +63,8 @@ export function LibrarySections({
           <Tabs.Tab
             key={key}
             value={key}
+            className={key === 'preview' ? classes.previewTab : undefined}
+            leftSection={key === 'preview' ? <IconEye size={16} /> : undefined}
             id={`library-section-${key}`}
             onClick={(event) => {
               if (returnTo && active !== key) rememberCatalogPosition(returnTo, event);

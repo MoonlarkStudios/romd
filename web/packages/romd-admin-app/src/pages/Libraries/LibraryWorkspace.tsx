@@ -10,15 +10,12 @@ import {
   Skeleton,
   Stack,
   Text,
-  Title,
 } from '@mantine/core';
 import type { ExportLibraryRequest } from '@romd/admin-api-client';
 import {
   IconArrowLeft,
   IconDots,
   IconDownload,
-  IconEye,
-  IconRefresh,
   IconSettings,
   IconTrash,
 } from '@tabler/icons-react';
@@ -59,9 +56,9 @@ import { DraftHealth } from './DraftHealth';
 import { previewGameFacts } from './GameVisibility';
 import classes from './Libraries.module.css';
 import { LibraryBrowser } from './LibraryBrowser';
-import { LibraryCollections } from './LibraryCollections';
 import { LibraryDiagnostics } from './LibraryDiagnostics';
 import { LibraryExceptions } from './LibraryExceptions';
+import { LibraryHeader } from './LibraryHeader';
 import { LibraryPeople } from './LibraryPeople';
 import { LibraryPicks } from './LibraryPicks';
 import { LibraryPublicationProgress, LibraryPublishDialog } from './LibraryPublishDialog';
@@ -73,7 +70,6 @@ import { libraryDirectory } from './libraryNavigation';
 import { awaitsFirstPublication, needsLibraryRefresh, publicationStatus } from './libraryRefresh';
 
 const tabs = [
-  'collections',
   'access',
   'preview',
   'overview',
@@ -109,6 +105,7 @@ export function LibraryWorkspace() {
       ) : direct &&
         [
           'sources',
+          'collections',
           'limits',
           'games',
         ].includes(params.get('tab') ?? '') ? (
@@ -259,7 +256,18 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
     const next = new URLSearchParams(params);
     next.set('tab', tab);
     next.delete('placements');
-    if (tab === 'browse' || tab === 'sources' || tab === 'limits') {
+    if (tab === 'preview') {
+      for (const key of [
+        'mode',
+        'section',
+        'filter',
+        'search',
+        'shelf',
+        'reason',
+      ])
+        next.delete(key);
+    }
+    if (tab === 'browse' || tab === 'sources' || tab === 'collections' || tab === 'limits') {
       next.delete('inspect');
       next.delete('review');
     }
@@ -319,81 +327,50 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
         if (trigger?.id) returnFocus.current.set(key, trigger.id);
       }}
     >
-      <Group gap="md">
-        <Button
-          component={Link}
-          to={collectionReturn ?? librariesPath}
-          variant="subtle"
-          color="gray"
-          leftSection={<IconArrowLeft size={15} />}
-          px={0}
-        >
-          {collectionReturn
-            ? 'Back to collection preview'
-            : inspect
-              ? 'Choose another library'
-              : directoryStatus || search
-                ? 'Back to libraries'
-                : 'All libraries'}
-        </Button>
-        {origin && (
-          <Button
-            component={Link}
-            to={origin}
-            variant="subtle"
-            size="compact-sm"
-          >
-            {originLabel}
-          </Button>
-        )}
-      </Group>
-      <div className={classes.hero}>
-        <Group
-          justify="space-between"
-          align="flex-start"
-        >
-          <Stack gap="sm">
-            <Group>
-              {library.isDefault && (
-                <Badge
-                  color="gray"
-                  size="sm"
-                >
-                  Default
-                </Badge>
-              )}
-            </Group>
-            <Group gap="xs">
-              <Title
-                order={1}
-                className={classes.heading}
-              >
-                {library.name}
-              </Title>
-              <CurationHelp concept="Libraries" />
-            </Group>
-          </Stack>
-          <Group>
+      <LibraryHeader
+        name={library.name}
+        status={status}
+        back={
+          <Group gap="md">
             <Button
-              {...workspaceActionProps}
-              variant={needsLibraryRefresh(library) ? 'filled' : 'light'}
-              leftSection={<IconRefresh size={17} />}
-              loading={refreshing}
-              disabled={!!publishBlockedReason}
-              onClick={() => setReviewing(true)}
+              component={Link}
+              to={collectionReturn ?? librariesPath}
+              variant="subtle"
+              color="gray"
+              leftSection={<IconArrowLeft size={15} />}
+              px={0}
             >
-              {refreshing ? 'Publishing library…' : 'Review & publish'}
+              {collectionReturn
+                ? 'Back to collection preview'
+                : inspect
+                  ? 'Choose another library'
+                  : directoryStatus || search
+                    ? 'Back to libraries'
+                    : 'All libraries'}
             </Button>
-            {active !== 'preview' && (
+            {origin && (
               <Button
-                variant="light"
-                {...workspaceActionProps}
-                leftSection={<IconEye size={17} />}
-                onClick={() => go('preview')}
+                component={Link}
+                to={origin}
+                variant="subtle"
+                size="compact-sm"
               >
-                Preview
+                {originLabel}
               </Button>
             )}
+          </Group>
+        }
+        extras={
+          <Group gap="xs">
+            {library.isDefault && (
+              <Badge
+                color="gray"
+                size="sm"
+              >
+                Default
+              </Badge>
+            )}
+            <CurationHelp concept="Libraries" />
             <Menu position="bottom-end">
               <Menu.Target>
                 <Button
@@ -437,8 +414,24 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
               </Menu.Dropdown>
             </Menu>
           </Group>
-        </Group>
-      </div>
+        }
+        actions={
+          <Button
+            {...workspaceActionProps}
+            variant={needsLibraryRefresh(library) ? 'filled' : 'light'}
+            loading={refreshing}
+            disabled={!!publishBlockedReason}
+            onClick={() => setReviewing(true)}
+          >
+            {refreshing ? 'Publishing library…' : 'Review & publish'}
+          </Button>
+        }
+      >
+        <LibrarySections
+          active={active}
+          onChange={go}
+        />
+      </LibraryHeader>
       <Modal
         opened={exportOpen}
         onClose={() => setExportOpen(false)}
@@ -536,17 +529,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           {library.configurationError ?? 'Review and save the library rules to restore access.'}
         </Alert>
       )}
-      {library.configurationState === 'Valid' && !refreshing && status && (
-        <Alert
-          color="yellow"
-          mb="lg"
-          title={status}
-        >
-          {!library.lastMaterializedAt
-            ? 'Review the games in this draft, then publish it to make them available to its audience.'
-            : 'Your audience keeps the published library until these changes are published.'}
-        </Alert>
-      )}
       <LibraryPublicationProgress attempt={displayedAttempt} />
       {library.starterSetupComplete &&
         library.lastMaterializedAt &&
@@ -565,14 +547,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           }}
         />
       )}
-      <LibrarySections
-        active={
-          active === 'preview' && !library.lastMaterializedAt && params.get('section') === 'games'
-            ? 'browse'
-            : active
-        }
-        onChange={go}
-      />
       {active === 'overview' && (
         <Stack gap="xl">
           <SimpleGrid
@@ -636,7 +610,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 mt="md"
                 onClick={() => go('collections')}
               >
-                Arrange shelves
+                Edit shelves
               </Button>
             </div>
             <div className={classes.overviewStat}>
@@ -687,36 +661,20 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 ? `Published ${new Date(library.lastMaterializedAt).toLocaleString()}`
                 : 'This draft has never been published.'}
             </Text>
-            {(refreshing || status) && (
-              <Badge color={library.configurationState !== 'Valid' ? 'red' : 'yellow'}>
-                {refreshing ? 'Publishing' : status}
-              </Badge>
-            )}
+            {refreshing && <Badge>Publishing</Badge>}
           </Group>
         </Stack>
-      )}
-      {active === 'collections' && (
-        <LibraryCollections
-          libraryName={library.name}
-          libraryId={libraryId}
-          sourceIds={Array.from(
-            new Set([
-              ...(library.configuration?.sourceCollectionIds ?? []),
-              ...(library.configuration?.bundles?.flatMap((bundle) =>
-                bundle.collectionIds.filter((id) => !bundle.skippedCollectionIds?.includes(id)),
-              ) ?? []),
-            ]),
-          )}
-        />
       )}
       {active === 'access' && <LibraryPeople library={library} />}
       {active === 'preview' && (
         <Stack gap="lg">
-          <LibraryDiagnostics
-            key={`${inspect}:${inspectionAttempt}`}
-            libraryId={libraryId}
-            published={!!library.lastMaterializedAt}
-          />
+          {inspect && (
+            <LibraryDiagnostics
+              key={`${inspect}:${inspectionAttempt}`}
+              libraryId={libraryId}
+              published={!!library.lastMaterializedAt}
+            />
+          )}
           <AudiencePreview
             libraryId={libraryId}
             defaultMode={needsLibraryRefresh(library) ? 'Draft' : 'Live'}
@@ -741,6 +699,13 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
               });
             }}
           />
+          {!inspect && (
+            <LibraryDiagnostics
+              key={`${inspect}:${inspectionAttempt}`}
+              libraryId={libraryId}
+              published={!!library.lastMaterializedAt}
+            />
+          )}
         </Stack>
       )}
       <Modal

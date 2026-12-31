@@ -4,9 +4,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { defaultLibraryConfiguration } from '../../pages/Libraries/libraryOptions';
 import { server } from '../../test/msw/server';
-import { useSetLibraryAttachments } from './useLibraryExperience';
-import { invalidateLibraryPreviews } from './useLibraryManagement';
+import { invalidateLibraryPreviews, useUpdateLibrary } from './useLibraryManagement';
 import {
   cachedDraftObservation,
   useLibraryPreviewRails,
@@ -358,6 +358,7 @@ it.each([
     ),
     http.put('*/api/libraries/:libraryId/setup', () =>
       HttpResponse.json({
+        id: 'essentials',
         revision: 'D2',
       }),
     ),
@@ -366,7 +367,7 @@ it.each([
   const { result } = renderHook(
     () => ({
       info: useLibraryPreviewStats('essentials'),
-      save: useSetLibraryAttachments('essentials'),
+      save: useUpdateLibrary(),
     }),
     {
       wrapper,
@@ -380,7 +381,21 @@ it.each([
   } else {
     act(() =>
       result.current.save.mutate({
-        append: 'B',
+        libraryId: 'essentials',
+        revision: 'D1',
+        request: {
+          name: 'Essentials',
+          isDefault: false,
+          configuration: {
+            ...defaultLibraryConfiguration,
+            shelves: [
+              {
+                collectionId: 'B',
+                isFeatured: false,
+              },
+            ],
+          },
+        },
       }),
     );
   }

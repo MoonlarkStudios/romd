@@ -13,6 +13,7 @@ import { useDraftGuard } from '../../components/Administration/DraftGuard';
 import { useCollections } from '../../hooks/api/useCollectionManagement';
 import { BundlePicker } from './BundlePicker';
 import classes from './BundlePicker.module.css';
+import { InlineShelves } from './InlineShelves';
 import workspace from './Libraries.module.css';
 import type { LibraryFormState } from './libraryForm';
 import { SourceCards } from './SourceCards';
@@ -42,8 +43,10 @@ export function CollectionSources({
   onChange,
   onTab,
   eligible,
+  disabled = false,
 }: {
   library: Library;
+  disabled?: boolean;
   form: LibraryFormState;
   onChange: (next: LibraryFormState) => void;
   onTab: (tab: string) => void;
@@ -83,129 +86,152 @@ export function CollectionSources({
     }
   };
   return (
-    <Stack gap="lg">
-      <Stack gap="sm">
-        <Group justify="space-between">
-          <Title
-            order={2}
-            className={workspace.sectionHeading}
-          >
-            Collections
-          </Title>
-          <Button
-            leftSection={<IconPlus size={16} />}
-            size="sm"
-            disabled={!query.data}
-            aria-label={count ? 'Add collections and bundles' : 'Add collections…'}
-            onClick={() => toggle(true)}
-          >
-            {count ? 'Add…' : 'Add collections…'}
-          </Button>
-        </Group>
-        {query.isError ? (
-          <Alert color="orange">
-            Could not load collections.{' '}
-            <Button
-              variant="subtle"
-              onClick={() => void query.refetch()}
+    <div className={classes.workbench}>
+      <div className={classes.composition}>
+        <Stack
+          gap="sm"
+          className={classes.collections}
+        >
+          <Group justify="space-between">
+            <Title
+              order={2}
+              className={workspace.sectionHeading}
             >
-              Retry
-            </Button>
-          </Alert>
-        ) : query.isPending ? (
-          <Loader
-            size="sm"
-            aria-label="Loading collections"
-          />
-        ) : count ? (
-          <SourceCards
-            byId={byId}
-            library={library}
-            form={form}
-            onChange={onChange}
-            eligible={eligible}
-          />
-        ) : (
-          <Text
-            c="dimmed"
-            size="sm"
-          >
-            Start with a collection or bundle. Overlapping games count once.
-          </Text>
-        )}
-        {(open || requestedPicker) && query.data && (
-          <BundlePicker
-            byId={byId}
-            form={form}
-            library={library}
-            initialCollectionId={requested}
-            onClose={close}
-            onAdd={(next) => {
-              close();
-              onChange(next);
-            }}
-          />
-        )}
-        {(count > 0 || form.shelves.length > 0) && (
-          <Group justify="flex-end">
-            <Button
-              variant="subtle"
-              size="compact-sm"
-              leftSection={<IconBooks size={16} />}
-              onClick={() => onTab('collections')}
-            >
-              Arrange shelves
-            </Button>
-          </Group>
-        )}
-      </Stack>
-      <div className={classes.list}>
-        {[
-          {
-            tab: 'limits',
-            label: 'Audience limits',
-            description: limitsSummary(form),
-            icon: IconAdjustmentsHorizontal,
-          },
-          {
-            tab: 'exceptions',
-            label: 'Exceptions',
-            description:
-              library.handpickedCount || library.excludedCount
-                ? `${(library.handpickedCount ?? 0).toLocaleString()} allowed · ${(library.excludedCount ?? 0).toLocaleString()} excluded`
-                : 'Allow or exclude individual games',
-            icon: IconListCheck,
-          },
-        ].map(({ tab, label, description, icon: Icon }) => (
-          <UnstyledButton
-            className={classes.link + ' ' + classes.row}
-            key={tab}
-            onClick={() => onTab(tab)}
-          >
-            <Icon
-              size={20}
-              className={classes.icon}
-            />
-            <span className={classes.description}>
-              <Text
-                component="span"
-                fw={600}
+              Collections
+            </Title>
+            <Group gap="xs">
+              {(count > 3 || form.bundles.length > 0) && (
+                <Button
+                  variant="subtle"
+                  className={classes.jump}
+                  size="compact-sm"
+                  leftSection={<IconBooks size={16} />}
+                  onClick={() => {
+                    const panel = document.getElementById('library-shelves');
+                    panel?.focus({
+                      preventScroll: true,
+                    });
+                    panel?.scrollIntoView?.({
+                      block: 'start',
+                    });
+                  }}
+                >
+                  Shelves
+                </Button>
+              )}
+              <Button
+                leftSection={<IconPlus size={16} />}
                 size="sm"
+                disabled={!query.data}
+                aria-label={count ? 'Add collections and bundles' : 'Add collections…'}
+                onClick={() => toggle(true)}
               >
-                {label}
-              </Text>
-              <Text
-                component="span"
-                c="dimmed"
-                size="xs"
+                Add<span className={classes.addLabel}>&nbsp;collections</span>
+              </Button>
+            </Group>
+          </Group>
+          {query.isError ? (
+            <Alert color="orange">
+              Could not load collections.{' '}
+              <Button
+                variant="subtle"
+                onClick={() => void query.refetch()}
               >
-                {description}
-              </Text>
-            </span>
-            <IconChevronRight size={17} />
-          </UnstyledButton>
-        ))}
+                Retry
+              </Button>
+            </Alert>
+          ) : query.isPending ? (
+            <Loader
+              size="sm"
+              aria-label="Loading collections"
+            />
+          ) : count ? (
+            <SourceCards
+              byId={byId}
+              library={library}
+              form={form}
+              onChange={onChange}
+              eligible={eligible}
+            />
+          ) : (
+            <Text
+              className={classes.placeholder}
+              c="dimmed"
+              size="sm"
+            >
+              Start with a collection or bundle. Overlapping games count once.
+            </Text>
+          )}
+          {(open || requestedPicker) && query.data && (
+            <BundlePicker
+              byId={byId}
+              form={form}
+              library={library}
+              initialCollectionId={requested}
+              onClose={close}
+              onAdd={(next) => {
+                close();
+                onChange(next);
+              }}
+            />
+          )}
+        </Stack>
+        <InlineShelves
+          libraryId={library.id}
+          form={form}
+          byId={byId}
+          eligible={eligible}
+          disabled={disabled || !query.data}
+          onChange={onChange}
+        />
+        <div className={`${classes.list} ${classes.preferences}`}>
+          {[
+            {
+              tab: 'limits',
+              label: 'Audience limits',
+              description: limitsSummary(form),
+              icon: IconAdjustmentsHorizontal,
+            },
+            {
+              tab: 'exceptions',
+              label: 'Exceptions',
+              description:
+                library.handpickedCount || library.excludedCount
+                  ? `${(library.handpickedCount ?? 0).toLocaleString()} allowed · ${(library.excludedCount ?? 0).toLocaleString()} excluded`
+                  : 'Allow or exclude individual games',
+              icon: IconListCheck,
+            },
+          ].map(({ tab, label, description, icon: Icon }) => (
+            <UnstyledButton
+              className={classes.link + ' ' + classes.row}
+              key={tab}
+              onClick={() => onTab(tab)}
+            >
+              <Icon
+                size={20}
+                className={classes.icon}
+              />
+              <span className={classes.description}>
+                <Text
+                  component="span"
+                  fw={600}
+                  size="sm"
+                >
+                  {label}
+                </Text>
+                <Text
+                  component="span"
+                  c="dimmed"
+                  size="xs"
+                >
+                  {description}
+                </Text>
+              </span>
+              <IconChevronRight size={17} />
+            </UnstyledButton>
+          ))}
+        </div>
       </div>
-    </Stack>
+    </div>
   );
 }
