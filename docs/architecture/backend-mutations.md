@@ -182,6 +182,16 @@ level in library ID order before reading the next. Additions preserve
 any pending removal flag. Removals and substitutions set it. No trigger
 writes published projections or schedules a publication.
 
+When a builder selection includes a collection source, the review resolves
+followed filters against the full catalog and applies library limits only to
+the draft projection. The receipt binds the intended source and the observed
+membership, rules, pins and behavior. Reuse locks the chosen collection with
+the existing sources before taking the library graph lock and rechecking the
+receipt. Creation flushes the new row for its ID, then writes membership,
+rules, any Smart observation, the draft link and local picks in one transaction.
+A failed link rolls back the new row. Replaying a completed request fails the
+draft revision check. This path writes no placement or published projection.
+
 Smart refreshes use the same collection lock. Each transaction stages the
 entire membership change before activating the new catalog observation.
 A title merge preserves a pin from either duplicate and carries exceptions

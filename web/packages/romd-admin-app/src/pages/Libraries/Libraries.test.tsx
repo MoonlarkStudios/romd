@@ -497,6 +497,11 @@ describe('Library sources and audience limits', () => {
       }),
     );
     expect(screen.getByLabelText('Display Couch Co-op')).toBeDisabled();
+    expect(
+      screen.getByRole('button', {
+        name: 'Create collection',
+      }),
+    ).toBeDisabled();
     await user.click(
       screen.getByRole('tab', {
         name: 'Audience limits',

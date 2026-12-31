@@ -6,8 +6,10 @@ A collection can supply games to a library, appear as a shelf or do both.
 Shelf edits appear immediately for games the audience can already access.
 Changes to library access take effect when you publish the library.
 
-Editable collections start **Curated**. Existing lists stay Curated until you
-choose to automate them. Start with handpicks,
+Collections created in the directory start **Curated**. You can also
+[create a collection from a library](library-audience-workspace.md#create-a-collection-in-a-library)
+and choose **Smart** or **Curated** during setup. Existing Curated lists stay
+Curated until you choose to automate them. Start with handpicks,
 rules or both. Catalog changes become suggestions. The directory shows
 how many games are arriving and leaving, even when the total stays the
 same. Choose those counts to open **Pending updates** in **Selection**.

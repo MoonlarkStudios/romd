@@ -24,12 +24,16 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { GameCover } from '../../components/GameCover';
+import { hasDifferences, SourceReview } from './InlineSource';
 import classes from './LibraryPicks.module.css';
 import { exclusionReasons } from './libraryEvaluation';
 import { ruleLabel } from './SelectionRules';
 import { type LibraryPicksState, pickLimit, previewSelection } from './useLibraryPicks';
 
 const choiceLabel: Record<string, string> = {
+  Source: 'Collection',
+  SourceAndPick: 'Both',
+  SourceAndRelease: 'Release pick',
   Exclude: 'Exclude here',
   ExcludePick: 'Exclude & remove pick',
   ClearExclusion: 'Clear exclusion',
@@ -59,6 +63,10 @@ function summary(
   addCount = browser.addCount,
   removeCount = browser.removeCount,
 ) {
+  if (browser.source && addCount !== undefined)
+    return browser.localAddCount
+      ? `${addCount.toLocaleString()} in filters · ${browser.localAddCount.toLocaleString()} local`
+      : `${addCount.toLocaleString()} selected · ${browser.reuse ? 'Compare' : browser.source.behavior}`;
   if (browser.choices.size) {
     const count = browser.choices.size + browser.pins.length + browser.changes.length;
     return count === 1 ? '1 change' : `${count.toLocaleString()} changes`;
@@ -242,7 +250,7 @@ function Review({
       cursor,
       reviewAttempt,
     ],
-    enabled: !!selection && !stale,
+    enabled: !!selection && browser.sourceReady && !stale,
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
@@ -261,6 +269,8 @@ function Review({
   });
   const data = preview.data;
   const key = data?.reviewKey;
+  const [acceptedSource, setAcceptedSource] = useState<string>();
+  const confirmSource = !!data?.source && hasDifferences(data.source);
   const activating = browser.behavior === 'Smart';
   const holding = browser.behavior === 'Curated';
   const automatic = activating || (browser.smart && !holding);
@@ -306,11 +316,12 @@ function Review({
   function retry() {
     filter({});
     save.reset();
+    setAcceptedSource(undefined);
     setReviewAttempt((n) => n + 1);
   }
   return (
     <Stack gap="sm">
-      {!browser.behavior && (
+      {!browser.behavior && !browser.source && (
         <Group
           justify="space-between"
           gap="xs"
@@ -331,7 +342,14 @@ function Review({
           )}
         </Group>
       )}
-      {activating ? (
+      {browser.source ? (
+        data?.source && (
+          <SourceReview
+            browser={browser}
+            source={data.source}
+          />
+        )
+      ) : activating ? (
         <Alert
           color="teal"
           title="Update games automatically"
@@ -357,10 +375,12 @@ function Review({
             ? browser.updating
               ? 'Surviving games keep their order. Arrivals append by title. Shared shelves change on save. Access changes on publication.'
               : 'New games append in title order. Shelves update now for games already accessible. Access changes need publication.'
-            : 'Audience limits still apply. Live access stays the same until you publish.'}
+            : browser.creating
+              ? 'These picks will stay in this library. To create a collection, keep browsing and choose Keep updated on a filter.'
+              : 'Audience limits still apply. Live access stays the same until you publish.'}
         </Text>
       )}
-      {rulesChanged && (
+      {rulesChanged && !browser.source && (
         <div className={classes.ruleReview}>
           <Group gap={6}>
             <IconRefresh size={16} />
@@ -516,59 +536,59 @@ function Review({
           {data && !browser.behavior && !total && (
             <Text size="xs">No current games will change.</Text>
           )}
-          {browser.updating && browser.exceptions.length > 0 && (
-            <details>
-              <summary>{browser.exceptions.length.toLocaleString()} skipped in this review</summary>
-              {browser.exceptions.slice(skipStart, skipStart + 8).map((game) => (
-                <Group
-                  key={game.id}
-                  gap="xs"
-                  justify="space-between"
-                >
-                  <Text size="xs">{game.name}</Text>
-                  <Button
-                    variant="subtle"
-                    size="compact-xs"
-                    disabled={saving || stale}
-                    onClick={() => {
-                      filter({});
-                      browser.restore(game.id);
-                    }}
-                  >
-                    Undo skip
-                  </Button>
-                </Group>
-              ))}
-              {browser.exceptions.length > 8 && (
-                <Group
-                  gap="xs"
-                  mt="xs"
-                >
-                  <Button
-                    size="compact-xs"
-                    variant="subtle"
-                    disabled={!skipStart}
-                    onClick={() => setSkipPage(skipStart / 8 - 1)}
-                  >
-                    Previous skips
-                  </Button>
-                  <Text size="xs">
-                    {skipStart + 1}–{Math.min(browser.exceptions.length, skipStart + 8)} of{' '}
-                    {browser.exceptions.length}
-                  </Text>
-                  <Button
-                    size="compact-xs"
-                    variant="subtle"
-                    disabled={skipStart + 8 >= browser.exceptions.length}
-                    onClick={() => setSkipPage(skipStart / 8 + 1)}
-                  >
-                    Next skips
-                  </Button>
-                </Group>
-              )}
-            </details>
-          )}
         </div>
+      )}
+      {(browser.updating || browser.source) && browser.exceptions.length > 0 && (
+        <details>
+          <summary>{browser.exceptions.length.toLocaleString()} skipped in this review</summary>
+          {browser.exceptions.slice(skipStart, skipStart + 8).map((game) => (
+            <Group
+              key={game.id}
+              gap="xs"
+              justify="space-between"
+            >
+              <Text size="xs">{game.name}</Text>
+              <Button
+                variant="subtle"
+                size="compact-xs"
+                disabled={saving || stale}
+                onClick={() => {
+                  filter({});
+                  browser.restore(game.id);
+                }}
+              >
+                Undo skip
+              </Button>
+            </Group>
+          ))}
+          {browser.exceptions.length > 8 && (
+            <Group
+              gap="xs"
+              mt="xs"
+            >
+              <Button
+                size="compact-xs"
+                variant="subtle"
+                disabled={!skipStart}
+                onClick={() => setSkipPage(skipStart / 8 - 1)}
+              >
+                Previous skips
+              </Button>
+              <Text size="xs">
+                {skipStart + 1}–{Math.min(browser.exceptions.length, skipStart + 8)} of{' '}
+                {browser.exceptions.length}
+              </Text>
+              <Button
+                size="compact-xs"
+                variant="subtle"
+                disabled={skipStart + 8 >= browser.exceptions.length}
+                onClick={() => setSkipPage(skipStart / 8 + 1)}
+              >
+                Next skips
+              </Button>
+            </Group>
+          )}
+        </details>
       )}
       {preview.isFetching && (
         <Stack gap="xs">
@@ -588,6 +608,16 @@ function Review({
             <Alert color="orange">
               This will leave the collection empty. Pin any games you want to keep before saving.
             </Alert>
+          )}
+          {confirmSource && (
+            <Checkbox
+              label="Link the existing collection with these differences"
+              checked={!!key && acceptedSource === key}
+              disabled={saving}
+              onChange={(e) =>
+                setAcceptedSource(e.currentTarget.checked ? (key ?? undefined) : undefined)
+              }
+            />
           )}
           {confirmShelves && (
             <Checkbox
@@ -707,6 +737,8 @@ function Review({
                         : item.matched
                           ? ' · Arriving'
                           : '')}
+                    {item.ruleAction === 'SourceAndPick' && ' · Collection and local pick'}
+                    {item.ruleAction === 'SourceAndRelease' && ' · Keep through collection'}
                     {item.reason ? ` · ${labels[item.reason] ?? item.reason}` : ''}
                   </Text>
                 </div>
@@ -739,51 +771,61 @@ function Review({
                       }
                       variant="light"
                     >
-                      {choiceLabel[item.ruleAction ?? ''] ??
-                        (item.ruleAction === 'Pin'
-                          ? 'Pin'
-                          : item.ruleAction === 'Restore'
-                            ? 'Restore'
-                            : item.ruleAction === 'Skip'
-                              ? 'Skip'
-                              : item.removing
-                                ? 'Remove'
-                                : item.ruleAction === 'Automatic'
-                                  ? 'Follow'
-                                  : 'Add')}
+                      {browser.source && !item.ruleAction && !item.removing
+                        ? 'Local pick'
+                        : (choiceLabel[item.ruleAction ?? ''] ??
+                          (item.ruleAction === 'Pin'
+                            ? 'Pin'
+                            : item.ruleAction === 'Restore'
+                              ? 'Restore'
+                              : item.ruleAction === 'Skip'
+                                ? 'Skip'
+                                : item.removing
+                                  ? 'Remove'
+                                  : item.ruleAction === 'Automatic'
+                                    ? 'Follow'
+                                    : 'Add'))}
                     </Badge>
-                    <Tooltip
-                      label={
-                        item.ruleAction === 'Leaving'
-                          ? 'Keep as a pinned game'
-                          : item.matched
-                            ? 'Skip this game'
-                            : 'Undo'
-                      }
-                    >
-                      <ActionIcon
-                        variant="subtle"
-                        color="gray"
-                        disabled={
-                          saving ||
-                          stale ||
-                          (item.matched && browser.exceptions.length >= pickLimit) ||
-                          (item.ruleAction === 'Leaving' && browser.pins.length >= pickLimit)
-                        }
-                        aria-label={
+                    {!(data.source?.collectionId && item.ruleAction === 'Source') && (
+                      <Tooltip
+                        label={
                           item.ruleAction === 'Leaving'
-                            ? `Pin ${item.name}`
-                            : `Undo change to ${item.name}`
+                            ? 'Keep as a pinned game'
+                            : browser.skipsMatch(item)
+                              ? item.ruleAction === 'Source'
+                                ? 'Skip in the collection'
+                                : item.ruleAction === 'SourceAndPick' && !data.source?.collectionId
+                                  ? 'Skip in the collection and local picks'
+                                  : 'Skip this game'
+                              : item.ruleAction?.startsWith('SourceAnd')
+                                ? 'Undo local change'
+                                : 'Undo'
                         }
-                        onClick={() => undo(item)}
                       >
-                        {item.ruleAction === 'Leaving' ? (
-                          <IconPin size={16} />
-                        ) : (
-                          <IconRotateClockwise2 size={16} />
-                        )}
-                      </ActionIcon>
-                    </Tooltip>
+                        <ActionIcon
+                          variant="subtle"
+                          color="gray"
+                          disabled={
+                            saving ||
+                            stale ||
+                            (browser.skipsMatch(item) && browser.exceptions.length >= pickLimit) ||
+                            (item.ruleAction === 'Leaving' && browser.pins.length >= pickLimit)
+                          }
+                          aria-label={
+                            item.ruleAction === 'Leaving'
+                              ? `Pin ${item.name}`
+                              : `Undo change to ${item.name}`
+                          }
+                          onClick={() => undo(item)}
+                        >
+                          {item.ruleAction === 'Leaving' ? (
+                            <IconPin size={16} />
+                          ) : (
+                            <IconRotateClockwise2 size={16} />
+                          )}
+                        </ActionIcon>
+                      </Tooltip>
+                    )}
                   </>
                 )}
               </li>
@@ -826,9 +868,11 @@ function Review({
       )}
       {stale ? (
         <Alert color="orange">
-          {editRules
-            ? 'The saved selection changed. Check the latest rules to review your edits again.'
-            : 'The saved selection changed. Check your list before discarding these changes and reloading.'}
+          {browser.source && save.error
+            ? 'The draft changed. Your collection may already be linked. Check saved sources before trying again.'
+            : editRules
+              ? 'The saved selection changed. Check the latest rules to review your edits again.'
+              : 'The saved selection changed. Check your list before discarding these changes and reloading.'}
         </Alert>
       ) : (
         (preview.error || save.error) && (
@@ -850,10 +894,10 @@ function Review({
         </Button>
         {stale ? (
           <Button
-            onClick={browser.reset}
+            onClick={browser.source && save.error ? browser.checkSources : browser.reset}
             color="orange"
           >
-            Discard and reload
+            {browser.source && save.error ? 'Check saved sources' : 'Discard and reload'}
           </Button>
         ) : preview.error || save.error ? (
           <Button onClick={retry}>Review again</Button>
@@ -861,19 +905,28 @@ function Review({
           <Button
             loading={saving}
             disabled={
-              !key || preview.isFetching || (confirmShelves && approvedShelves !== shelfIds)
+              !key ||
+              preview.isFetching ||
+              !browser.sourceReady ||
+              (!!browser.source && !data?.source) ||
+              (confirmSource && acceptedSource !== key) ||
+              (confirmShelves && approvedShelves !== shelfIds)
             }
             onClick={() => key && save.mutate(key)}
           >
-            {activating
-              ? 'Enable Smart'
-              : holding
-                ? 'Save as Curated'
-                : collection
-                  ? rulesChanged
-                    ? 'Save collection'
-                    : 'Add to collection'
-                  : 'Save to draft'}
+            {browser.source
+              ? browser.reuse
+                ? 'Link collection'
+                : 'Create and link'
+              : activating
+                ? 'Enable Smart'
+                : holding
+                  ? 'Save as Curated'
+                  : collection
+                    ? rulesChanged
+                      ? 'Save collection'
+                      : 'Add to collection'
+                    : 'Save to draft'}
           </Button>
         )}
       </Group>
@@ -977,6 +1030,7 @@ export function ChangeTray({
               size="sm"
               disabled={
                 !page ||
+                !browser.sourceReady ||
                 browser.checking ||
                 !!browser.matchError ||
                 (!browser.addCount &&
@@ -993,7 +1047,11 @@ export function ChangeTray({
               }
               onClick={() => setReview(true)}
             >
-              Review changes
+              {browser.source
+                ? browser.reuse
+                  ? 'Compare collection'
+                  : 'Review collection'
+                : 'Review changes'}
             </Button>
           )}
         </Group>
@@ -1001,7 +1059,7 @@ export function ChangeTray({
       <Modal
         opened={review}
         onClose={close}
-        title={`${browser.behavior ? `Switch to ${browser.behavior}` : browser.managing ? 'Review changes' : 'Review picks'} · ${libraryName}`}
+        title={`${browser.source ? 'Review collection' : browser.behavior ? `Switch to ${browser.behavior}` : browser.managing ? 'Review changes' : 'Review picks'} · ${libraryName}`}
         size="lg"
         centered
       >

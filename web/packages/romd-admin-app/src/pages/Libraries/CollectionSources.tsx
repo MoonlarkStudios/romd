@@ -1,5 +1,5 @@
 import { ActionIcon, Alert, Button, Checkbox, Group, Stack, Text, TextInput } from '@mantine/core';
-import { IconSearch, IconStack2, IconX } from '@tabler/icons-react';
+import { IconPlus, IconSearch, IconStack2, IconX } from '@tabler/icons-react';
 import { useId, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useCollections } from '../../hooks/api/useCollectionManagement';
@@ -30,7 +30,21 @@ export function CollectionSources({
   const prefix = useId();
   const query = useCollections();
   const [search, setSearch] = useState('');
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const create = () => {
+    const next = new URLSearchParams(params);
+    for (const key of Array.from(next.keys())) {
+      if (key.startsWith('choice') || key === 'choose' || key === 'picks') next.delete(key);
+    }
+    next.set('tab', 'picks');
+    next.set('from', 'sources');
+    next.set('create', '1');
+    setParams(next, {
+      state: {
+        pickLibraryName: libraryName,
+      },
+    });
+  };
   const [expanded, setExpanded] = useState(!value.length || params.get('choose') === '1');
   const byId = new Map(
     query.data?.map((c) => [
@@ -63,16 +77,38 @@ export function CollectionSources({
         >
           Collections · {value.length} selected
         </Text>
-        <Button
-          type="button"
-          variant="subtle"
-          size="compact-sm"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? 'Done choosing' : libraryId ? 'Add collection' : 'Choose collections'}
-        </Button>
+        <Group gap="xs">
+          <Button
+            type="button"
+            variant="subtle"
+            size="compact-sm"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? 'Done choosing' : libraryId ? 'Add collection' : 'Choose collections'}
+          </Button>
+          {libraryId && (
+            <Button
+              type="button"
+              size="compact-sm"
+              variant="light"
+              leftSection={<IconPlus size={15} />}
+              disabled={dirty || value.length + unavailable.length >= 500}
+              onClick={create}
+            >
+              Create collection
+            </Button>
+          )}
+        </Group>
       </Group>
+      {libraryId && dirty && (
+        <Text
+          size="xs"
+          c="dimmed"
+        >
+          Save or discard your draft edits before creating a collection.
+        </Text>
+      )}
       {!libraryId && (
         <Text
           size="xs"

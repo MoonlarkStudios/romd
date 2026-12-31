@@ -110,11 +110,33 @@ Live access unchanged until publication. Use **Advanced sources** to
 include, require or exclude other libraries and to require or exclude
 collections.
 
+## Create a collection in a library
+
+In the library builder, save any draft edits, then choose **Sources → Create
+collection**. Filter by system, genre or local files. **Add all … matching**
+starts a collection with **Keep updated** selected. Select a highlighted
+game to skip it. You can combine multiple filters in one collection.
+
+- **New collection** suggests a name from the filters. Choose **Smart** for
+  automatic additions and removals, or **Curated** to review future changes.
+  The collection uses the full catalog. A game hidden here by an audience
+  limit or a local exclusion can still belong to it.
+- **Use existing** lets you compare another collection against the filters,
+  membership, pins, skips and update behavior you want. Confirm any differences
+  before linking. The shared collection keeps its own games and rules.
+- **Review collection** shows the membership and the effect of this library's
+  limits. For example, you can follow SNES racing games, skip one racer, then
+  pick a Genesis game individually. The Genesis pick stays in this library.
+  **Keep browsing** returns to your selection without saving anything.
+- **Create and link** saves the collection and the draft together. A new
+  source starts as **Games only**. **Link collection** keeps any existing
+  shelf display. Neither action tracks games or publishes access. If a save
+  is interrupted, check **Sources** before starting another collection.
+
 ## Add games to a draft
 
 Under **Sources → Only in this library**, choose **Add individual games**
-for one-time additions. Save edits to sources or limits first. For an
-ongoing selection, choose a Smart collection or create one in Collections.
+for one-time additions. Save edits to sources or limits first.
 The handpicked and excluded counts open the corresponding saved games.
 
 - **Not picked** shows catalog games you can add individually. A game marked
@@ -130,11 +152,12 @@ The handpicked and excluded counts open the corresponding saved games.
   add a second system. Overlaps count once. A saved handpick or individual
   exclusion cannot be added again. A Live game supplied by another source
   can still be handpicked.
-- A filtered addition here captures the current matches once. Games that
-  match later can join through a Smart collection.
+- **Add once** is the default here. Choose **Keep updated** on a filter to
+  [create or compare a collection](#create-a-collection-in-a-library).
+  Title and alias searches are always one-time selections.
 - Choose a highlighted game to skip it. Use **skipped** in the bottom bar
   to undo that choice. Skips on one-time matches last for this edit. A skip
-  on an ongoing match stays in effect across this library's ongoing filters.
+  on an ongoing match stays in effect across the new collection's filters.
   Individual picks and other sources can still supply that game.
 - **Review changes** compares the selected titles against the saved draft
   and Live. Inspect a result such as **Above rating limit** to see those

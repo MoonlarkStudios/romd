@@ -150,6 +150,7 @@ export function SourceCards({
                   {c ? (
                     <Anchor
                       component={Link}
+                      id={`linked-source-${id}`}
                       to={`/collections/${id}?tab=selection`}
                       state={{
                         selectionOrigin: libraryName,

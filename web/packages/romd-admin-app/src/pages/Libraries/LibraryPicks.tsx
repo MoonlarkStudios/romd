@@ -34,6 +34,7 @@ import type { CatalogView } from '../Catalog/CatalogGrid';
 import { GameLayoutControl, GameSearch, GameSystemFilter } from '../Catalog/GameBrowserControls';
 import { collectionDirectory } from '../Collections/collectionNavigation';
 import { ChangeTray } from './GameSelectionReview';
+import { InlineSource } from './InlineSource';
 import workspace from './Libraries.module.css';
 import classes from './LibraryPicks.module.css';
 import { previewPath } from './libraryNavigation';
@@ -321,7 +322,8 @@ function PickerResults({
 }) {
   const { filters, filter, changes, games, page, eligible, remaining, pages, busy } = browser;
   const [params] = useSearchParams();
-  const once = !browser.collection && params.get('from') === 'sources';
+  const fromSources = !browser.collection && params.get('from') === 'sources';
+  const once = fromSources && !browser.inline;
   const filtered = !!(
     filters.search ||
     filters.genre ||
@@ -387,7 +389,7 @@ function PickerResults({
   );
   return (
     <>
-      {!once && <SavedRules browser={browser} />}
+      {!fromSources && <SavedRules browser={browser} />}
       <Group
         justify="space-between"
         gap="xs"
@@ -457,6 +459,7 @@ function PickerResults({
         browser={browser}
         once={once}
       />
+      {browser.source && <InlineSource browser={browser} />}
       <div
         className={classes.toolbar}
         ref={controls}
@@ -477,7 +480,7 @@ function PickerResults({
             !filters.search.trim() &&
             !browser.currentFollowed &&
             page.selectionMode !== 'Rules' &&
-            browser.rules.length + browser.following.length < 32 && (
+            (browser.inline ? 0 : browser.rules.length) + browser.following.length < 32 && (
               <Button
                 size="compact-sm"
                 variant="light"
@@ -499,7 +502,7 @@ function PickerResults({
                 browser.captures.length >= 32 ||
                 !!browser.matchError
               }
-              onClick={() => browser.addAll(label)}
+              onClick={() => browser.addAll(label, browser.creating && !filters.search.trim())}
             >
               {browser.captured
                 ? 'Matches selected'
@@ -673,7 +676,7 @@ export function LibraryPicks({
   libraryId: string;
   collection?: boolean;
 }) {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const { state } = useLocation();
   const browser = useLibraryPicks(libraryId, params, collection);
   const [view, setView] = useLocalStorage<CatalogView>({
@@ -691,6 +694,34 @@ export function LibraryPicks({
   );
   origin.delete('from');
   origin.delete('picks');
+  origin.delete('create');
+  const linkedId = browser.save.data?.sourceCollectionId;
+  useEffect(() => {
+    if ((!linkedId && !browser.checkingSources) || browser.selection) return;
+    const next = new URLSearchParams(params);
+    next.set('tab', 'sources');
+    for (const key of [
+      'create',
+      'from',
+      'picks',
+      'choose',
+    ])
+      next.delete(key);
+    setParams(next, {
+      replace: true,
+      state: {
+        ...state,
+        linkedSourceId: linkedId,
+      },
+    });
+  }, [
+    linkedId,
+    browser.selection,
+    browser.checkingSources,
+    params,
+    setParams,
+    state,
+  ]);
   const success = useRef<HTMLDivElement>(null);
   const { page, saved } = browser;
   const fromDirectory = collection && params.get('from') === 'directory';
@@ -745,7 +776,7 @@ export function LibraryPicks({
           order={1}
           className={workspace.heading}
         >
-          Add games to {name}
+          {browser.creating ? 'Create a collection for' : 'Add games to'} {name}
         </Title>
         <Badge variant="light">{collection ? 'Collection' : 'Draft'}</Badge>
       </Group>
@@ -753,17 +784,20 @@ export function LibraryPicks({
         size="sm"
         c="dimmed"
       >
-        {collection ? (
+        {browser.creating ? (
+          'Filter the catalog, then choose Add all matching. Skip any games you want to leave out. Individual picks stay in this library.'
+        ) : collection ? (
           'Choose games or keep a filter updated. Review changes to shared shelves and library drafts before saving.'
         ) : (
           <>
             {page?.selectionMode === 'Rules'
               ? 'Individual picks bypass genre and source filters. Other limits still apply.'
               : page?.selectionMode === 'Builder'
-                ? 'Picks join your sources. Removing a pick lets the sources decide.'
+                ? 'Add games once or choose Keep updated to use a collection. Individual picks stay in this library.'
                 : 'Choose games from the catalog. Library limits still apply.'}{' '}
             Live stays the same until you publish.{' '}
             {fromManagement &&
+              !browser.inline &&
               'These are one-time picks. Use a Smart collection to follow future matches.'}
           </>
         )}

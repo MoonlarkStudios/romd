@@ -100,6 +100,17 @@ export function useLibraryPicks(
   const waiting = search !== filters.search.trim();
   const [pages, setPages] = useState<string[]>(management?.pages ?? []);
   const [basket, setBasket] = useState<Basket>();
+  const [sourceName, setSourceName] = useState<string>();
+  const [sourceBehavior, setSourceBehavior] = useState<CollectionBehavior>('Smart');
+  const [reuse, setReuse] = useState(false);
+  const [existingId, setExistingId] = useState<string | null>(null);
+  function resetSource() {
+    setSourceName(undefined);
+    setSourceBehavior('Smart');
+    setReuse(false);
+    setExistingId(null);
+  }
+  const [checkingSources, setCheckingSources] = useState(false);
   const [saved, setSaved] = useState<string>();
   const { scope, systemKey, genre, localFilesOnly } = filters;
   const query = {
@@ -184,12 +195,38 @@ export function useLibraryPicks(
   const edits = !!(updating || choices.size || pins.length || skip.length || restoreSaved.length);
   const following = captures.filter((c) => c.filter.keepUpdated);
   const rules = page?.rules ?? [];
+  const inline = !collection && !management && page?.selectionMode === 'Builder';
+  const creating = inline && origin.get('create') === '1';
+  const source: GameSelection['source'] =
+    inline && following.length
+      ? {
+          behavior: sourceBehavior,
+          ...(reuse
+            ? {
+                collectionId: existingId ?? '',
+              }
+            : {
+                name:
+                  sourceName ??
+                  following
+                    .map((c) => c.label)
+                    .join(' + ')
+                    .slice(0, 200),
+              }),
+        }
+      : undefined;
+  const sourceReady = !source || (!edits && !!(source.collectionId || source.name?.trim()));
   const bulk = captures.length > 0 || edits;
   const selection: GameSelection | undefined = basket
     ? {
         target: collection ? 'Collection' : 'Library',
         targetId,
         revision: basket.revision,
+        ...(source
+          ? {
+              source,
+            }
+          : {}),
         filters: captures.map((c) => c.filter),
         add: added.map((g) => g.id),
         remove: removed.map((g) => g.id),
@@ -224,15 +261,27 @@ export function useLibraryPicks(
           : {}),
       }
     : undefined;
-  const visibleIds = games.map((g) => g.id);
-  // The browser only asks which cards on this page belong to the union. Avoid storing
-  // individual IDs for a whole system, even across many searches.
-  // Skipping and restoring a matched title is local and instant. Re-resolve only
-  // when the filter union, manual additions or visible catalog page changes.
+  const addable = (game: LibraryPickGame) =>
+    !game.isPicked && !game.isExcluded && !game.isAutomatic && !game.isSkipped;
+  const visibleIds = (source ? games.filter(addable) : games).map((g) => g.id);
+  // Count the proposed collection across the full catalog. The current matches are
+  // independent of the name, refresh policy and eventual choice to reuse a list.
+  // Only the review compares that destination and can produce an apply receipt.
+  const countSource =
+    source && !edits
+      ? {
+          behavior: 'Curated',
+          name: following[0].label.slice(0, 200),
+        }
+      : undefined;
+  // One-time and ongoing groups can overlap. Only the server knows which side
+  // a skip belongs to in a mixed basket. Other skips stay local and instant.
+  const mixed = !!countSource && following.length !== captures.length;
   const union = selection
     ? {
         ...selection,
-        except: [],
+        source: countSource,
+        except: mixed ? selection.except : [],
       }
     : undefined;
   const matches = useQuery({
@@ -261,7 +310,7 @@ export function useLibraryPicks(
     networkMode: 'always',
     retry: false,
     mutationFn: async (reviewKey: string) => {
-      if (!selection) throw new Error('Missing selection');
+      if (!selection || !sourceReady) throw new Error('Missing selection');
       const response = await applyGameSelection({
         body: {
           selection,
@@ -276,6 +325,7 @@ export function useLibraryPicks(
       return response.data;
     },
     onSuccess: (data) => {
+      resetSource();
       setBasket(undefined);
       setPages([]);
       if (
@@ -290,31 +340,33 @@ export function useLibraryPicks(
           ruleKey: undefined,
         });
       setSaved(
-        behavior === 'Smart'
-          ? 'Saved as Smart · Live access unchanged'
-          : behavior === 'Curated'
-            ? groups?.length === 0
-              ? 'Saved as Curated · All games are now handpicked'
-              : 'Saved as Curated · New matches wait for review'
-            : smart && updating
-              ? 'Smart collection updated · Automatic updates are on'
-              : groups
-                ? groups.length
-                  ? 'Rules saved · Future changes wait for review'
-                  : 'Rules saved · No ongoing rules remain'
-                : management
-                  ? collection
-                    ? 'Collection saved'
-                    : 'Draft saved · Live access unchanged'
-                  : following.length || edits
+        data.sourceCollectionId
+          ? undefined
+          : behavior === 'Smart'
+            ? 'Saved as Smart · Live access unchanged'
+            : behavior === 'Curated'
+              ? groups?.length === 0
+                ? 'Saved as Curated · All games are now handpicked'
+                : 'Saved as Curated · New matches wait for review'
+              : smart && updating
+                ? 'Smart collection updated · Automatic updates are on'
+                : groups
+                  ? groups.length
+                    ? 'Rules saved · Future changes wait for review'
+                    : 'Rules saved · No ongoing rules remain'
+                  : management
                     ? collection
-                      ? 'Collection saved · Rules updated'
-                      : 'Draft saved · Rules updated'
-                    : collection
-                      ? `Collection saved · ${data.pickedCount.toLocaleString()} ${data.pickedCount === 1 ? 'game' : 'games'}`
-                      : `Draft saved · ${data.pickedCount.toLocaleString()} handpicked`,
+                      ? 'Collection saved'
+                      : 'Draft saved · Live access unchanged'
+                    : following.length || edits
+                      ? collection
+                        ? 'Collection saved · Rules updated'
+                        : 'Draft saved · Rules updated'
+                      : collection
+                        ? `Collection saved · ${data.pickedCount.toLocaleString()} ${data.pickedCount === 1 ? 'game' : 'games'}`
+                        : `Draft saved · ${data.pickedCount.toLocaleString()} handpicked`,
       );
-      if (collection)
+      if (collection || data.sourceCollectionId)
         void cache.invalidateQueries({
           queryKey: collectionKeys.all,
         });
@@ -472,6 +524,13 @@ export function useLibraryPicks(
       next,
     );
   }
+  function skipsMatch(item: Pick<GameSelectionItem, 'id' | 'matched' | 'ruleAction'>) {
+    // A separate manual choice can be undone without changing the shared rule.
+    // When two filter captures overlap, a skip applies to both.
+    return (
+      item.matched && !(item.ruleAction?.startsWith('SourceAnd') && basket?.manual.has(item.id))
+    );
+  }
   function undo(
     item: Pick<GameSelectionItem, 'id' | 'name' | 'system' | 'coverUrl' | 'ruleAction' | 'matched'>,
   ) {
@@ -480,7 +539,7 @@ export function useLibraryPicks(
     const manual = new Map(basket?.manual);
     manual.delete(item.id);
     const except = new Map(basket?.exceptions);
-    if (item.matched) except.set(item.id, item);
+    if (skipsMatch(item)) except.set(item.id, item);
     update(manual, except);
   }
   function restore(id: string) {
@@ -490,6 +549,7 @@ export function useLibraryPicks(
   }
   const captured = captures.some((c) => c.filter.matchKey === page?.matchKey);
   const existingRule = (f: GameSelectionFilter) =>
+    !inline &&
     !f.query &&
     rules.some(
       (r) =>
@@ -549,11 +609,10 @@ export function useLibraryPicks(
       capture,
     ]);
   }
-  const eligible = games.filter(
-    (g) => !g.isPicked && !g.isExcluded && !g.isAutomatic && !g.isSkipped,
-  );
+  const eligible = games.filter(addable);
   const remaining = eligible.filter((g) => !staged(g));
   const reset = () => {
+    resetSource();
     setBasket(undefined);
     save.reset();
     if (stale || result.isError) {
@@ -562,6 +621,24 @@ export function useLibraryPicks(
     }
   };
   return {
+    inline,
+    checkingSources,
+    checkSources: () => {
+      reset();
+      setCheckingSources(true);
+      void invalidateLibraries(cache);
+      void cache.invalidateQueries({
+        queryKey: collectionKeys.all,
+      });
+    },
+    creating,
+    source,
+    sourceReady,
+    reuse,
+    setReuse,
+    setSourceBehavior,
+    setExistingId,
+    setSourceName,
     managing: !!management,
     behavior,
     smart,
@@ -605,12 +682,15 @@ export function useLibraryPicks(
     exceptions,
     captured,
     addAll,
+    skipsMatch,
     undo,
     restore,
     checking,
+    localAddCount: matches.data?.source?.localAddCount ?? 0,
     addCount: bulk
       ? matches.data
-        ? matches.data.addCount - exceptions.length
+        ? (matches.data.source?.memberCount ?? matches.data.addCount) -
+          (mixed ? 0 : exceptions.length)
         : undefined
       : added.length,
     removeCount: matches.data?.removeCount ?? removed.length,

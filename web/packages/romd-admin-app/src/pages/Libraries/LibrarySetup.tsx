@@ -177,6 +177,45 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
             ))}
         </Tabs.List>
       </Tabs>
+      {active === 'sources' &&
+        state?.linkedSourceId &&
+        library.configuration?.sourceCollectionIds?.includes(state.linkedSourceId) && (
+          <Alert
+            color="teal"
+            title="Collection linked to Draft"
+            withCloseButton
+            onClose={() =>
+              setParams(params, {
+                replace: true,
+                state: {
+                  ...state,
+                  linkedSourceId: undefined,
+                },
+              })
+            }
+          >
+            Shelf display and Live access are unchanged. Choose Browsable shelf or Featured on Home
+            to let people browse the collection.
+            {library.configuration.sourceCollectionIds.length > 1 && (
+              <Button
+                variant="subtle"
+                size="compact-xs"
+                color="teal"
+                onClick={() => {
+                  const link = document.getElementById(`linked-source-${state.linkedSourceId}`);
+                  link?.focus({
+                    preventScroll: true,
+                  });
+                  link?.scrollIntoView({
+                    block: 'center',
+                  });
+                }}
+              >
+                Show linked collection
+              </Button>
+            )}
+          </Alert>
+        )}
       {!library.configuration || !library.revision ? (
         <Alert color="orange">Open Advanced setup to check this library’s configuration.</Alert>
       ) : (

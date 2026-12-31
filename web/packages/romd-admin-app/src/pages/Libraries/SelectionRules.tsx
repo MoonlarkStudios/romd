@@ -57,7 +57,8 @@ export function RuleChoices({
                 ? collection
                   ? 'Already following. These games will stay pinned if they stop matching.'
                   : 'Already following this filter.'
-                : !filter.keepUpdated && rules.length + following.length >= 32
+                : !filter.keepUpdated &&
+                    (browser.inline ? 0 : rules.length) + following.length >= 32
                   ? 'You can follow up to 32 filters.'
                   : undefined;
         return (
@@ -71,7 +72,12 @@ export function RuleChoices({
                 fw={650}
                 size="sm"
               >
-                {label} · {count.toLocaleString()} {count === 1 ? 'match' : 'matches'}
+                {label} · {count.toLocaleString()}{' '}
+                {browser.inline && filter.keepUpdated
+                  ? 'available here'
+                  : count === 1
+                    ? 'match'
+                    : 'matches'}
               </Text>
               <Text size="xs">
                 {reason ??
@@ -80,7 +86,9 @@ export function RuleChoices({
                       ? browser.smart
                         ? 'Future matches update this collection and its shelves automatically.'
                         : 'Review future changes before updating shelves.'
-                      : 'Future matches join Draft. Publish to update Live.'
+                      : browser.inline
+                        ? 'The collection includes every catalog match, even games picked or excluded here. Select a highlighted game to skip it.'
+                        : 'Future matches join Draft. Publish to update Live.'
                     : 'Only these games. Select a highlighted game to skip it.')}
               </Text>
             </div>
@@ -108,7 +116,7 @@ export function RuleChoices({
           </div>
         );
       })}
-      {following.length > 0 && (
+      {following.length > 0 && !browser.inline && (
         <Text
           size="xs"
           c="dimmed"
