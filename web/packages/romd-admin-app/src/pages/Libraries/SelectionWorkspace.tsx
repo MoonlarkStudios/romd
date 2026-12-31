@@ -18,11 +18,13 @@ import type { LibraryPickScope } from '@romd/admin-api-client';
 import {
   IconArrowLeft,
   IconBan,
+  IconBolt,
   IconBooks,
   IconChevronLeft,
   IconChevronRight,
   IconDeviceGamepad2,
   IconFilter,
+  IconListCheck,
   IconPin,
   IconPlayerSkipForward,
   IconPlus,
@@ -36,7 +38,7 @@ import { workspaceActionProps } from '../../components/Workspace/workspaceAction
 import { useManagedSystems } from '../../hooks/api/useManagedSystems';
 import { rememberCatalogPosition, useRestoreCatalogPosition } from '../Catalog/catalogNavigation';
 import { GameSearch, GameSystemFilter } from '../Catalog/GameBrowserControls';
-import { CuratedRuleEditor } from '../Collections/CuratedRuleEditor';
+import { CollectionRuleEditor } from '../Collections/CollectionRuleEditor';
 import { collectionDirectory } from '../Collections/collectionNavigation';
 import { ChangeTray } from './GameSelectionReview';
 import rail from './LibraryBrowser.module.css';
@@ -348,7 +350,7 @@ function SelectionHeader({ browser, targetId }: { browser: LibraryPicksState; ta
       color="teal"
       variant="light"
     >
-      {collection ? 'Curated' : 'Draft'}
+      {collection ? (browser.smart ? 'Smart' : 'Curated') : 'Draft'}
     </Badge>
   );
   return (
@@ -625,6 +627,21 @@ export function SelectionWorkspace({
                   >
                     {rule ? 'Edit rule' : browser.rules.length ? 'Edit rules' : 'Add rule'}
                   </Button>
+                  {!!browser.rules.length && (
+                    <Button
+                      {...workspaceActionProps}
+                      variant="default"
+                      leftSection={
+                        browser.smart ? <IconListCheck size={15} /> : <IconBolt size={15} />
+                      }
+                      onClick={() =>
+                        browser.beginRuleReview(undefined, browser.smart ? 'Curated' : 'Smart')
+                      }
+                      disabled={locked}
+                    >
+                      {browser.smart ? 'Switch to Curated' : 'Make Smart'}
+                    </Button>
+                  )}
                   {rule && (
                     <Button
                       {...workspaceActionProps}
@@ -680,42 +697,118 @@ export function SelectionWorkspace({
             >
               {description(browser, active)}
             </Text>
-            {collection && (
-              <Text
-                size="xs"
-                c="dimmed"
-                mt={4}
-              >
-                Shared shelves update on save. Access changes on publication.
-                {browser.rules.length > 0 &&
-                  !page.pendingAddCount &&
-                  !page.pendingRemoveCount &&
-                  ' No pending updates.'}
-              </Text>
-            )}
-            {collection && !!(page.pendingAddCount || page.pendingRemoveCount) && (
-              <Group
-                className={classes.pending}
-                justify="space-between"
-              >
+            {collection &&
+              (browser.smart ? (
+                <div
+                  className={classes.pending}
+                  data-smart={page.refreshState}
+                >
+                  <Group
+                    justify="space-between"
+                    gap="xs"
+                  >
+                    <Group gap={6}>
+                      <IconBolt size={17} />
+                      <Text
+                        fw={600}
+                        size="sm"
+                      >
+                        {page.refreshState === 'Failed'
+                          ? 'Refresh failed'
+                          : page.refreshState === 'Pending'
+                            ? 'Waiting for refresh'
+                            : 'Automatic updates on'}
+                      </Text>
+                    </Group>
+                    {page.lastRefreshedAt && (
+                      <Text
+                        component="time"
+                        dateTime={page.lastRefreshedAt}
+                        size="xs"
+                        c="dimmed"
+                        title={new Date(page.lastRefreshedAt).toLocaleString()}
+                      >
+                        Checked{' '}
+                        {new Date(page.lastRefreshedAt).toLocaleString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}
+                      </Text>
+                    )}
+                  </Group>
+                  <Text
+                    size="xs"
+                    mt={4}
+                  >
+                    {page.refreshState === 'Failed'
+                      ? 'The last complete list is still available. Automatic retries are on. Review the changes to retry now.'
+                      : page.refreshState === 'Pending'
+                        ? 'Showing the last complete list. Drafts using this collection for games must wait to publish.'
+                        : 'Matching games join automatically. Pins stay and skips stay out. Shared shelves update immediately for games people can already access.'}
+                  </Text>
+                  {(page.refreshState !== 'Current' ||
+                    !!(page.pendingAddCount || page.pendingRemoveCount)) && (
+                    <Group
+                      mt="xs"
+                      justify="space-between"
+                      gap="xs"
+                    >
+                      <Text size="sm">
+                        {page.pendingAddCount.toLocaleString()} arriving ·{' '}
+                        {page.pendingRemoveCount.toLocaleString()} leaving
+                      </Text>
+                      <Button
+                        variant="light"
+                        size="compact-sm"
+                        disabled={locked}
+                        onClick={() => browser.beginRuleReview()}
+                      >
+                        {page.refreshState === 'Failed' ? 'Review and retry' : 'Review now'}
+                      </Button>
+                    </Group>
+                  )}
+                </div>
+              ) : (
                 <Text
-                  size="sm"
-                  fw={600}
-                >
-                  {page.pendingAddCount.toLocaleString()} arriving ·{' '}
-                  {page.pendingRemoveCount.toLocaleString()} leaving
-                </Text>
-                <Button
-                  {...workspaceActionProps}
-                  variant="light"
                   size="xs"
-                  onClick={() => browser.beginRuleReview()}
-                  disabled={locked}
+                  c="dimmed"
+                  mt={4}
                 >
-                  Review updates
-                </Button>
-              </Group>
-            )}
+                  {browser.rules.length ? 'You approve rule updates. ' : ''}Shared shelves update on
+                  save. Access changes on publication.
+                  {browser.rules.length > 0 &&
+                    !page.pendingAddCount &&
+                    !page.pendingRemoveCount &&
+                    ' No pending updates.'}
+                </Text>
+              ))}
+            {collection &&
+              !browser.smart &&
+              !!(page.pendingAddCount || page.pendingRemoveCount) && (
+                <Group
+                  className={classes.pending}
+                  justify="space-between"
+                >
+                  <Text
+                    size="sm"
+                    fw={600}
+                  >
+                    {page.pendingAddCount.toLocaleString()} arriving ·{' '}
+                    {page.pendingRemoveCount.toLocaleString()} leaving
+                  </Text>
+                  <Button
+                    {...workspaceActionProps}
+                    variant="light"
+                    size="xs"
+                    onClick={() => browser.beginRuleReview()}
+                    disabled={locked}
+                  >
+                    Review updates
+                  </Button>
+                </Group>
+              )}
             {browser.saved && (
               <Text
                 mt="sm"
@@ -732,8 +825,12 @@ export function SelectionWorkspace({
                 size="sm"
                 role="status"
               >
-                {browser.stop ? `Stop following ${ruleLabel(browser.stop)}` : 'Update from rules'} ·
-                Review or clear to continue editing.
+                {browser.behavior
+                  ? `Switch to ${browser.behavior}`
+                  : browser.stop
+                    ? `Stop following ${ruleLabel(browser.stop)}`
+                    : 'Update from rules'}{' '}
+                · Review or clear to continue editing.
               </Text>
             )}
             {filters.scope !== 'Inspect' && (
@@ -870,13 +967,13 @@ export function SelectionWorkspace({
         <Alert>Review these changes before editing more games.</Alert>
       )}
       {editing && page && (
-        <CuratedRuleEditor
+        <CollectionRuleEditor
           targetId={targetId}
           focusKey={rule?.key}
           browser={browser}
           onClose={() => setEditing(false)}
-          onReview={(groups, skipped) => {
-            browser.reviewGroups(groups, skipped);
+          onReview={(groups, skipped, activate) => {
+            browser.reviewGroups(groups, skipped, activate);
             setEditReview((n) => n + 1);
             setEditing(false);
           }}

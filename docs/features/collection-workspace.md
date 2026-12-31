@@ -6,7 +6,8 @@ A collection can supply games to a library, appear as a shelf or do both.
 Shelf edits appear immediately for games the audience can already access.
 Changes to library access take effect when you publish the library.
 
-New and existing editable collections are **Curated**. Start with handpicks,
+Editable collections start **Curated**. Existing lists stay Curated until you
+choose to automate them. Start with handpicks,
 rules or both. Catalog changes become suggestions. The directory shows
 how many games are arriving and leaving, even when the total stays the
 same. Choose those counts to open **Pending updates** in **Selection**.
@@ -38,6 +39,35 @@ clear the tray, or choose **Review changes** to check each affected shelf
 and draft. **Keep browsing** leaves edits staged. **Save collection** applies
 them to the shared collection. To hide a game for one audience only, use
 [the library's Sources](library-audience-workspace.md#manage-sources) instead.
+
+## Choose automatic updates
+
+In **Selection**, choose **Make Smart** on a collection with saved rules. For
+a handpicked list, choose **Add rule**, set the conditions and check **Make
+this a Smart collection**. Review the arrivals, departures and affected
+libraries. Pin or skip individual games before confirming. If the collection
+already appears on shelves, acknowledge the automatic changes even if the
+game count is unchanged. **Cancel** keeps the saved collection unchanged.
+
+Choose **Enable Smart** to apply the reviewed changes. The worker checks
+for catalog changes in the background. Each successful refresh adds new
+matches and removes games that stop matching their last rule. Handpicks,
+pins, saved skips, notes and the relative order of surviving games stay in
+place. New matches append in title order. A successful refresh can have
+zero matches.
+
+Check the directory or **Selection** for status. **Waiting for refresh**
+keeps the last complete list available. **Refresh failed** keeps it too.
+The worker retries automatically. Choose **Review and retry** to inspect
+the changes and retry immediately. Publication waits for a current result
+when game access depends on this collection. The worker never publishes
+access. A shelf alone does not block publication.
+
+Choose **Switch to Curated** and review **Save as Curated** to keep the
+last complete list. Rules remain and future changes wait for review. If
+you stop the last Smart rule instead, review the switch to Curated with
+all current games kept as handpicks. Saved skips remain available under
+**Exceptions**.
 
 ## Edit collection rules
 
@@ -93,7 +123,7 @@ the collection. Choose an outcome to inspect the games behind it. Choose
 changes. New games append in title order. Existing order and notes stay
 intact. Publishing a library is a separate step.
 
-### Review future matches
+### Review future matches in Curated collections
 
 Open **Selection** and choose **Pending updates** to see proposed changes.
 **Review updates** shows arrivals and departures together. You

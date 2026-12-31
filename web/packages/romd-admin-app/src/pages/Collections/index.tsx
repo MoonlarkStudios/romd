@@ -245,7 +245,7 @@ export function Collections() {
                           size="xs"
                           variant="light"
                         >
-                          Curated
+                          {collection.behavior === 'Smart' ? 'Smart' : 'Curated'}
                         </Badge>
                       )}
                       {collection.isSystem && (
@@ -274,9 +274,15 @@ export function Collections() {
                       {!collection.coverUrl ? ' · No artwork' : ''}
                       {!!collection.ruleCount &&
                         ` · ${collection.ruleCount} ${collection.ruleCount === 1 ? 'rule' : 'rules'}`}
-                      {!!collection.ruleCount &&
-                        !(collection.pendingAddCount || collection.pendingRemoveCount) &&
-                        ' · Up to date'}
+                      {collection.behavior === 'Smart'
+                        ? collection.refreshState === 'Failed'
+                          ? ' · Refresh failed'
+                          : collection.refreshState === 'Pending'
+                            ? ' · Waiting for refresh'
+                            : ' · Automatic updates on'
+                        : !!collection.ruleCount &&
+                          !(collection.pendingAddCount || collection.pendingRemoveCount) &&
+                          ' · Up to date'}
                     </Text>
                   </div>
                 </Link>
@@ -290,21 +296,22 @@ export function Collections() {
                       aria-label={`Manage selection for ${collection.name}`}
                       to={`/collections/${collection.id}?${collectionTab(params, 'selection')}`}
                     >
-                      Selection
+                      {collection.refreshState === 'Failed' ? 'Review refresh' : 'Selection'}
                     </Button>
-                    {!!(collection.pendingAddCount || collection.pendingRemoveCount) && (
-                      <Button
-                        component={Link}
-                        variant="light"
-                        color="orange"
-                        size="compact-sm"
-                        aria-label={`Review updates for ${collection.name}`}
-                        to={`/collections/${collection.id}?${collectionTab(params, 'selection')}&choice=Updates`}
-                      >
-                        {collection.pendingAddCount ?? 0} arriving ·{' '}
-                        {collection.pendingRemoveCount ?? 0} leaving
-                      </Button>
-                    )}
+                    {collection.behavior !== 'Smart' &&
+                      !!(collection.pendingAddCount || collection.pendingRemoveCount) && (
+                        <Button
+                          component={Link}
+                          variant="light"
+                          color="orange"
+                          size="compact-sm"
+                          aria-label={`Review updates for ${collection.name}`}
+                          to={`/collections/${collection.id}?${collectionTab(params, 'selection')}&choice=Updates`}
+                        >
+                          {collection.pendingAddCount ?? 0} arriving ·{' '}
+                          {collection.pendingRemoveCount ?? 0} leaving
+                        </Button>
+                      )}
                     <Button
                       component={Link}
                       size="compact-sm"

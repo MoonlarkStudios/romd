@@ -21,6 +21,9 @@
   background: var(--mantine-primary-color-light);
   border-radius: var(--mantine-radius-md);
 }
+.pending[data-smart] { border-inline-start: 3px solid var(--mantine-primary-color-filled); }
+.pending[data-smart="Failed"] { background: var(--mantine-color-red-light); border-color: var(--mantine-color-red-filled); }
+.pending[data-smart="Pending"] { background: var(--mantine-color-orange-light); border-color: var(--mantine-color-orange-filled); }
 .origin { padding-inline-start: .8rem; border-inline-start: 2px solid var(--mantine-color-default-border); }
 .filters { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr); gap: var(--mantine-spacing-sm); margin-block: var(--mantine-spacing-sm) .4rem; }
 .filters > * { min-width: 0; }

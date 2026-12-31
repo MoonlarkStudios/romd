@@ -6,6 +6,7 @@ import {
   type GameSelectionFilter,
   type GameSelectionItem,
   type LibraryPickGame,
+  type LibraryPickPage,
   type LibraryPickScope,
   listCollectionPicks,
   listLibraryPicks,
@@ -47,7 +48,9 @@ type Capture = {
 };
 type ExceptionGame = Pick<LibraryPickGame, 'id' | 'name' | 'system' | 'coverUrl'>;
 export type Choice = 'release' | 'exclude' | 'clearExclusion';
+export type CollectionBehavior = 'Smart' | 'Curated';
 type Basket = {
+  behavior?: CollectionBehavior;
   choices?: Map<string, Choice>;
   revision: string;
   captures: Capture[];
@@ -115,7 +118,7 @@ export function useLibraryPicks(
     cursor: pages.at(-1),
     limit: pickPageSize,
   };
-  const result = useQuery({
+  const result = useQuery<LibraryPickPage>({
     queryKey: [
       ...(collection ? collectionKeys.all : libraryManagementKeys.all),
       'picks',
@@ -123,6 +126,12 @@ export function useLibraryPicks(
       query,
     ],
     enabled: !waiting,
+    refetchInterval: (query) => {
+      const saved = query.state.data;
+      if (!management || basket || pages.length || saved?.collectionBehavior !== 'Smart')
+        return false;
+      return saved.refreshState === 'Current' ? 30000 : 5000;
+    },
     gcTime: 0,
     placeholderData: keepPreviousData,
     retry: false,
@@ -151,7 +160,9 @@ export function useLibraryPicks(
     },
   });
   const page = result.data;
-  const busy = waiting || result.isFetching || result.isPlaceholderData;
+  const smart = page?.collectionBehavior === 'Smart';
+  const behavior = basket?.behavior;
+  const busy = waiting || (result.isFetching && !smart) || result.isPlaceholderData;
   const games = busy || result.isError ? [] : (page?.titles.items ?? []);
   const changes = Array.from(basket?.manual.values() ?? []);
   const added = changes.filter((g) => !g.isPicked && !g.isAutomatic && !g.isSkipped);
@@ -164,7 +175,7 @@ export function useLibraryPicks(
   const sync = !!basket?.sync;
   const stop = basket?.stop;
   const groups = basket?.groups;
-  const updating = sync || !!stop;
+  const updating = sync || !!stop || !!behavior;
   const choices = basket?.choices ?? new Map<string, Choice>();
   const chosen = (kind: Choice) =>
     Array.from(choices)
@@ -191,6 +202,11 @@ export function useLibraryPicks(
                 pin: pins,
                 sync,
                 stopKey: stop?.key,
+                ...(behavior
+                  ? {
+                      behavior,
+                    }
+                  : {}),
                 ...(groups
                   ? {
                       replaceGroups: groups,
@@ -274,21 +290,29 @@ export function useLibraryPicks(
           ruleKey: undefined,
         });
       setSaved(
-        groups
-          ? groups.length
-            ? 'Rules saved · Future changes wait for review'
-            : 'Rules saved · No ongoing rules remain'
-          : management
-            ? collection
-              ? 'Collection saved'
-              : 'Draft saved · Live access unchanged'
-            : following.length || edits
-              ? collection
-                ? 'Collection saved · Rules updated'
-                : 'Draft saved · Rules updated'
-              : collection
-                ? `Collection saved · ${data.pickedCount.toLocaleString()} ${data.pickedCount === 1 ? 'game' : 'games'}`
-                : `Draft saved · ${data.pickedCount.toLocaleString()} handpicked`,
+        behavior === 'Smart'
+          ? 'Saved as Smart · Live access unchanged'
+          : behavior === 'Curated'
+            ? groups?.length === 0
+              ? 'Saved as Curated · All games are now handpicked'
+              : 'Saved as Curated · New matches wait for review'
+            : smart && updating
+              ? 'Smart collection updated · Automatic updates are on'
+              : groups
+                ? groups.length
+                  ? 'Rules saved · Future changes wait for review'
+                  : 'Rules saved · No ongoing rules remain'
+                : management
+                  ? collection
+                    ? 'Collection saved'
+                    : 'Draft saved · Live access unchanged'
+                  : following.length || edits
+                    ? collection
+                      ? 'Collection saved · Rules updated'
+                      : 'Draft saved · Rules updated'
+                    : collection
+                      ? `Collection saved · ${data.pickedCount.toLocaleString()} ${data.pickedCount === 1 ? 'game' : 'games'}`
+                      : `Draft saved · ${data.pickedCount.toLocaleString()} handpicked`,
       );
       if (collection)
         void cache.invalidateQueries({
@@ -362,14 +386,16 @@ export function useLibraryPicks(
             stop,
             groups,
             originalRules: basket?.originalRules,
+            behavior,
           }
         : undefined,
     );
   }
-  function reviewGroups(next: CollectionRuleGroup[], skipped: string[]) {
+  function reviewGroups(next: CollectionRuleGroup[], skipped: string[], activate = false) {
     if (!collection || !page || busy || save.isPending || (basket && !groups)) return;
     setSaved(undefined);
     save.reset();
+    const freeze = smart && next.length === 0;
     setBasket({
       revision: page.revision,
       captures: [],
@@ -382,14 +408,17 @@ export function useLibraryPicks(
             g,
           ]),
       ),
-      pins: basket?.revision === page.revision ? new Map(basket.pins) : new Map(),
-      sync: true,
+      pins:
+        !freeze && basket && basket.revision === page.revision ? new Map(basket.pins) : new Map(),
+      sync: !freeze,
+      behavior: freeze ? 'Curated' : activate && !smart ? 'Smart' : undefined,
       groups: next,
       originalRules: rules,
     });
   }
-  function beginRuleReview(stopRule?: SavedGameRule) {
+  function beginRuleReview(stopRule?: SavedGameRule, nextBehavior?: CollectionBehavior) {
     if (!page || busy || basket || save.isPending) return;
+    if (smart && stopRule && rules.length === 1) return reviewGroups([], []);
     setSaved(undefined);
     save.reset();
     setBasket({
@@ -398,7 +427,8 @@ export function useLibraryPicks(
       manual: new Map(),
       exceptions: new Map(),
       pins: new Map(),
-      sync: !stopRule,
+      sync: !stopRule && nextBehavior !== 'Curated',
+      behavior: nextBehavior,
       stop: stopRule,
     });
   }
@@ -533,6 +563,8 @@ export function useLibraryPicks(
   };
   return {
     managing: !!management,
+    behavior,
+    smart,
     choices,
     choose,
     filters,

@@ -43,6 +43,7 @@ export function useLibraryAttachments(libraryId: string) {
 type PlacementEdit =
   | {
       append: string;
+      confirmSmart?: boolean;
       created?: boolean;
     }
   | {
@@ -67,6 +68,11 @@ async function editAttachments(libraryId: string, edit: PlacementEdit) {
       {
         collectionId: edit.append,
         isFeatured: true,
+        ...(edit.confirmSmart
+          ? {
+              confirmSmart: true,
+            }
+          : {}),
       },
     ]);
   }
@@ -98,7 +104,7 @@ export function useSetLibraryAttachments(libraryId: string) {
   });
 }
 
-export function useAttachCollectionToLibraries(collectionId: string) {
+export function useAttachCollectionToLibraries(collectionId: string, confirmSmart = false) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (libraryIds: string[]) => {
@@ -106,6 +112,7 @@ export function useAttachCollectionToLibraries(collectionId: string) {
         libraryIds.map((libraryId) =>
           editAttachments(libraryId, {
             append: collectionId,
+            confirmSmart,
           }),
         ),
       );

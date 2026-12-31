@@ -174,7 +174,7 @@ function Actions({ game, browser }: RowProps) {
           onClick={() => browser.beginRuleReview()}
           disabled={props.disabled || !!selection}
         >
-          Review updates
+          {browser.smart ? 'Review now' : 'Review updates'}
         </Button>
       )}
       {!collection && (game.selection?.selected || game.isLive || manual) && (

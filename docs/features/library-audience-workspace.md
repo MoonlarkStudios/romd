@@ -6,6 +6,13 @@ library, wherever the person plays. Choose collections as game sources,
 display them as shelves, or use them for both purposes. Start with [Your first library](first-library.md) for a
 complete walkthrough.
 
+A [Smart collection](collection-workspace.md#choose-automatic-updates) updates
+its membership automatically. Confirm automatic updates when adding a Smart
+shelf. Shelves and Home can change immediately for games people already have
+access to. If the collection also supplies or filters games, review the draft
+and publish to change access. While a required refresh is pending, the last
+published games remain available.
+
 ## Create or open a library
 
 Use **Libraries → New library** to name the library and set a maximum

@@ -78,9 +78,11 @@ function matchesPlacement(filter: string, shelf?: LibraryPreviewCollection) {
 
 export function LibraryCollections({
   libraryId,
+  libraryName,
   sourceIds = [],
 }: {
   libraryId: string;
+  libraryName?: string;
   sourceIds?: string[];
 }) {
   const query = useLibraryAttachments(libraryId);
@@ -88,6 +90,7 @@ export function LibraryCollections({
   const save = useSetLibraryAttachments(libraryId);
   const [attaching, setAttaching] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [approval, setApproval] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const rows = query.data ?? [];
   const { pathname, search, state } = useLocation();
@@ -134,17 +137,47 @@ export function LibraryCollections({
       label: c.name,
     }));
   const suggestions = options.filter((option) => sourceIds.includes(option.value));
-  const attach = async (id: string, created = false) => {
+  const smartIds = new Set(all.data?.filter((c) => c.behavior === 'Smart').map((c) => c.id));
+  const attach = async (id: string, created = false, confirmed = false) => {
+    if (!confirmed && smartIds.has(id)) {
+      setAttaching(false);
+      setApproval([
+        id,
+      ]);
+      return;
+    }
     try {
       await save.mutateAsync({
         append: id,
         created,
+        confirmSmart: confirmed,
       });
       setAttaching(false);
       setSelected(null);
     } catch {
       /* Visible mutation error. */
     }
+  };
+  const attachMany = (ids: string[], confirmed = false) => {
+    if (!confirmed && ids.some((id) => smartIds.has(id))) {
+      setApproval(ids);
+      return;
+    }
+    save.mutate({
+      expected: items,
+      collections: [
+        ...items,
+        ...ids.map((collectionId) => ({
+          collectionId,
+          isFeatured: true,
+          ...(smartIds.has(collectionId)
+            ? {
+                confirmSmart: true,
+              }
+            : {}),
+        })),
+      ],
+    });
   };
   const move = (index: number, direction: number) => {
     const next = [
@@ -218,18 +251,7 @@ export function LibraryCollections({
               variant="light"
               w="fit-content"
               disabled={unavailable}
-              onClick={() =>
-                save.mutate({
-                  expected: items,
-                  collections: [
-                    ...items,
-                    ...suggestions.map(({ value }) => ({
-                      collectionId: value,
-                      isFeatured: true,
-                    })),
-                  ],
-                })
-              }
+              onClick={() => attachMany(suggestions.map(({ value }) => value))}
             >
               Show all {suggestions.length} as shelves
             </Button>
@@ -384,6 +406,14 @@ export function LibraryCollections({
                     >
                       {row.name}
                     </Text>
+                    {row.isSmart && (
+                      <Badge
+                        variant="light"
+                        color="teal"
+                      >
+                        Smart
+                      </Badge>
+                    )}
                     {sourceIds.includes(row.collectionId) && (
                       <Badge variant="light">Game source</Badge>
                     )}
@@ -401,7 +431,7 @@ export function LibraryCollections({
                     size="sm"
                     c="dimmed"
                   >
-                    {row.description || 'A curated collection of games.'}
+                    {row.description || 'A shared collection of games.'}
                   </Text>
                   <Group gap="xs">
                     {shelf ? (
@@ -544,6 +574,69 @@ export function LibraryCollections({
           changes.
         </Text>
       )}
+      <Modal
+        opened={approval.length > 0}
+        onClose={() => setApproval([])}
+        title={`Attach to ${libraryName ?? 'this library'}?`}
+        centered
+      >
+        <Stack>
+          <Text size="sm">
+            Smart shelves update automatically for games people can already access. Featured shelves
+            can change Home immediately. Attaching a shelf does not grant access.
+          </Text>
+          <Stack
+            gap="xs"
+            mah="14rem"
+            style={{
+              overflowY: 'auto',
+            }}
+          >
+            {approval.map((id) => (
+              <Group
+                key={id}
+                gap="xs"
+              >
+                <Text
+                  size="sm"
+                  fw={600}
+                >
+                  {all.data?.find((c) => c.id === id)?.name}
+                </Text>
+                {smartIds.has(id) && (
+                  <Badge
+                    variant="light"
+                    color="teal"
+                  >
+                    Smart
+                  </Badge>
+                )}
+              </Group>
+            ))}
+          </Stack>
+          <Group justify="flex-end">
+            <Button
+              variant="default"
+              onClick={() => setApproval([])}
+            >
+              Cancel
+            </Button>
+            <Button
+              {...workspaceActionProps}
+              disabled={
+                unavailable || approval.some((id) => !options.some((option) => option.value === id))
+              }
+              onClick={() => {
+                if (approval.length === 1) void attach(approval[0], false, true);
+                else attachMany(approval, true);
+                setApproval([]);
+              }}
+            >
+              {approval.length === 1 ? 'Attach shelf' : `Attach ${approval.length} shelves`}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
       <Modal
         opened={attaching}
         onClose={() => setAttaching(false)}

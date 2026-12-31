@@ -154,6 +154,7 @@ function LibraryRows({
                   (item?.name ?? 'this library') +
                   (input.mode === 'LiveRules' ? ' (Live rules)' : ' (Published)')
                 }
+                description="Smart shelves update automatically for games people can already access."
                 checked={input === primary && value.inheritCollections}
                 onChange={(e) => inherit(input, e.currentTarget.checked)}
               />

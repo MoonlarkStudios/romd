@@ -3,6 +3,7 @@ import {
   Alert,
   Badge,
   Button,
+  Checkbox,
   Group,
   Modal,
   Skeleton,
@@ -64,6 +65,10 @@ function summary(
   }
   if (addCount === undefined) return browser.matchError ? 'Check selection' : 'Counting games…';
   if (!addCount && !removeCount && !browser.pins.length) {
+    if (browser.behavior)
+      return browser.behavior === 'Smart' ? 'Start automatic updates' : 'Stop automatic updates';
+    if (browser.sync && browser.smart && !browser.groups && !browser.exceptions.length)
+      return 'Refresh collection';
     if (browser.stop) return 'Stop following';
     if (browser.groups) return 'Update rules';
     if (browser.sync && browser.exceptions.length) return 'Save exceptions';
@@ -125,7 +130,9 @@ function Impact({
             c={audience.isShelf ? 'teal' : 'dimmed'}
           >
             {audience.isShelf
-              ? `Live shelf +${audience.shelfAdditions.toLocaleString()}${audience.shelfRemovals ? ` / −${audience.shelfRemovals.toLocaleString()}` : ''} now`
+              ? !audience.shelfAdditions && !audience.shelfRemovals
+                ? 'Live shelf · No change'
+                : `Live shelf +${audience.shelfAdditions.toLocaleString()}${audience.shelfRemovals ? ` / −${audience.shelfRemovals.toLocaleString()}` : ''} now`
               : 'No Live shelf'}
           </Text>
         )}
@@ -254,6 +261,16 @@ function Review({
   });
   const data = preview.data;
   const key = data?.reviewKey;
+  const activating = browser.behavior === 'Smart';
+  const holding = browser.behavior === 'Curated';
+  const automatic = activating || (browser.smart && !holding);
+  const shelves = data?.audiences.filter((a) => a.isShelf) ?? [];
+  const shelfIds = shelves.map((a) => a.id).join(',');
+  const [skipPage, setSkipPage] = useState(0);
+  const skipStart =
+    Math.min(skipPage, Math.max(0, Math.ceil(browser.exceptions.length / 8) - 1)) * 8;
+  const [approvedShelves, setApprovedShelves] = useState<string>();
+  const confirmShelves = activating && shelves.length > 0;
   const saving = save.isPending;
   const page = data?.items;
   const total =
@@ -293,35 +310,56 @@ function Review({
   }
   return (
     <Stack gap="sm">
-      <Group
-        justify="space-between"
-        gap="xs"
-      >
-        <Text
-          size="lg"
-          fw={650}
+      {!browser.behavior && (
+        <Group
+          justify="space-between"
+          gap="xs"
         >
-          {summary(browser, data?.addCount, data?.removeCount)}
-        </Text>
-        {browser.exceptions.length > 0 && (
           <Text
-            c="dimmed"
-            size="sm"
+            size="lg"
+            fw={650}
           >
-            {browser.exceptions.length.toLocaleString()} skipped
+            {summary(browser, data?.addCount, data?.removeCount)}
           </Text>
-        )}
-      </Group>
-      <Text
-        size="sm"
-        c="dimmed"
-      >
-        {collection
-          ? browser.updating
-            ? 'Surviving games keep their order. Arrivals append by title. Shared shelves change on save. Access changes on publication.'
-            : 'New games append in title order. Shelves update now for games already accessible. Access changes need publication.'
-          : 'Audience limits still apply. Live access stays the same until you publish.'}
-      </Text>
+          {browser.exceptions.length > 0 && (
+            <Text
+              c="dimmed"
+              size="sm"
+            >
+              {browser.exceptions.length.toLocaleString()} skipped
+            </Text>
+          )}
+        </Group>
+      )}
+      {activating ? (
+        <Alert
+          color="teal"
+          title="Update games automatically"
+        >
+          Matching games join after each successful refresh. Games that stop matching leave unless
+          pinned. Skips stay out. Access still requires publication.
+        </Alert>
+      ) : holding ? (
+        <Alert
+          color="blue"
+          title="Keep the current collection"
+        >
+          {browser.groups?.length === 0
+            ? 'Your last rule will stop. Every current game becomes a handpick. Order, notes and skips stay intact.'
+            : 'Automatic updates stop. Keep the current games, rules, pins and skips. Future changes wait for your approval.'}
+        </Alert>
+      ) : (
+        <Text
+          size="sm"
+          c="dimmed"
+        >
+          {collection
+            ? browser.updating
+              ? 'Surviving games keep their order. Arrivals append by title. Shared shelves change on save. Access changes on publication.'
+              : 'New games append in title order. Shelves update now for games already accessible. Access changes need publication.'
+            : 'Audience limits still apply. Live access stays the same until you publish.'}
+        </Text>
+      )}
       {rulesChanged && (
         <div className={classes.ruleReview}>
           <Group gap={6}>
@@ -330,19 +368,38 @@ function Review({
               size="sm"
               fw={650}
             >
-              {browser.stop
-                ? `Stop following ${ruleLabel(browser.stop)}`
-                : browser.groups
-                  ? 'New collection rules'
-                  : browser.sync
-                    ? 'Update from saved filters'
-                    : browser.following.length
-                      ? 'Keep updated'
-                      : browser.choices.size
-                        ? 'Individual choices'
-                        : 'Rule exceptions'}
+              {browser.behavior
+                ? holding
+                  ? browser.groups?.length === 0
+                    ? 'Keep current games'
+                    : 'Rules kept for review'
+                  : 'Rules to follow'
+                : browser.stop
+                  ? `Stop following ${ruleLabel(browser.stop)}`
+                  : browser.groups
+                    ? 'New collection rules'
+                    : browser.sync
+                      ? browser.smart
+                        ? 'Refresh from saved rules'
+                        : 'Update from saved filters'
+                      : browser.following.length
+                        ? 'Keep updated'
+                        : browser.choices.size
+                          ? 'Individual choices'
+                          : 'Rule exceptions'}
             </Text>
           </Group>
+          {browser.behavior &&
+            !browser.groups &&
+            browser.rules.map((rule, index) => (
+              <Text
+                size="sm"
+                key={rule.key}
+              >
+                {index ? 'or ' : ''}
+                {ruleLabel(rule)}
+              </Text>
+            ))}
           {browser.groups && (
             <>
               {browser.groups.map((group, index) => (
@@ -362,10 +419,16 @@ function Review({
                     ` · ${data.rulePreview.groupCounts[index].toLocaleString()} ${data.rulePreview.groupCounts[index] === 1 ? 'match' : 'matches'}`}
                 </Text>
               ))}
-              {!browser.groups.length && (
+              {!browser.groups.length && !holding && (
                 <Text size="sm">Stop following every rule. Handpicks and saved skips stay.</Text>
               )}
-              {!!browser.groups.length && <Text size="xs">Future changes wait for approval.</Text>}
+              {!!browser.groups.length && !activating && (
+                <Text size="xs">
+                  {automatic
+                    ? 'Future matches update automatically.'
+                    : 'Future changes wait for approval.'}
+                </Text>
+              )}
             </>
           )}
           {editRules && (
@@ -385,11 +448,20 @@ function Review({
               size="sm"
               fw={600}
             >
-              {browser.page?.pickedCount.toLocaleString()} →{' '}
-              {data.rulePreview.selected.toLocaleString()}{' '}
-              {data.rulePreview.selected === 1 ? 'game' : 'games'} ·{' '}
-              {data.addCount.toLocaleString()} arriving · {data.removeCount.toLocaleString()}{' '}
-              leaving
+              {browser.behavior && !data.addCount && !data.removeCount ? (
+                `${data.rulePreview.selected.toLocaleString()} ${data.rulePreview.selected === 1 ? 'game' : 'games'} · No change to membership`
+              ) : (
+                <>
+                  {browser.page?.pickedCount.toLocaleString()} →{' '}
+                  {data.rulePreview.selected.toLocaleString()}{' '}
+                  {data.rulePreview.selected === 1 ? 'game' : 'games'} ·{' '}
+                  {data.addCount.toLocaleString()} arriving · {data.removeCount.toLocaleString()}{' '}
+                  leaving
+                </>
+              )}
+              {holding &&
+                !!data.rulePreview.keptAsHandpicks &&
+                ` · ${data.rulePreview.keptAsHandpicks.toLocaleString()} converted to handpicks`}
             </Text>
           )}
           {choices.has('release') && (
@@ -421,7 +493,9 @@ function Review({
           {browser.following.length > 0 && (
             <Text size="xs">
               {collection
-                ? 'Review future additions and removals here before saving.'
+                ? automatic
+                  ? 'Future changes update the collection and its shelves automatically.'
+                  : 'Review future additions and removals here before saving.'
                 : 'Future matches join Draft automatically. Games that stop matching leave unless another source keeps them.'}
             </Text>
           )}
@@ -439,11 +513,13 @@ function Review({
           {!!browser.pins.length && (
             <Text size="xs">Pinned games stay even if they stop matching.</Text>
           )}
-          {data && !total && <Text size="xs">No current games will change.</Text>}
+          {data && !browser.behavior && !total && (
+            <Text size="xs">No current games will change.</Text>
+          )}
           {browser.updating && browser.exceptions.length > 0 && (
             <details>
               <summary>{browser.exceptions.length.toLocaleString()} skipped in this review</summary>
-              {browser.exceptions.slice(0, 8).map((game) => (
+              {browser.exceptions.slice(skipStart, skipStart + 8).map((game) => (
                 <Group
                   key={game.id}
                   gap="xs"
@@ -464,7 +540,31 @@ function Review({
                 </Group>
               ))}
               {browser.exceptions.length > 8 && (
-                <Text size="xs">Keep browsing to see all skipped games in the tray.</Text>
+                <Group
+                  gap="xs"
+                  mt="xs"
+                >
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    disabled={!skipStart}
+                    onClick={() => setSkipPage(skipStart / 8 - 1)}
+                  >
+                    Previous skips
+                  </Button>
+                  <Text size="xs">
+                    {skipStart + 1}–{Math.min(browser.exceptions.length, skipStart + 8)} of{' '}
+                    {browser.exceptions.length}
+                  </Text>
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    disabled={skipStart + 8 >= browser.exceptions.length}
+                    onClick={() => setSkipPage(skipStart / 8 + 1)}
+                  >
+                    Next skips
+                  </Button>
+                </Group>
               )}
             </details>
           )}
@@ -489,6 +589,15 @@ function Review({
               This will leave the collection empty. Pin any games you want to keep before saving.
             </Alert>
           )}
+          {confirmShelves && (
+            <Checkbox
+              label="I understand these shelves update automatically"
+              description={`For games people can already access, shelf and Home changes appear immediately in ${shelves.map((a) => a.name).join(', ')}.`}
+              checked={approvedShelves === shelfIds}
+              disabled={saving}
+              onChange={(e) => setApprovedShelves(e.currentTarget.checked ? shelfIds : undefined)}
+            />
+          )}
           {collection && !data.audiences.length && (
             <Text size="sm">No libraries currently use this collection.</Text>
           )}
@@ -507,32 +616,32 @@ function Review({
               remove access in at least one draft. Check the affected libraries before saving.
             </Alert>
           )}
-          <Group
-            justify="space-between"
-            gap={4}
-          >
-            <Text
-              size="sm"
-              fw={600}
+          {!!total && (
+            <Group
+              justify="space-between"
+              gap={4}
             >
-              {drill.outcome
-                ? `${audience?.name} · ${labels[drill.outcome] ?? drill.outcome}`
-                : total
-                  ? data.rulePreview
-                    ? 'Proposed changes'
-                    : 'Selected games'
-                  : 'No game changes'}
-            </Text>
-            {drill.outcome && (
-              <Button
-                size="compact-xs"
-                variant="subtle"
-                onClick={() => filter({})}
+              <Text
+                size="sm"
+                fw={600}
               >
-                Show all
-              </Button>
-            )}
-          </Group>
+                {drill.outcome
+                  ? `${audience?.name} · ${labels[drill.outcome] ?? drill.outcome}`
+                  : data.rulePreview
+                    ? 'Proposed changes'
+                    : 'Selected games'}
+              </Text>
+              {drill.outcome && (
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  onClick={() => filter({})}
+                >
+                  Show all
+                </Button>
+              )}
+            </Group>
+          )}
           {data.rulePreview && (data.addCount > 0 || data.removeCount > 0) && (
             <Group
               gap="xs"
@@ -737,7 +846,7 @@ function Review({
           onClick={close}
           disabled={saving}
         >
-          Keep browsing
+          {browser.behavior ? 'Cancel' : 'Keep browsing'}
         </Button>
         {stale ? (
           <Button
@@ -751,14 +860,20 @@ function Review({
         ) : (
           <Button
             loading={saving}
-            disabled={!key || preview.isFetching}
+            disabled={
+              !key || preview.isFetching || (confirmShelves && approvedShelves !== shelfIds)
+            }
             onClick={() => key && save.mutate(key)}
           >
-            {collection
-              ? rulesChanged
-                ? 'Save collection'
-                : 'Add to collection'
-              : 'Save to draft'}
+            {activating
+              ? 'Enable Smart'
+              : holding
+                ? 'Save as Curated'
+                : collection
+                  ? rulesChanged
+                    ? 'Save collection'
+                    : 'Add to collection'
+                  : 'Save to draft'}
           </Button>
         )}
       </Group>
@@ -782,7 +897,9 @@ export function ChangeTray({
   const start = Math.min(Math.max(0, Math.ceil(exceptions.length / 8) - 1), skipPage) * 8;
   const covers = browser.bulk ? browser.games.filter(browser.staged) : changes;
   const close = () => {
-    if (!save.isPending) setReview(false);
+    if (save.isPending) return;
+    if (browser.behavior) browser.reset();
+    else setReview(false);
   };
   return (
     <>
@@ -866,6 +983,8 @@ export function ChangeTray({
                   !browser.removeCount &&
                   !browser.choices.size &&
                   !browser.groups &&
+                  !browser.behavior &&
+                  !(browser.smart && browser.sync) &&
                   !browser.following.length &&
                   !browser.pins.length &&
                   !browser.stop &&
@@ -882,7 +1001,7 @@ export function ChangeTray({
       <Modal
         opened={review}
         onClose={close}
-        title={`${browser.managing ? 'Review changes' : 'Review picks'} · ${libraryName}`}
+        title={`${browser.behavior ? `Switch to ${browser.behavior}` : browser.managing ? 'Review changes' : 'Review picks'} · ${libraryName}`}
         size="lg"
         centered
       >

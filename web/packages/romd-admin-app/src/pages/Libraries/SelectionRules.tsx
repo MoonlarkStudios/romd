@@ -69,7 +69,9 @@ export function RuleChoices({ browser }: { browser: LibraryPicksState }) {
                 {reason ??
                   (filter.keepUpdated
                     ? collection
-                      ? 'Review future changes before updating shelves.'
+                      ? browser.smart
+                        ? 'Future matches update this collection and its shelves automatically.'
+                        : 'Review future changes before updating shelves.'
                       : 'Future matches join Draft. Publish to update Live.'
                     : 'Only these games. Select a highlighted game to skip it.')}
               </Text>
@@ -155,11 +157,13 @@ export function SavedRules({ browser }: { browser: LibraryPicksState }) {
         c="dimmed"
         mt={4}
       >
-        {collection
-          ? pending
-            ? 'Review these changes before they appear on shelves.'
-            : 'Up to date. New matches wait here for review.'
-          : 'New matches join Draft. Live changes only when you publish.'}{' '}
+        {browser.smart
+          ? 'Matches update automatically. Shelves can change immediately. Access changes on publication.'
+          : collection
+            ? pending
+              ? 'Review these changes before they appear on shelves.'
+              : 'Up to date. New matches wait here for review.'
+            : 'New matches join Draft. Live changes only when you publish.'}{' '}
         Choose an automatic game to skip it or pin it to keep it.
       </Text>
       {rules.map((rule) => (

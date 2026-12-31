@@ -53,7 +53,13 @@ export function useCollectionPlacements(collectionId: string, enabled = true) {
   });
 }
 
-export function CollectionAudiences({ collectionId }: { collectionId: string }) {
+export function CollectionAudiences({
+  collectionId,
+  smart,
+}: {
+  collectionId: string;
+  smart: boolean;
+}) {
   const placements = useCollectionPlacements(collectionId);
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
@@ -157,6 +163,7 @@ export function CollectionAudiences({ collectionId }: { collectionId: string }) 
       )}
       {error && <Alert color="red">{error}</Alert>}
       <CollectionAttachmentPicker
+        smart={smart}
         collectionId={collectionId}
         disabled={busy}
         onBusyChange={setBusy}
@@ -167,11 +174,13 @@ export function CollectionAudiences({ collectionId }: { collectionId: string }) 
 
 export function CollectionAttachmentDialog({
   collectionId,
+  smart,
   opened,
   onClose,
   onAttached,
 }: {
   collectionId: string;
+  smart: boolean;
   opened: boolean;
   onClose: () => void;
   onAttached: (message: string) => void;
@@ -187,6 +196,7 @@ export function CollectionAttachmentDialog({
       centered
     >
       <CollectionAttachmentPicker
+        smart={smart}
         collectionId={collectionId}
         onBusyChange={setBusy}
         onAttached={(message) => {
@@ -200,18 +210,21 @@ export function CollectionAttachmentDialog({
 
 function CollectionAttachmentPicker({
   collectionId,
+  smart,
   disabled = false,
   onBusyChange,
   onAttached,
 }: {
   collectionId: string;
+  smart: boolean;
   disabled?: boolean;
   onBusyChange: (busy: boolean) => void;
   onAttached?: (message: string) => void;
 }) {
   const libraries = useLibraries();
   const placements = useCollectionPlacements(collectionId);
-  const attach = useAttachCollectionToLibraries(collectionId);
+  const attach = useAttachCollectionToLibraries(collectionId, smart);
+  const [approval, setApproval] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const [failures, setFailures] = useState<
@@ -225,6 +238,7 @@ function CollectionAttachmentPicker({
     (library) => !placements.data?.some((placement) => placement.libraryId === library.id),
   );
   const availableIds = selected.filter((id) => options.some((option) => option.id === id));
+  const selectedKey = availableIds.join(',');
   const matching = options.filter((library) =>
     library.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
   );
@@ -307,6 +321,7 @@ function CollectionAttachmentPicker({
                     checked={availableIds.includes(library.id)}
                     onChange={(event) => {
                       const checked = event.currentTarget.checked;
+                      setApproval('');
                       setSelected((current) =>
                         checked
                           ? [
@@ -340,10 +355,24 @@ function CollectionAttachmentPicker({
               if the source library changes.
             </Text>
           )}
+          {smart && availableIds.length > 0 && (
+            <Checkbox
+              label="Allow automatic shelf updates"
+              description={`This shelf updates automatically for games people can already access. Home can change immediately in ${options
+                .filter((o) => availableIds.includes(o.id))
+                .map((o) => o.name)
+                .join(', ')}.`}
+              disabled={disabled || attach.isPending}
+              checked={approval === selectedKey}
+              onChange={(e) => setApproval(e.currentTarget.checked ? selectedKey : '')}
+            />
+          )}
           <Group justify="flex-end">
             <Button
               {...workspaceActionProps}
-              disabled={disabled || availableIds.length === 0}
+              disabled={
+                disabled || availableIds.length === 0 || (smart && approval !== selectedKey)
+              }
               loading={attach.isPending}
               onClick={async () => {
                 setFailures([]);
@@ -352,6 +381,7 @@ function CollectionAttachmentPicker({
                 try {
                   const failed = await attach.mutateAsync(availableIds);
                   const count = availableIds.length - failed.length;
+                  setApproval('');
                   setSelected(failed.map(({ libraryId }) => libraryId));
                   setFailures(failed);
                   const confirmation = count

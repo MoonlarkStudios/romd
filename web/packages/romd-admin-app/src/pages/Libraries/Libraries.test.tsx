@@ -1964,6 +1964,75 @@ describe('shared collection placement', () => {
     await screen.findByText(/shelf order or featured settings changed/);
     expect(replaceLibraryAttachments).not.toHaveBeenCalled();
   });
+  it('confirms automatic shelves by name before a mixed batch and leaves access unchanged', async () => {
+    vi.mocked(listCollections).mockResolvedValue({
+      data: finalPage([
+        {
+          id: 'one',
+          name: 'Racers',
+          behavior: 'Smart',
+        },
+        {
+          id: 'two',
+          name: 'Puzzles',
+          behavior: 'Curated',
+        },
+      ]),
+    } as never);
+    render(
+      <LibraryCollections
+        libraryId="kids"
+        libraryName="Kids"
+        sourceIds={[
+          'one',
+          'two',
+        ]}
+      />,
+    );
+    const all = await screen.findByRole('button', {
+      name: 'Show all 2 as shelves',
+    });
+    await userEvent.click(all);
+    const dialog = within(
+      await screen.findByRole('dialog', {
+        name: 'Attach to Kids?',
+      }),
+    );
+    expect(dialog.getByText('Racers')).toBeVisible();
+    expect(dialog.getByText('Puzzles')).toBeVisible();
+    expect(dialog.getByText(/Smart shelves update automatically/)).toBeVisible();
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+    await userEvent.click(
+      dialog.getByRole('button', {
+        name: 'Attach 2 shelves',
+      }),
+    );
+    await waitFor(() =>
+      expect(replaceLibraryAttachments).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: {
+            collections: [
+              {
+                collectionId: 'coop',
+                isFeatured: true,
+              },
+              {
+                collectionId: 'one',
+                isFeatured: true,
+                confirmSmart: true,
+              },
+              {
+                collectionId: 'two',
+                isFeatured: true,
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(updateLibrary).not.toHaveBeenCalled();
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
   it('adds missing source shelves only on request and preserves the existing order', async () => {
     vi.mocked(listCollections).mockResolvedValue({
       data: finalPage([

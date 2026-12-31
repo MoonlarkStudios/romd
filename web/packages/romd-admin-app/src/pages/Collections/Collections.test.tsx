@@ -518,7 +518,7 @@ describe('Collections', () => {
     await waitFor(() => expect(editor).toHaveFocus());
     expect(screen.getByText('A classic')).toBeVisible();
   });
-  describe('Curated collection rules', () => {
+  describe('Collection rules', () => {
     const racing = {
       key: 'A',
       genre: 'Racing',
@@ -639,6 +639,212 @@ describe('Collections', () => {
       await screen.findByText('New collection rules');
       return within(screen.getByRole('dialog'));
     }
+    function smartPreview() {
+      vi.mocked(previewGameSelection).mockResolvedValue({
+        data: {
+          reviewKey: 'observed-shelves',
+          items: finalPage([]),
+          visibleMatches: [],
+          addCount: 0,
+          removeCount: 0,
+          rulePreview: {
+            selected: 2,
+            uniqueMatches: 1,
+            overlap: 0,
+            skipped: 0,
+            groupCounts: [
+              1,
+            ],
+            arriving: 0,
+            leaving: 0,
+          },
+          audiences: [
+            {
+              id: 'kids',
+              name: 'Kids',
+              isSource: false,
+              isShelf: true,
+              shelfAdditions: 0,
+              shelfRemovals: 0,
+              outcomes: [],
+            },
+          ],
+        },
+      } as never);
+    }
+
+    it('opts into Smart from the rule editor and saves both exceptions during a pending swap', async () => {
+      const editor = await edit();
+      const smart = editor.getByRole('checkbox', {
+        name: 'Make this a Smart collection',
+      });
+      expect(smart).not.toBeChecked();
+      fireEvent.click(smart);
+      const review = editor.getByRole('button', {
+        name: 'Review changes',
+      });
+      await waitFor(() => expect(review).toBeEnabled());
+      fireEvent.click(review);
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: 'Pin Star',
+        }),
+      );
+      const skip = await screen.findByRole('button', {
+        name: 'Skip Moon',
+      });
+      await waitFor(() => expect(skip).toBeEnabled());
+      fireEvent.click(skip);
+      await screen.findByText('1 skipped in this review');
+      const save = screen.getByRole('button', {
+        name: 'Enable Smart',
+      });
+      await waitFor(() => expect(save).toBeEnabled());
+      fireEvent.click(save);
+      await waitFor(() => expect(applyGameSelection).toHaveBeenCalledOnce());
+      expect(vi.mocked(applyGameSelection).mock.calls[0][0].body).toMatchObject({
+        reviewKey: 'keep-order',
+        selection: {
+          except: [
+            'moon',
+          ],
+          rules: {
+            pin: [
+              'star',
+            ],
+            sync: true,
+            behavior: 'Smart',
+            replaceGroups: [
+              {
+                key: 'A',
+                genre: 'Racing',
+              },
+            ],
+          },
+        },
+      });
+    });
+
+    it('reviews Smart shelf updates even with zero changes, cancels cleanly and requires fresh consent', async () => {
+      smartPreview();
+      renderCollection('/collections/rpgs?tab=selection');
+      for (const cancel of [
+        true,
+        false,
+      ]) {
+        const start = await screen.findByRole('button', {
+          name: 'Make Smart',
+        });
+        await waitFor(() => expect(start).toBeEnabled());
+        fireEvent.click(start);
+        const dialog = within(await screen.findByRole('dialog'));
+        const consent = await dialog.findByRole('checkbox', {
+          name: /understand these shelves/,
+        });
+        const enable = dialog.getByRole('button', {
+          name: 'Enable Smart',
+        });
+        expect(enable).toBeDisabled();
+        expect(dialog.getByText(/appear immediately in Kids/)).toBeVisible();
+        fireEvent.click(consent);
+        await waitFor(() => expect(enable).toBeEnabled());
+        if (cancel) {
+          fireEvent.click(
+            dialog.getByRole('button', {
+              name: 'Cancel',
+            }),
+          );
+          await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+          expect(applyGameSelection).not.toHaveBeenCalled();
+        } else fireEvent.click(enable);
+      }
+      await waitFor(() => expect(applyGameSelection).toHaveBeenCalledOnce());
+      expect(vi.mocked(applyGameSelection).mock.calls[0][0].body).toMatchObject({
+        reviewKey: 'observed-shelves',
+        selection: {
+          revision: 'original',
+          rules: {
+            behavior: 'Smart',
+            sync: true,
+          },
+        },
+      });
+    });
+
+    it('offers retry on a failed Smart refresh and freezes the last complete list without replacing rules', async () => {
+      smartPreview();
+      vi.mocked(listCollectionPicks).mockResolvedValue({
+        data: {
+          ...saved,
+          collectionBehavior: 'Smart',
+          refreshState: 'Failed',
+        },
+      } as never);
+      renderCollection('/collections/rpgs?tab=selection');
+      expect(await screen.findByText('Refresh failed')).toBeVisible();
+      expect(
+        screen.getByRole('button', {
+          name: 'Review and retry',
+        }),
+      ).toBeEnabled();
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Switch to Curated',
+        }),
+      );
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(await dialog.findByText(/Keep the current games, rules/)).toBeVisible();
+      const save = dialog.getByRole('button', {
+        name: 'Save as Curated',
+      });
+      await waitFor(() => expect(save).toBeEnabled());
+      fireEvent.click(save);
+      await waitFor(() => expect(applyGameSelection).toHaveBeenCalledOnce());
+      const rules = vi.mocked(applyGameSelection).mock.calls[0][0].body.selection.rules;
+      expect(rules).toMatchObject({
+        behavior: 'Curated',
+        sync: false,
+      });
+      expect(rules?.replaceGroups).toBeUndefined();
+    });
+
+    it('stopping the last Smart rule reviews a Curated snapshot and converts all games to picks', async () => {
+      smartPreview();
+      vi.mocked(listCollectionPicks).mockResolvedValue({
+        data: {
+          ...saved,
+          collectionBehavior: 'Smart',
+          refreshState: 'Current',
+          skippedCount: 1,
+        },
+      } as never);
+      const editor = await edit();
+      fireEvent.click(
+        editor.getByRole('button', {
+          name: 'Stop following',
+        }),
+      );
+      expect(await editor.findByText(/Smart collections need a rule/)).toBeVisible();
+      expect(await editor.findByText('1 saved skip kept')).toBeVisible();
+      const review = editor.getByRole('button', {
+        name: 'Review changes',
+      });
+      await waitFor(() => expect(review).toBeEnabled());
+      fireEvent.click(review);
+      await screen.findByText(/Every current game becomes a handpick/);
+      const save = screen.getByRole('button', {
+        name: 'Save as Curated',
+      });
+      await waitFor(() => expect(save).toBeEnabled());
+      fireEvent.click(save);
+      await waitFor(() => expect(applyGameSelection).toHaveBeenCalledOnce());
+      expect(vi.mocked(applyGameSelection).mock.calls[0][0].body.selection.rules).toMatchObject({
+        behavior: 'Curated',
+        sync: false,
+        replaceGroups: [],
+      });
+    });
+
     it('opens the two directions of a pending swap from the directory without loading the whole list', async () => {
       mockListCollections.mockResolvedValue({
         data: finalPage([
@@ -1251,6 +1457,94 @@ describe('Collections', () => {
     mockGetCurrentUser.mockResolvedValue({
       data: null,
       error: undefined,
+    });
+  });
+
+  it('confirms automatic shelf updates for the selected libraries and leaves previous shelves alone', async () => {
+    mockGetCollectionDetail.mockResolvedValue({
+      data: {
+        ...collectionPage(rpgDetail),
+        behavior: 'Smart',
+      },
+    } as never);
+    vi.mocked(listLibraries).mockResolvedValue({
+      data: finalPage([
+        {
+          id: 'east',
+          name: 'East',
+        },
+        {
+          id: 'west',
+          name: 'West',
+        },
+      ]),
+    } as never);
+    vi.mocked(listLibraryAttachments).mockResolvedValue({
+      data: [
+        {
+          collectionId: 'original',
+          isFeatured: false,
+        },
+      ],
+    } as never);
+    vi.mocked(replaceLibraryAttachments).mockResolvedValue({
+      data: undefined,
+    } as never);
+    renderCollection('/collections/rpgs');
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Show as shelf',
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole('checkbox', {
+        name: 'East',
+      }),
+    );
+    const allow = screen.getByRole('checkbox', {
+      name: 'Allow automatic shelf updates',
+    });
+    expect(
+      screen.getByRole('button', {
+        name: 'Add to 1 library',
+      }),
+    ).toBeDisabled();
+    fireEvent.click(allow);
+    fireEvent.click(
+      screen.getByRole('checkbox', {
+        name: 'West',
+      }),
+    );
+    expect(allow).not.toBeChecked();
+    expect(
+      screen.getByRole('button', {
+        name: 'Add to 2 libraries',
+      }),
+    ).toBeDisabled();
+    fireEvent.click(allow);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Add to 2 libraries',
+      }),
+    );
+    await waitFor(() => expect(replaceLibraryAttachments).toHaveBeenCalledTimes(2));
+    expect(replaceLibraryAttachments).toHaveBeenCalledWith({
+      path: {
+        libraryId: 'east',
+      },
+      body: {
+        collections: [
+          {
+            collectionId: 'original',
+            isFeatured: false,
+          },
+          {
+            collectionId: 'rpgs',
+            isFeatured: true,
+            confirmSmart: true,
+          },
+        ],
+      },
     });
   });
 

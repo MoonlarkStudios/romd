@@ -729,6 +729,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
       )}
       {active === 'collections' && (
         <LibraryCollections
+          libraryName={library.name}
           libraryId={libraryId}
           sourceIds={library.configuration?.sourceCollectionIds}
         />

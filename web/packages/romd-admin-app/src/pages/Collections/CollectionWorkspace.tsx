@@ -198,7 +198,7 @@ function CollectionEditor() {
                     variant="light"
                     color="teal"
                   >
-                    Curated
+                    {detail.behavior === 'Smart' ? 'Smart' : 'Curated'}
                   </Badge>
                 )}
               </Group>
@@ -463,7 +463,10 @@ function CollectionEditor() {
       )}
       {tab === 'audiences' && (
         <div className={classes.panel}>
-          <CollectionAudiences collectionId={collectionId} />
+          <CollectionAudiences
+            smart={detail.behavior === 'Smart'}
+            collectionId={collectionId}
+          />
         </div>
       )}
       {tab === 'preview' && (
@@ -474,6 +477,7 @@ function CollectionEditor() {
       )}
       {permissions.canManageUsers && (
         <CollectionAttachmentDialog
+          smart={detail.behavior === 'Smart'}
           key={`attach-${collectionId}`}
           collectionId={collectionId}
           opened={attaching}

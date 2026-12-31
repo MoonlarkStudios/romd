@@ -22,7 +22,7 @@ import { GENRES } from '../Catalog/CatalogFilters';
 import { GameSystemFilter } from '../Catalog/GameBrowserControls';
 import { ruleLabel } from '../Libraries/SelectionRules';
 import { type LibraryPicksState, previewSelection } from '../Libraries/useLibraryPicks';
-import classes from './CuratedRuleEditor.module.css';
+import classes from './CollectionRuleEditor.module.css';
 
 type Row = {
   group: CollectionRuleGroup;
@@ -67,7 +67,7 @@ function initialRows(saved: SavedGameRule[], proposed?: CollectionRuleGroup[]): 
   ];
 }
 
-export function CuratedRuleEditor({
+export function CollectionRuleEditor({
   targetId,
   browser,
   focusKey,
@@ -78,7 +78,7 @@ export function CuratedRuleEditor({
   browser: LibraryPicksState;
   focusKey?: string;
   onClose: () => void;
-  onReview: (groups: CollectionRuleGroup[], skipped: string[]) => void;
+  onReview: (groups: CollectionRuleGroup[], skipped: string[], activate: boolean) => void;
 }) {
   const { page, rules } = browser;
   const systems = useManagedSystems();
@@ -104,7 +104,8 @@ export function CuratedRuleEditor({
   const [rebased, setRebased] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [discard, setDiscard] = useState(false);
-  const dirty = history.length > 0 || rebased;
+  const [activate, setActivate] = useState(browser.behavior === 'Smart');
+  const dirty = history.length > 0 || rebased || activate !== (browser.behavior === 'Smart');
   useDraft(dirty, 'Your rule changes have not been reviewed. Stay here to finish or discard them.');
   function change(next: Row[]) {
     setHistory((h) => [
@@ -150,7 +151,10 @@ export function CuratedRuleEditor({
       rows,
     ],
   );
-  const changed = JSON.stringify(proposed) !== JSON.stringify(rules.map(conditions));
+  const freeze = browser.smart && !proposed.length;
+  const enableSmart = activate && !browser.smart && proposed.length > 0;
+  const behavior = freeze ? 'Curated' : enableSmart ? 'Smart' : undefined;
+  const changed = enableSmart || JSON.stringify(proposed) !== JSON.stringify(rules.map(conditions));
   const duplicate = new Set(proposed.map(signature)).size !== proposed.length;
   const incomplete = rows.some((r) => !r.removed && unrestricted(r.group) && !r.entire);
   const [settled] = useDebouncedValue(proposed, 220);
@@ -163,10 +167,11 @@ export function CuratedRuleEditor({
     settled === proposed &&
     proposed.length <= 32;
   const stagedSkips = browser.exceptions.map((game) => game.id);
-  const pins = rebased ? [] : browser.pins;
+  const pins = rebased || freeze ? [] : browser.pins;
   const check = useQuery({
     queryKey: [
-      'curated-preview',
+      'collection-rule-preview',
+      behavior,
       targetId,
       revision,
       settled,
@@ -190,6 +195,7 @@ export function CuratedRuleEditor({
           restore: [],
           pin: pins,
           replaceGroups: settled,
+          behavior,
         },
       };
       // Recheck staged arrival exceptions against the new union in bounded
@@ -261,6 +267,7 @@ export function CuratedRuleEditor({
   }
   const close = () => (dirty ? setDiscard(true) : onClose());
   const count = page?.pickedCount ?? 0;
+  const savedSkips = page?.skippedCount ?? 0;
   return (
     <Modal
       opened
@@ -278,7 +285,7 @@ export function CuratedRuleEditor({
             variant="light"
             color="teal"
           >
-            Curated
+            {browser.smart ? 'Smart' : 'Curated'}
           </Badge>
           <Text
             fw={600}
@@ -292,7 +299,8 @@ export function CuratedRuleEditor({
           size="sm"
         >
           Match all conditions within a rule. Games matching any rule count once.
-          {!!(page?.pendingAddCount || page?.pendingRemoveCount) &&
+          {!freeze &&
+            !!(page?.pendingAddCount || page?.pendingRemoveCount) &&
             ' This preview includes pending updates.'}
         </Text>
         {rebased && (
@@ -516,10 +524,23 @@ export function CuratedRuleEditor({
           <Alert color="orange">Two rules have the same conditions. Change or remove one.</Alert>
         )}
         {proposed.length > 32 && <Alert color="orange">Keep up to 32 rules.</Alert>}
+        {!browser.smart && proposed.length > 0 && (
+          <Checkbox
+            label="Make this a Smart collection"
+            checked={activate}
+            description={
+              activate
+                ? 'Follow changes automatically after the review. Pins and skips stay in effect.'
+                : 'Leave off to review each update before it changes the collection.'
+            }
+            onChange={(e) => setActivate(e.currentTarget.checked)}
+          />
+        )}
         {!proposed.length && (
           <Alert color="orange">
-            No rules will remain. Handpicks and saved exceptions stay. Pin any departing games you
-            want to keep in review.
+            {freeze
+              ? 'Smart collections need a rule. Switch to Curated and keep every current game as a handpick, in the same order. Your saved skips stay.'
+              : 'No rules will remain. Handpicks and saved exceptions stay. Pin any departing games you want to keep in review.'}
           </Alert>
         )}
         {conflict ? (
@@ -586,11 +607,19 @@ export function CuratedRuleEditor({
                   c="dimmed"
                   mt={4}
                 >
-                  {preview.uniqueMatches.toLocaleString()} unique{' '}
-                  {preview.uniqueMatches === 1 ? 'match' : 'matches'} ·{' '}
-                  {preview.overlap > 0 &&
-                    `${preview.overlap.toLocaleString()} ${preview.overlap === 1 ? 'overlap' : 'overlaps'} · `}
-                  {preview.skipped.toLocaleString()} skipped
+                  {!proposed.length ? (
+                    <>
+                      {savedSkips.toLocaleString()} saved {savedSkips === 1 ? 'skip' : 'skips'} kept
+                    </>
+                  ) : (
+                    <>
+                      {preview.uniqueMatches.toLocaleString()} unique{' '}
+                      {preview.uniqueMatches === 1 ? 'match' : 'matches'} ·{' '}
+                      {preview.overlap > 0 &&
+                        `${preview.overlap.toLocaleString()} ${preview.overlap === 1 ? 'overlap' : 'overlaps'} · `}
+                      {preview.skipped.toLocaleString()} skipped
+                    </>
+                  )}
                 </Text>
               </>
             ) : (
@@ -645,7 +674,7 @@ export function CuratedRuleEditor({
                 disabled={
                   !changed || !preview || !!conflict || browser.busy || (rebased && !confirmed)
                 }
-                onClick={() => preview && onReview(proposed, preview.kept)}
+                onClick={() => preview && onReview(proposed, preview.kept, enableSmart)}
               >
                 Review changes
               </Button>

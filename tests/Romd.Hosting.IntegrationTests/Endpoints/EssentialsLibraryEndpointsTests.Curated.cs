@@ -17,6 +17,7 @@ using Romd.Hosting.IntegrationTests.Infrastructure;
 using Romd.Infrastructure;
 using Romd.Infrastructure.Jobs;
 using Romd.Infrastructure.Libraries;
+using Romd.Persistence.Entities;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
@@ -40,6 +41,71 @@ public sealed partial class EssentialsLibraryEndpointsTests
     [InlineData(true)]
     public Task SmartRules_EqualCountSwap_RefreshIsAtomicAndRespectsConcurrentChoices(bool keepBothChoices) =>
         ExerciseSwapAsync(keepBothChoices, true);
+
+    [Fact]
+    public async Task SmartRules_NewLocalGamesAcrossMultipleBatches_EmptyAndRepopulateInStableOrder()
+    {
+        await using var fixture = await DeliveryFixture.CreateAsync();
+        await using var factory = fixture.CreateAdminHost();
+        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(ConfigureCurationWorker));
+        var actor = Guid.NewGuid();
+        await SeedAsync(fixture, actor);
+        using var admin = host.CreateClient().WithTestUser(actor, "curator@localhost", [RomdRoleType.Admin]);
+        var json = host.Services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+        var worker = new SmartCollectionWorker(host.Services.GetRequiredService<IServiceScopeFactory>(),
+            TimeProvider.System, NullLogger<SmartCollectionWorker>.Instance);
+        await using var db = fixture.CreateSetupDbContext();
+        const int collectionId = 1091;
+        db.Collections.Add(new CollectionEntity
+        {
+            Id = collectionId,
+            Name = "New local games",
+            CreatedAt = fixture.TimeProvider.GetUtcNow(),
+            CreatedByUserId = actor,
+            Behavior = Romd.Domain.Collections.CollectionBehavior.Smart,
+            CatalogRulesJson = """{"Filters":[{"PlatformId":1,"Genre":"Extra","LocalFilesOnly":true}],"Skipped":[]}"""
+        });
+        await db.SaveChangesAsync();
+
+        async Task RefreshAndCheckAsync(int[] expected)
+        {
+            await worker.ProcessPendingAsync(default);
+            var page = (await admin.GetFromJsonAsync<LibraryPickPage>(
+                $"/api/collections/{IdCoder.Encode(collectionId)}/picks?scope=Selected", json)).ShouldNotBeNull();
+            page.RefreshState.ShouldBe("Current");
+            page.AutomaticCount.ShouldBe(expected.Length);
+            page.Titles.Items.Count.ShouldBe(Math.Min(24, expected.Length));
+            var members = await db.CollectionItems.Where(i => i.CollectionId == collectionId)
+                .OrderBy(i => i.SortOrder).Select(i => i.TitleId).ToArrayAsync();
+            members.ShouldBe(expected);
+        }
+
+        await RefreshAndCheckAsync([]);
+        var ids = Enumerable.Range(1000, 1026).ToArray();
+        db.Titles.AddRange(ids.Reverse().Select(id => new TitleEntity
+        {
+            Id = id,
+            Name = $"Entry {id}",
+            NormalizedName = $"entry {id}",
+            Genre = "Extra",
+            HasLocalPayload = true,
+            PlatformId = 1,
+            EnrichmentStatus = "Completed",
+            CreatedAt = fixture.TimeProvider.GetUtcNow(),
+            CreatedByUserId = actor
+        }));
+        await db.SaveChangesAsync();
+        await RefreshAndCheckAsync(ids);
+        var extras = db.Titles.Where(t => t.Genre == "Extra");
+        await extras.ExecuteUpdateAsync(x => x.SetProperty(t => t.HasLocalPayload, false));
+        await RefreshAndCheckAsync([]);
+        await extras.Where(t => t.Id == 2000).ExecuteUpdateAsync(x => x.SetProperty(t => t.HasLocalPayload, true));
+        await RefreshAndCheckAsync([2000]);
+        await extras.ExecuteUpdateAsync(x => x.SetProperty(t => t.HasLocalPayload, true));
+        await RefreshAndCheckAsync([2000, .. ids.Where(id => id != 2000)]);
+        await extras.Where(t => t.Id == 2000).ExecuteDeleteAsync();
+        await RefreshAndCheckAsync([.. ids.Where(id => id != 2000)]);
+    }
 
     private sealed class RefreshClock : TimeProvider
     {
