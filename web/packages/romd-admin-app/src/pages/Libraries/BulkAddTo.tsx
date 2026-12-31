@@ -45,13 +45,13 @@ import { labels } from './selectionLabels';
 import { type Destination, destinationKey } from './singleGameSelection';
 import { applyReviewedSelection, pickLimit, previewSelection } from './useLibraryPicks';
 
-type Game = Pick<CatalogTitle, 'id' | 'name'>;
+type Game = Pick<CatalogTitle, 'id' | 'name' | 'systemKey'>;
 type Props = {
   games: Game[];
   capture?: CatalogGameCapture;
   scope: CatalogSelectionScope;
   exceptions: Game[];
-  onClose: () => void;
+  onClose: (skipped: ReadonlyMap<string, Game>) => void;
   onSaved: () => void;
   onRecapture?: () => void;
   initialName?: string;
@@ -131,7 +131,13 @@ export function ReviewGame({
         variant="subtle"
         disabled={locked}
         aria-label={(omitted ? 'Restore ' : 'Skip ') + item.name}
-        onClick={() => toggle(item)}
+        onClick={() =>
+          toggle({
+            id: item.id,
+            name: item.name,
+            systemKey: item.system.key,
+          })
+        }
       >
         {omitted ? 'Restore' : 'Skip'}
       </Button>
@@ -331,7 +337,7 @@ export function BulkAddTo({
         disabled: save.isPending,
       }}
       onClose={() => {
-        if (!save.isPending) onClose();
+        if (!save.isPending) onClose(skips);
       }}
     >
       <Group
@@ -384,7 +390,15 @@ export function BulkAddTo({
               justify="space-between"
               wrap="nowrap"
             >
-              <Text size="sm">{game.name}</Text>
+              <div className={classes.copy}>
+                <Text size="sm">{game.name}</Text>
+                <Text
+                  size="xs"
+                  c="dimmed"
+                >
+                  {game.systemKey.toUpperCase()}
+                </Text>
+              </div>
               <Button
                 disabled={locked}
                 size="compact-sm"

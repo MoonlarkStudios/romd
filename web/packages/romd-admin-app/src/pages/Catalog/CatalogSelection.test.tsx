@@ -37,9 +37,33 @@ vi.mock('../Libraries/BulkAddTo', () => ({
       <>
         <button
           type="button"
-          onClick={props.onClose}
+          onClick={() =>
+            props.onClose(
+              new Map(
+                props.exceptions.map((game) => [
+                  game.id,
+                  game,
+                ]),
+              ),
+            )
+          }
         >
           Cancel review
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            props.onClose(
+              new Map([
+                [
+                  second.id,
+                  second,
+                ],
+              ]),
+            )
+          }
+        >
+          Keep only Bramble Run skipped
         </button>
         <button
           type="button"
@@ -209,6 +233,33 @@ it('checks all matches explicitly, preserving skips across pages without selecti
   expect(api.batchSetTitleTracking).not.toHaveBeenCalled();
   expect(api.captureCatalogGames).toHaveBeenCalledOnce();
   expect(api.listCatalogTitles).toHaveBeenCalledTimes(2);
+});
+
+it('brings review edits back to both loaded titles and all matches without writing', async () => {
+  open();
+  fireEvent.click(await screen.findByLabelText('Select loaded titles'));
+  fireEvent.click(actions().getByText('Add to…'));
+  fireEvent.click(screen.getByText('Keep only Bramble Run skipped'));
+  expect(actions().getByText('1 selected')).toBeVisible();
+  expect(screen.getByLabelText('Select Bramble Run')).not.toBeChecked();
+  fireEvent.click(await actions().findByText('Select all 223 matches'));
+  await actions().findByText('223 selected · All matches');
+  fireEvent.click(screen.getByLabelText('Select Alpine Circuit'));
+  fireEvent.click(actions().getByText('Add to…'));
+  fireEvent.click(screen.getByText('Keep only Bramble Run skipped'));
+  expect(actions().getByText('222 selected · 1 skipped')).toBeVisible();
+  expect(screen.getByLabelText('Select Alpine Circuit')).toBeChecked();
+  expect(screen.getByLabelText('Select Bramble Run')).not.toBeChecked();
+  fireEvent.click(actions().getByText('Add to…'));
+  expect(review).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      capture,
+      exceptions: [
+        second,
+      ],
+    }),
+  );
+  expect(api.batchSetTitleTracking).not.toHaveBeenCalled();
 });
 
 it('captures the locked Systems scope without cursor or sort and refreshes a stale observation explicitly', async () => {

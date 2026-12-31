@@ -161,7 +161,8 @@ additions. Clear those filters before selecting all matches for a rule.
 
 Review the affected audiences, existing picks and blocked games. Use
 **Skip** or **Restore** in review, then **Add games**, **Add to draft**
-or **Create collection**. Adding games leaves tracking unchanged. If the
+or **Create collection**. Closing review keeps your checks and skips in
+Catalog without saving to the destination. Adding games leaves tracking unchanged. If the
 matches have changed, **Check matches again and clear skips** starts a
 fresh selection. If collection creation is unconfirmed, choose **Retry save**
 in the same dialog to recover the result.

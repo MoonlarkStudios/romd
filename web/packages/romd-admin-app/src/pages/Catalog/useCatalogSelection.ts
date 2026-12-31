@@ -9,6 +9,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const selectionLimit = 1000;
 
+type SkippedGame = Pick<CatalogTitle, 'id' | 'name' | 'systemKey'>;
+
 type Selection =
   | {
       capture?: never;
@@ -16,7 +18,7 @@ type Selection =
     }
   | {
       capture: CatalogGameCapture;
-      skipped: Map<string, CatalogTitle>;
+      skipped: ReadonlyMap<string, SkippedGame>;
       refreshed: boolean;
     };
 
@@ -24,7 +26,7 @@ interface Review {
   scope: CatalogSelectionScope;
   capture?: CatalogGameCapture;
   games: CatalogTitle[];
-  exceptions: CatalogTitle[];
+  exceptions: SkippedGame[];
 }
 
 async function captureMatches({
@@ -159,7 +161,22 @@ export function useCatalogSelection(
       });
     },
     review,
-    close: () => setReview(undefined),
+    close: (skipped: ReadonlyMap<string, SkippedGame>) => {
+      setReview(undefined);
+      setSelection((current) => {
+        if (current.capture)
+          return {
+            ...current,
+            skipped,
+            refreshed: false,
+          };
+        const ids = new Set(current.ids);
+        for (const id of skipped.keys()) ids.delete(id);
+        return {
+          ids,
+        };
+      });
+    },
     bulk: {
       capturing: isPending,
       matching: selection.capture?.count,
