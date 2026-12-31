@@ -11,13 +11,15 @@ public sealed partial class LibraryDraftEvaluator
 {
     private sealed record ResolvedChanges(SelectionWrite Write, HashSet<int> Matches, HashSet<int> Additions,
         HashSet<int> Removals, int[] Selected, Dictionary<int, string> Actions, int SavedSkips,
-        CollectionRulePreview? Preview);
+        CollectionRulePreview? Preview, SourcePlan? Source = null);
 
     // The same resolution drives the tray, the audience comparison and the locked write.
     // Only filters are saved for libraries. Collection membership is an ordered, reviewed snapshot.
     private async Task<ErrorOr<ResolvedChanges>> ResolveChangesAsync(SelectionInput input, PickDestination destination,
         string observation, CancellationToken ct)
     {
+        if (input.Source is { } source)
+            return await ResolveSourceAsync(input, source, destination, observation, ct);
         var prior = destination.Rules;
         var filters = prior.Filters;
         var keys = filters.Select(destination.RuleKey).ToList();

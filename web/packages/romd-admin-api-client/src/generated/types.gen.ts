@@ -914,6 +914,7 @@ export type GameSelection = {
     remove: Array<string>;
     except: Array<string>;
     rules?: null | GameRuleEdit;
+    source?: null | LibrarySelectionSource;
 };
 
 export type GameSelectionAudience = {
@@ -968,6 +969,7 @@ export type GameSelectionPreview = {
     pinCount?: number;
     restoreCount?: number;
     rulePreview?: null | CollectionRulePreview;
+    source?: null | LibrarySourcePreview;
 };
 
 export type GameSelectionTarget = 'Library' | 'Collection';
@@ -1628,6 +1630,7 @@ export type LibraryPickScope = 'Available' | 'Picked' | 'All' | 'Automatic' | 'S
 export type LibraryPickSummary = {
     revision: string;
     pickedCount: number;
+    sourceCollectionId?: null | string;
 };
 
 export type LibraryPreviewCollection = {
@@ -1710,7 +1713,28 @@ export type LibraryPublicationStatus = {
     latestAttempt: null | LibraryPublicationAttempt;
 };
 
+export type LibrarySelectionSource = {
+    behavior: string;
+    name?: null | string;
+    collectionId?: null | string;
+};
+
 export type LibrarySourceMode = 'Published' | 'LiveRules';
+
+export type LibrarySourcePreview = {
+    name: string;
+    behavior: string;
+    collectionId: null | string;
+    memberCount: number;
+    skipCount: number;
+    pinCount: number;
+    localAddCount: number;
+    additionalCount: number;
+    missingCount: number;
+    differentSkips: number;
+    sameFilters: boolean;
+    sameBehavior: boolean;
+};
 
 export type LibraryStats = {
     totalRomFiles: number;

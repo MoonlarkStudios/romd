@@ -49,13 +49,19 @@ public sealed partial class LibraryDraftEvaluator
         if (!input.Review)
             return new SelectionPlan(new(write.Add.Length, write.Remove.Length, input.Except.Length, visible, [],
                 new Page<GameSelectionItem> { Items = [], HasNextPage = false }, null, changes.SavedSkips,
-                input.Pin.Length, input.Restore.Length, changes.Preview), write);
+                input.Pin.Length, input.Restore.Length, changes.Preview, changes.Source?.Preview), write, changes.Source);
 
         var ordered = await context.Titles.Where(t => selected.Contains(t.Id))
             .OrderBy(t => t.Name).ThenBy(t => t.Id).Select(t => t.Id).ToArrayAsync(ct);
         if (ordered.Length != selected.Length)
             return SelectionInput.Changed();
         write = write with { Add = ordered.Where(changes.Additions.Contains).ToArray() };
+        var sourcePlan = changes.Source;
+        if (sourcePlan is not null)
+        {
+            var members = sourcePlan.Members.ToHashSet();
+            sourcePlan = sourcePlan with { Members = ordered.Where(members.Contains).ToArray() };
+        }
         // Keep departures in shelf order. Arrivals follow them in their exact append order.
         if (changes.Preview is not null)
         {
@@ -74,7 +80,7 @@ public sealed partial class LibraryDraftEvaluator
         }
         foreach (var (library, shelf, source) in targets)
         {
-            var impact = await SelectionImpactAsync(library, input, ordered, write, shelf, source, ct);
+            var impact = await SelectionImpactAsync(library, input, ordered, write, shelf, source, sourcePlan, ct);
             if (impact.IsError)
                 return impact.Errors;
             audiences.Add(impact.Value.Audience);
@@ -91,7 +97,7 @@ public sealed partial class LibraryDraftEvaluator
             observation, destination.Name, destination.Picked, destination.Excluded, destination.Automatic,
             input.Filters, input.Add, input.Remove, input.Except, input.Skip, input.Pin, input.Restore,
             destination.Behavior, destination.Rules, input.ReplaceGroups, input.Behavior, input.StopKey, input.Sync,
-            write, ordered, signatures);
+            write, ordered, signatures, input.Source, sourcePlan);
         var fingerprint = KeysetCursor.Fingerprint(key, input.AudienceId, input.Outcome, input.Direction);
         var cursor = KeysetCursor.Decode<IntegerPosition>(input.Cursor, fingerprint, p => p.IsValid);
         if (cursor.IsError)
@@ -127,7 +133,7 @@ public sealed partial class LibraryDraftEvaluator
             NextCursor = more ? KeysetCursor.Encode(new IntegerPosition(pageIds[^1]), fingerprint) : null
         };
         return new SelectionPlan(new(write.Add.Length, write.Remove.Length, input.Except.Length, visible, audiences,
-            page, key, changes.SavedSkips, input.Pin.Length, input.Restore.Length, changes.Preview), write);
+            page, key, changes.SavedSkips, input.Pin.Length, input.Restore.Length, changes.Preview, sourcePlan?.Preview), write, sourcePlan);
     }
 
     private async Task<List<(Library Library, bool Shelf, bool Source)>> AffectedAudiencesAsync(
@@ -161,7 +167,7 @@ public sealed partial class LibraryDraftEvaluator
     private sealed record SelectionImpact(GameSelectionAudience Audience, Dictionary<int, string> Reasons, string Signature);
 
     private async Task<ErrorOr<SelectionImpact>> SelectionImpactAsync(Library library, SelectionInput input,
-        int[] selected, SelectionWrite write, bool shelf, bool source, CancellationToken ct)
+        int[] selected, SelectionWrite write, bool shelf, bool source, SourcePlan? inline, CancellationToken ct)
     {
         if (!library.HasValidConfiguration)
             return Error.Conflict("Selection.InvalidAudience", $"Repair the settings for {library.Name} before saving.");
@@ -183,6 +189,11 @@ public sealed partial class LibraryDraftEvaluator
         }
         var saved = library.Configuration;
         var proposed = input.IsCollection ? saved : write.Apply(saved);
+        // Project the new edge on this audience only. A new collection has no persisted ID yet.
+        var supplied = inline?.Members.ToHashSet();
+        var link = new CollectionChange(input.Source?.CollectionId ?? 0, inline?.Members ?? [], true);
+        if (inline is not null)
+            proposed = proposed with { SourceCollectionIds = [.. proposed.SourceCollectionIds, link.CollectionId] };
         var plan = await LibrarySourcePlan.ResolveAsync(context, library.Id, saved, ct);
         if (plan is null)
             return LibraryErrors.SourceUnavailable();
@@ -199,6 +210,8 @@ public sealed partial class LibraryDraftEvaluator
             var current = facts.Select(t => plan.Apply(t)).ToArray();
             var next = !input.IsCollection ? current : facts.Select(t => plan.Apply(ChangeMembership(t,
                 entering.Contains(t.TitleId) ? include : leaving.Contains(t.TitleId) ? exclude : null))).ToArray();
+            if (supplied is not null)
+                next = current.Select(t => supplied.Contains(t.TitleId) ? ChangeMembership(t, link) : t).ToArray();
             before.UnionWith(MaterializedLibraryProjectionBuilder.Build(library.Id, current, saved)
                 .Titles.Where(t => t.IsOwned).Select(t => t.TitleId));
             var after = MaterializedLibraryProjectionBuilder.Build(library.Id, next, proposed)

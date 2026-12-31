@@ -23919,6 +23919,16 @@
                 "$ref": "#/components/schemas/GameRuleEdit"
               }
             ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LibrarySelectionSource"
+              }
+            ]
           }
         }
       },
@@ -24163,6 +24173,16 @@
               },
               {
                 "$ref": "#/components/schemas/CollectionRulePreview"
+              }
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LibrarySourcePreview"
               }
             ]
           }
@@ -27098,6 +27118,12 @@
           "pickedCount": {
             "type": "integer",
             "format": "int32"
+          },
+          "sourceCollectionId": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -27481,11 +27507,99 @@
           }
         }
       },
+      "LibrarySelectionSource": {
+        "required": [
+          "behavior"
+        ],
+        "type": "object",
+        "properties": {
+          "behavior": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "collectionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "LibrarySourceMode": {
         "enum": [
           "Published",
           "LiveRules"
         ]
+      },
+      "LibrarySourcePreview": {
+        "required": [
+          "name",
+          "behavior",
+          "collectionId",
+          "memberCount",
+          "skipCount",
+          "pinCount",
+          "localAddCount",
+          "additionalCount",
+          "missingCount",
+          "differentSkips",
+          "sameFilters",
+          "sameBehavior"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "behavior": {
+            "type": "string"
+          },
+          "collectionId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "memberCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "skipCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pinCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "localAddCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "additionalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "missingCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "differentSkips": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sameFilters": {
+            "type": "boolean"
+          },
+          "sameBehavior": {
+            "type": "boolean"
+          }
+        }
       },
       "LibraryStats": {
         "required": [

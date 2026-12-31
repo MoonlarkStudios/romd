@@ -17,9 +17,16 @@ public sealed record GameRuleEdit(IReadOnlyList<string> Skip, IReadOnlyList<stri
     IReadOnlyList<string>? Release = null, IReadOnlyList<string>? Exclude = null, IReadOnlyList<string>? ClearExclusion = null,
     IReadOnlyList<CollectionRuleGroup>? ReplaceGroups = null, string? Behavior = null);
 
+/// <summary>Choose one new collection name or compare an existing collection with the followed filters.</summary>
+public sealed record LibrarySelectionSource(string Behavior, string? Name = null, string? CollectionId = null);
+
+public sealed record LibrarySourcePreview(string Name, string Behavior, string? CollectionId, int MemberCount,
+    int SkipCount, int PinCount, int LocalAddCount, int AdditionalCount, int MissingCount,
+    int DifferentSkips, bool SameFilters, bool SameBehavior);
+
 public sealed record GameSelection(GameSelectionTarget Target, string TargetId, string Revision,
     IReadOnlyList<GameSelectionFilter> Filters, IReadOnlyList<string> Add, IReadOnlyList<string> Remove,
-    IReadOnlyList<string> Except, GameRuleEdit? Rules = null);
+    IReadOnlyList<string> Except, GameRuleEdit? Rules = null, LibrarySelectionSource? Source = null);
 
 public sealed record PreviewGameSelectionRequest(GameSelection Selection, bool Review,
     IReadOnlyList<string>? VisibleIds = null, string? AudienceId = null, string? Outcome = null, string? Cursor = null, string? Direction = null);
@@ -41,4 +48,4 @@ public sealed record CollectionRulePreview(int Selected, int UniqueMatches, int 
 public sealed record GameSelectionPreview(int AddCount, int RemoveCount, int ExceptionCount,
     IReadOnlyList<string> VisibleMatches, IReadOnlyList<GameSelectionAudience> Audiences,
     Page<GameSelectionItem> Items, string? ReviewKey, int SavedSkips = 0, int PinCount = 0, int RestoreCount = 0,
-    CollectionRulePreview? RulePreview = null);
+    CollectionRulePreview? RulePreview = null, LibrarySourcePreview? Source = null);

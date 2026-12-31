@@ -1,5 +1,6 @@
 using ErrorOr;
 using Microsoft.Extensions.Logging;
+using Romd.Admin.Application.Collections;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Libraries.Queries.BrowseLibrary;
 using Romd.Application.Common.Cqrs;
@@ -16,10 +17,12 @@ public sealed record SelectionFilter(string MatchKey, string? Query, int? System
 
 public sealed record RuleGroupInput(string? Key, CatalogFilter Filter);
 
+public sealed record SourceInput(string Behavior, string? Name, int? CollectionId);
+
 public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetId, string Revision, SelectionFilter[] Filters,
     int[] Add, int[] Remove, int[] Except, int[] Skip, int[] Restore, int[] Pin, bool Sync, string? StopKey,
     int[] Release, int[] Exclude, int[] ClearExclusion, bool Review, int[] Visible, int? AudienceId, string? Outcome, string? Cursor,
-    RuleGroupInput[]? ReplaceGroups, string? Direction, string? Behavior = null)
+    RuleGroupInput[]? ReplaceGroups, string? Direction, string? Behavior = null, SourceInput? Source = null)
 {
     public static Error Changed() => Error.Conflict("Selection.Changed",
         "The selection or audience changed. Review again before saving.");
@@ -123,9 +126,29 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
                 return Error.Validation("Selection.InvalidSystem", "Choose a known system.");
             filters.Add(new(f.MatchKey, f.Query, system, f.Genre, f.LocalFilesOnly, f.KeepUpdated));
         }
+        SourceInput? source = null;
+        if (selection.Source is { } requested)
+        {
+            if (selection.Target != GameSelectionTarget.Library || requested.Behavior is not ("Smart" or "Curated") ||
+                !filters.Any(f => f.KeepUpdated) || (requested.CollectionId is null) == (requested.Name is null) ||
+                selection.Rules is not null)
+                return Error.Validation("Selection.InvalidSource", "Choose a collection for the filters you want to keep updated.");
+            if (requested.CollectionId is { } existing)
+            {
+                if (!IdCoder.TryDecode(existing, out int collectionId))
+                    return Error.Validation("Selection.InvalidSource", "Choose an existing collection.");
+                source = new(requested.Behavior, null, collectionId);
+            }
+            else
+            {
+                if (CollectionInputValidation.DetailsError(requested.Name, null) is { } invalid)
+                    return invalid;
+                source = new(requested.Behavior, requested.Name!.Trim(), null);
+            }
+        }
         return new SelectionInput(actorId, selection.Target == GameSelectionTarget.Collection, id, selection.Revision,
             filters.ToArray(), add, remove, except, skip, restore, pin, edit.Behavior != "Curated" && (edit.Sync || groups is not null || edit.Behavior == "Smart"), edit.StopKey,
-            release, exclude, clear, request.Review, visible, audience, request.Outcome, request.Cursor, groups, request.Direction, edit.Behavior);
+            release, exclude, clear, request.Review, visible, audience, request.Outcome, request.Cursor, groups, request.Direction, edit.Behavior, source);
     }
 }
 
@@ -140,7 +163,9 @@ public sealed record SelectionWrite(int[] Add, int[] Remove, int[] Automatic, in
     };
 }
 
-public sealed record SelectionPlan(GameSelectionPreview Preview, SelectionWrite Write);
+public sealed record SourcePlan(LibrarySourcePreview Preview, int[] Members, CatalogRuleSet Rules, string? Observation);
+
+public sealed record SelectionPlan(GameSelectionPreview Preview, SelectionWrite Write, SourcePlan? Source = null);
 
 public sealed record PreviewGameSelectionQuery(PreviewGameSelectionRequest Request) : IQuery<GameSelectionPreview>;
 

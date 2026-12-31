@@ -32,4 +32,4 @@ public sealed record LibraryPickPage(string Name, string Revision, LibraryTitleS
 
 public sealed record UpdateLibraryPicksRequest(IReadOnlyList<string> Add, IReadOnlyList<string> Remove);
 
-public sealed record LibraryPickSummary(string Revision, int PickedCount);
+public sealed record LibraryPickSummary(string Revision, int PickedCount, string? SourceCollectionId = null);

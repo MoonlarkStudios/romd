@@ -7,6 +7,7 @@ using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
 using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Libraries.Queries.BrowseLibrary;
 using Romd.Application.Common.Cqrs;
+using Romd.Application.Common.Ids;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Application.Common.Security;
 using Romd.Contracts.Management.Libraries;
@@ -44,7 +45,12 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
                     return CollectionErrors.NotFound();
             }
             else
-                await libraries.LockSelectionSourcesAsync(baseline!.Configuration.CollectionInputs(), token);
+            {
+                var sources = baseline!.Configuration.CollectionInputs();
+                if (input.Source?.CollectionId is int existing)
+                    sources = [.. sources, existing];
+                await libraries.LockSelectionSourcesAsync(sources, token);
+            }
             await libraries.LockLibraryGraphAsync(baseline?.Configuration.SourceLibraryId, token,
                 baseline?.Configuration.LibraryInputs.Select(i => i.LibraryId).ToArray());
 
@@ -67,14 +73,32 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
             if (library is null || library.MaterializationRevision != baseline!.MaterializationRevision ||
                 library.MaterializationRevision.ToString() != input.Revision)
                 return SelectionInput.Changed();
-            return await SavePicksAsync(library, plan, token);
+            int? sourceId = input.Source?.CollectionId;
+            if (plan.Source is { } source && sourceId is null)
+            {
+                if (source.Observation is { } version && !await collections.CanActivateSmartAsync(version, token))
+                    return SelectionInput.Changed();
+
+                // Flush for the generated ID. A failed link rolls back both the list and its items.
+                var now = clock.GetUtcNow();
+                var creation = await collections.AddStagedAsync(Domain.Collections.Collection.CreateNew(source.Preview.Name, now), token);
+                await unitOfWork.FlushAsync(token);
+                sourceId = creation.ReadAfterFlush().Id;
+                var change = new SelectionWrite(source.Members, [], source.Members, [], source.Rules, [], [], [],
+                    source.Preview.Behavior, source.Observation);
+                await collections.AppendStagedAsync(sourceId.Value, change, audit.ActorId, now, token);
+            }
+            return await SavePicksAsync(library, plan, sourceId, token);
         }, logger, ct);
     }
 
-    private async Task<ErrorOr<LibraryPickSummary>> SavePicksAsync(Library library, SelectionPlan plan, CancellationToken ct)
+    private async Task<ErrorOr<LibraryPickSummary>> SavePicksAsync(Library library, SelectionPlan plan,
+        int? sourceId, CancellationToken ct)
     {
         var previous = library.Configuration;
         var configuration = plan.Write.Apply(previous);
+        if (sourceId is int linkedId)
+            configuration = configuration with { SourceCollectionIds = [.. previous.SourceCollectionIds, linkedId] };
         if (LibraryConfigurationValidator.Validate(configuration) is not null ||
             await libraries.ValidateConfigurationReferencesAsync(configuration, ct, library.Id) is not null)
             return LibraryErrors.InvalidConfiguration();
@@ -86,6 +110,7 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
         await outbox.EnqueueAsync(AdminRealtimeEventTypes.LibraryUpdated, library.ToUpdatedPayload(), ct);
         var saved = await libraries.GetByIdAsync(library.Id, ct);
         return saved is null ? LibraryErrors.NotFound() :
-            new LibraryPickSummary(saved.MaterializationRevision.ToString(), configuration.IncludeTitleIds.Count);
+            new LibraryPickSummary(saved.MaterializationRevision.ToString(), configuration.IncludeTitleIds.Count,
+                sourceId is int linked ? IdCoder.Encode(linked) : null);
     }
 }
