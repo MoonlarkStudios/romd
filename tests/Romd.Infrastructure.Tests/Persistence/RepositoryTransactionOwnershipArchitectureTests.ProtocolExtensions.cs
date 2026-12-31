@@ -26,6 +26,9 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
             "The existing locked catalog bootstrap owner flushes staged icon file identities before recording reference assets and typed catalog foreign keys; the bridge never flushes or commits.",
             Site("src/Romd.Persistence/ReferenceData/RomdCatalogImporter.cs", "RomdCatalogImporter", "ImportAsync", "SaveChangesAsync")),
         Boundary(TransactionBoundaryKind.WorkerProtocol,
+            "The worker locks one Smart collection through atomic membership and observation settlement. After rollback a fresh transaction fences retry metadata against the same revision so a failure cannot expose partial results or overwrite an intervening edit.",
+            Site("src/Romd.Infrastructure/Libraries/SmartCollectionWorker.cs", "SmartCollectionWorker", "ProcessPendingAsync", "BeginTransactionAsync", 2)),
+        Boundary(TransactionBoundaryKind.WorkerProtocol,
             "The worker's import source index commits each bounded batch in its own short read-committed transaction, independently of a user command. The entry row lock taken first must be held while the batch's member rows are replaced, so the call refuses a caller's transaction.",
             Site("src/Romd.Persistence/Repositories/ImportSourceIndex.cs", "ImportSourceIndex", "RecordAsync", "BeginTransactionAsync")),
         Boundary(TransactionBoundaryKind.WorkerProtocol,
@@ -40,9 +43,9 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
     public void ReviewedProtocolExtensions_HaveExactShapeAndDoNotReplaceMeasuredDebt()
     {
         var sites = ReviewedProtocolExtensions.SelectMany(boundary => boundary.Sites).ToArray();
-        sites.Length.ShouldBe(10);
-        sites.Sum(site => site.Count).ShouldBe(10);
-        sites.Select(site => site.Key).Distinct().Count().ShouldBe(10);
+        sites.Length.ShouldBe(11);
+        sites.Sum(site => site.Count).ShouldBe(12);
+        sites.Select(site => site.Key).Distinct().Count().ShouldBe(11);
         var measured = InitialDebt.Select(site => site.Key)
             .Concat(AdditionalTransactionBoundaries.SelectMany(boundary => boundary.Sites).Select(site => site.Key))
             .ToImmutableHashSet();
@@ -53,6 +56,7 @@ public sealed partial class RepositoryTransactionOwnershipArchitectureTests
             TransactionBoundaryKind.UnitOfWorkAdapter,
             TransactionBoundaryKind.BootstrapProtocol,
             TransactionBoundaryKind.BootstrapProtocol,
+            TransactionBoundaryKind.WorkerProtocol,
             TransactionBoundaryKind.WorkerProtocol,
             TransactionBoundaryKind.WorkerProtocol
         ]);
