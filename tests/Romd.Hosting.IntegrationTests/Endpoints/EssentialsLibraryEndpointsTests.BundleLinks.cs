@@ -163,6 +163,9 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var unlinked = await Review(path);
         unlinked.ProjectedGames.ShouldBe(10);
         unlinked.PublishedGames.ShouldBe(26);
+        using var restoreFromOldTab = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(full.Name, config), json);
+        restoreFromOldTab.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await Review(path)).Revision.ShouldBe(unlinked.Revision);
         var remaining = (await admin.GetFromJsonAsync<LibraryPickPage>(
             $"{path}/picks?scope=Inspect&titleId={IdCoder.Encode(11)}", json)).ShouldNotBeNull();
         var source = remaining.Summary.ShouldNotBeNull().Collections.Single();

@@ -113,10 +113,9 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                     return PicksChanged();
 
                 var previous = library.Configuration;
-                // Full, unversioned edits from an older tab must never detach a newly linked bundle.
+                // An old tab must neither drop a new link nor restore one removed since it loaded.
                 if (command.SetupPrecondition is null && command.Configuration is { } replacement &&
-                    previous.Bundles.Count > 0 && !previous.Bundles.Select(b => b.BundleId)
-                        .SequenceEqual(replacement.Bundles.Select(b => b.BundleId)))
+                    !previous.Bundles.Select(b => b.BundleId).ToHashSet().SetEquals(replacement.Bundles.Select(b => b.BundleId)))
                     return Error.Conflict("Libraries.BundleChanged", "Review bundle changes in Composition and save the current draft.");
                 // Catalog rules are edited only by the reviewed picker. A settings
                 // edit must preserve the current server-owned filters and exceptions.

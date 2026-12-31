@@ -2176,6 +2176,42 @@ describe('audience libraries', () => {
     expect(materializeLibrary).not.toHaveBeenCalled();
   });
 
+  it('routes advanced bundle changes to the revision-checked composition editor', async () => {
+    render(
+      <LibraryRules
+        section="games"
+        library={{
+          ...library,
+          configuration: {
+            ...defaultLibraryConfiguration,
+            titleSelectionMode: 'Builder',
+            bundles: [
+              {
+                id: 'lineup',
+                name: 'Essentials',
+                version: 'v1',
+                collectionIds: [
+                  'coop',
+                ],
+              },
+            ],
+          },
+        }}
+      />,
+    );
+    expect(
+      await screen.findByRole('link', {
+        name: 'Manage bundles in Composition',
+      }),
+    ).toHaveAttribute('href', `/libraries/${library.id}?tab=sources`);
+    expect(screen.getByText(/Linked bundles · Essentials/)).toBeVisible();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Add bundle',
+      }),
+    ).not.toBeInTheDocument();
+  });
+
   it('updates details independently without replaying sources, limits, or individual choices', async () => {
     vi.mocked(updateLibrary).mockResolvedValue({
       data: library,

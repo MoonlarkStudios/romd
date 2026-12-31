@@ -178,8 +178,23 @@ public sealed partial class EssentialsLibraryEndpointsTests
         };
         async Task Rebuild(string path, string name, LibraryConfiguration settings, int[] expected)
         {
-            using var result = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(name, settings), json);
+            // First repair the local configuration, including the broken parent reference.
+            // Link the bundle against that saved revision without resending individual picks.
+            using var repair = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(name, settings with { Bundles = [] }), json);
+            repair.StatusCode.ShouldBe(HttpStatusCode.OK, await repair.Content.ReadAsStringAsync());
+            var setup = (await admin.GetFromJsonAsync<Library>($"{path}/setup", json)).ShouldNotBeNull();
+            using var request = new HttpRequestMessage(HttpMethod.Put, $"{path}/setup")
+            {
+                Content = JsonContent.Create(settings with { IncludeTitleIds = [], ExcludeTitleIds = [] }, options: json)
+            };
+            request.Headers.IfMatch.ParseAdd($"\"{setup.Revision}\"");
+            using var result = await admin.SendAsync(request);
             result.StatusCode.ShouldBe(HttpStatusCode.OK, await result.Content.ReadAsStringAsync());
+            await CheckDraft(path, expected);
+        }
+
+        async Task CheckDraft(string path, int[] expected)
+        {
             var stats = (await admin.GetFromJsonAsync<LibraryPreviewStats>($"{path}/preview/stats", json)).ShouldNotBeNull();
             var draft = await ReadPagesAsync<LibraryPreviewTitle>(admin, Preview(path, stats, "Draft"), expected.Length);
             draft.Select(t => t.Id).Order().ShouldBe(expected.Select(IdCoder.Encode).Order());
@@ -203,7 +218,10 @@ public sealed partial class EssentialsLibraryEndpointsTests
 
         // A subsequent local publication cannot narrow the other account's access.
         int[] withoutEleven = [.. mainGames.Except([11])];
-        await Rebuild(main.Path, main.Library.Name, common with { ExcludeTitleIds = [IdCoder.Encode(11)] }, withoutEleven);
+        using var localEdit = await admin.PatchAsJsonAsync(main.Path,
+            new UpdateLibraryRequest(main.Library.Name, common with { ExcludeTitleIds = [IdCoder.Encode(11)] }), json);
+        localEdit.EnsureSuccessStatusCode();
+        await CheckDraft(main.Path, withoutEleven);
         await Run(main.Path, await Queue(main.Path));
         await CheckLive(adultClient, main.Library.Name, withoutEleven, mainLayout);
         await CheckLive(familyClient, family.Library.Name, familyGames, familyLayout);

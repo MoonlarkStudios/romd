@@ -370,6 +370,7 @@ export function LibraryRules({
                   />
                 )}
                 <LibraryBuilder
+                  dirty={dirty}
                   currentId={library.id}
                   value={form}
                   shelves={shelves}

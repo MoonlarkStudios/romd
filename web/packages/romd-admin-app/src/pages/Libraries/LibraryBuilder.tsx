@@ -1,5 +1,6 @@
 import {
   Alert,
+  Anchor,
   Badge,
   Group,
   MultiSelect,
@@ -9,6 +10,7 @@ import {
   Text,
   Title,
 } from '@mantine/core';
+import { Link } from 'react-router';
 import { useCatalogFilterFacets } from '../../hooks/api/useLibraryManagement';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
 import { BundlePicker } from './BundlePicker';
@@ -157,25 +159,43 @@ export function LibraryBuilder(props: Fields) {
           Combine collections and bundles. Overlapping games count once.
         </Text>
       </div>
-      <BundlePicker
-        bundles={f.bundles}
-        onChange={(bundles) =>
-          change({
-            bundles,
-          })
-        }
-        onUnpack={(bundle) =>
-          change({
-            bundles: f.bundles.filter((item) => item.id !== bundle.id),
-            sourceCollectionIds: [
-              ...new Set([
-                ...f.sourceCollectionIds,
-                ...bundle.collectionIds,
-              ]),
-            ],
-          })
-        }
-      />
+      {compact ? (
+        <BundlePicker
+          bundles={f.bundles}
+          onChange={(bundles) =>
+            change({
+              bundles,
+            })
+          }
+          onUnpack={(bundle) =>
+            change({
+              bundles: f.bundles.filter((item) => item.id !== bundle.id),
+              sourceCollectionIds: [
+                ...new Set([
+                  ...f.sourceCollectionIds,
+                  ...bundle.collectionIds,
+                ]),
+              ],
+            })
+          }
+        />
+      ) : (
+        <Text size="sm">
+          {f.bundles.length > 0 &&
+            `Linked bundles · ${f.bundles.map((bundle) => bundle.name).join(', ')}. `}
+          {props.currentId && !props.dirty ? (
+            <Anchor
+              component={Link}
+              to={`/libraries/${props.currentId}?tab=sources`}
+              size="sm"
+            >
+              Manage bundles in Composition
+            </Anchor>
+          ) : (
+            'Save this draft to manage bundles in Composition.'
+          )}
+        </Text>
+      )}
       <CollectionSources
         bundles={f.bundles}
         value={f.sourceCollectionIds}
