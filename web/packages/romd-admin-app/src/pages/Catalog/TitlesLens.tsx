@@ -1,18 +1,7 @@
-import {
-  ActionIcon,
-  Alert,
-  Button,
-  Checkbox,
-  Group,
-  Select,
-  Stack,
-  Text,
-  Title,
-  Tooltip,
-} from '@mantine/core';
+import { Alert, Button, Checkbox, Group, Select, Stack, Text, Title } from '@mantine/core';
 import { useElementSize, useLocalStorage } from '@mantine/hooks';
-import { IconBookmark, IconBookmarkOff, IconSparkles, IconX } from '@tabler/icons-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { IconSparkles } from '@tabler/icons-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { EnrichmentLauncher } from '../../components/Enrichment/EnrichmentLauncher';
 import { InspectorLayout } from '../../components/Workspace/InspectorLayout';
@@ -21,19 +10,26 @@ import {
   useInspectorSize,
 } from '../../components/Workspace/useInspectorSelection';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
-import { useCatalogCount, useCatalogSearch } from '../../hooks/api/useCatalogSearch';
+import {
+  catalogFilterQuery,
+  useCatalogCount,
+  useCatalogSearch,
+} from '../../hooks/api/useCatalogSearch';
 import { useSetTitlesTracking } from '../../hooks/api/useTitleActions';
 import { usePermissions } from '../../hooks/usePermissions';
 import { AddTo, type AddToGame } from '../Libraries/AddTo';
+import { BulkAddTo } from '../Libraries/BulkAddTo';
 import classes from './Catalog.module.css';
 import { ActiveCatalogFilters, CatalogFilters } from './CatalogFilters';
 import { CatalogGrid, type CatalogView } from './CatalogGrid';
 import { CatalogInspector, catalogInspectorId } from './CatalogInspector';
 import { CatalogLinkedTitle } from './CatalogLinkedTitle';
+import { CatalogSelectionActions } from './CatalogSelectionActions';
 import { UntrackConfirmation } from './CatalogTrackingAction';
 import { useRestoreCatalogPosition } from './catalogNavigation';
 import { GameLayoutControl, GameSearch } from './GameBrowserControls';
 import { type LockedCatalogFilters, useCatalogFilters } from './useCatalogFilters';
+import { selectionLimit, useCatalogSelection } from './useCatalogSelection';
 
 export interface LockedCatalogFilterLabels {
   systemKey?: string;
@@ -61,7 +57,7 @@ export function TitlesLens({
   const { canManageTitles, canManageUsers } = usePermissions();
   const { state, pathname, search } = useLocation();
   const [adding, setAdding] = useState<AddToGame>();
-  const addTo = canManageUsers && pathname === '/catalog' ? setAdding : undefined;
+  const addTo = canManageUsers ? setAdding : undefined;
   const [launching, setLaunching] = useState(false);
   const [confirmUntrack, setConfirmUntrack] = useState(false);
   const mutation = useSetTitlesTracking();
@@ -81,27 +77,11 @@ export function TitlesLens({
     canManageTitles,
     navigate,
   ]);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [savedView, setView] = useLocalStorage<string>({
     key: 'romd-catalog-view',
     defaultValue: 'list',
   });
   const view: CatalogView = savedView === 'list' ? 'list' : 'grid';
-  const filterIdentity = JSON.stringify(filters.filters);
-  const previousFilterIdentity = useRef(filterIdentity);
-  useEffect(() => {
-    if (previousFilterIdentity.current === filterIdentity) return;
-    setSelectedIds(new Set());
-    setConfirmUntrack(false);
-    // Keep the write lock across filter changes, then clear the previous scope's result.
-    if (mutation.isPending) return;
-    previousFilterIdentity.current = filterIdentity;
-    resetTracking();
-  }, [
-    filterIdentity,
-    mutation.isPending,
-    resetTracking,
-  ]);
   const catalogParams = {
     query: filters.filters.query || undefined,
     systemKey: filters.filters.systemKey,
@@ -117,7 +97,12 @@ export function TitlesLens({
   };
   const query = useCatalogSearch(catalogParams);
   const count = useCatalogCount(catalogParams);
-  const titles = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const titles = useMemo(
+    () => query.data?.pages.flatMap((page) => page.items) ?? [],
+    [
+      query.data,
+    ],
+  );
   const size = useInspectorSize();
   const preview = useInspectorSelection({
     param: 'title',
@@ -146,25 +131,33 @@ export function TitlesLens({
     totalCount != null
       ? `${titles.length.toLocaleString()} of ${totalCount.toLocaleString()} titles`
       : `${titles.length} shown${count.isPending ? ' · counting…' : ''}`;
-  const selected = titles.filter((item) => selectedIds.has(item.id));
   const updating = query.isPlaceholderData || filters.searchInput !== filters.filters.query;
   const bulkBusy = updating || mutation.isPending;
-  const toggle = useCallback(
-    (id: string) => {
-      if (bulkBusy) return;
-      resetTracking();
-      setSelectedIds((previous) => {
-        const next = new Set(previous);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      });
-    },
-    [
-      bulkBusy,
-      resetTracking,
-    ],
+  const selection = useCatalogSelection(
+    titles,
+    catalogFilterQuery(catalogParams),
+    bulkBusy,
+    resetTracking,
   );
+  const { clear, selected, bulk } = selection;
+  const matching = bulk.matching != null;
+  const checkedCount = matching ? selection.checkedIds.size : selected.length;
+  const filterIdentity = JSON.stringify(filters.filters);
+  const previousFilterIdentity = useRef(filterIdentity);
+  useEffect(() => {
+    if (previousFilterIdentity.current === filterIdentity) return;
+    clear();
+    setConfirmUntrack(false);
+    // Keep the write lock across filter changes, then clear the previous scope's result.
+    if (mutation.isPending) return;
+    previousFilterIdentity.current = filterIdentity;
+    resetTracking();
+  }, [
+    clear,
+    filterIdentity,
+    mutation.isPending,
+    resetTracking,
+  ]);
   const setTracked = (tracked: boolean) => {
     const titleIds = selected.filter((item) => !!item.isTracked !== tracked).map((item) => item.id);
     if (!titleIds.length) return;
@@ -175,7 +168,7 @@ export function TitlesLens({
       },
       {
         onSuccess: () => {
-          setSelectedIds(new Set());
+          clear();
           setConfirmUntrack(false);
         },
       },
@@ -194,15 +187,10 @@ export function TitlesLens({
   const selectAll = (
     <Checkbox
       aria-label="Select loaded titles"
-      disabled={updating || mutation.isPending || !titles.length}
-      checked={titles.length > 0 && selected.length === titles.length}
-      indeterminate={selected.length > 0 && selected.length < titles.length}
-      onChange={(event) => {
-        resetTracking();
-        setSelectedIds(
-          event.currentTarget.checked ? new Set(titles.map((item) => item.id)) : new Set(),
-        );
-      }}
+      disabled={selection.disabled || matching || !titles.length}
+      checked={titles.length > 0 && checkedCount === titles.length}
+      indeterminate={checkedCount > 0 && checkedCount < titles.length}
+      onChange={(event) => selection.selectLoaded(event.currentTarget.checked)}
     />
   );
   return (
@@ -275,67 +263,29 @@ export function TitlesLens({
                 )}
               </Group>
               {canManageTitles && (
-                <Group
-                  className={classes.selectionActions}
-                  data-empty={!selected.length || undefined}
-                  gap="xs"
-                  wrap="nowrap"
-                  role="region"
-                  aria-label="Selection actions"
-                  aria-hidden={!selected.length}
-                >
-                  <Text
-                    size="xs"
-                    className={classes.selectionCount}
-                    aria-live="polite"
-                  >
-                    {selected.length} selected
-                  </Text>
-                  {lockedFilters?.tracked !== 'tracked' && (
-                    <Button
-                      {...workspaceActionProps}
-                      size="xs"
-                      variant="light"
-                      leftSection={<IconBookmark size={15} />}
-                      disabled={
-                        !selected.some((item) => !item.isTracked) || mutation.isPending || updating
-                      }
-                      onClick={() => setTracked(true)}
-                    >
-                      Track
-                    </Button>
-                  )}
-                  <Button
-                    size="xs"
-                    variant="default"
-                    leftSection={<IconBookmarkOff size={15} />}
-                    disabled={
-                      !selected.some((item) => item.isTracked) || mutation.isPending || updating
-                    }
-                    onClick={() => {
-                      resetTracking();
-                      setConfirmUntrack(true);
-                    }}
-                  >
-                    Untrack
-                  </Button>
-                  <Tooltip label="Clear selection">
-                    <ActionIcon
-                      aria-label="Clear selection"
-                      variant="subtle"
-                      color="gray"
-                      disabled={!selected.length || mutation.isPending}
-                      onClick={() => {
-                        resetTracking();
-                        setSelectedIds(new Set());
-                      }}
-                    >
-                      <IconX size={16} />
-                    </ActionIcon>
-                  </Tooltip>
-                </Group>
+                <CatalogSelectionActions
+                  selected={selected}
+                  trackedOnly={lockedFilters?.tracked === 'tracked'}
+                  busy={bulkBusy}
+                  bulk={
+                    canManageUsers
+                      ? {
+                          ...bulk,
+                          total: totalCount,
+                        }
+                      : undefined
+                  }
+                  onTrack={() => setTracked(true)}
+                  onUntrack={() => {
+                    resetTracking();
+                    setConfirmUntrack(true);
+                  }}
+                  onClear={() => {
+                    resetTracking();
+                    clear();
+                  }}
+                />
               )}
-
               {canManageTitles && mutation.isSuccess && (
                 <Text
                   role="status"
@@ -366,6 +316,7 @@ export function TitlesLens({
                     variant="light"
                     size="xs"
                     leftSection={<IconSparkles size={15} />}
+                    disabled={matching || bulk.capturing}
                     onClick={() => setLaunching(true)}
                   >
                     Enrich titles
@@ -436,7 +387,10 @@ export function TitlesLens({
             <CatalogGrid
               selectAll={selectAll}
               onResetFilters={filters.clearFilters}
-              selectionDisabled={updating || mutation.isPending}
+              selectionDisabled={selection.disabled}
+              skipLimitReached={
+                matching && (bulk.skipped >= selectionLimit || bulk.skipped === bulk.matching)
+              }
               titles={titles}
               view={view}
               isLoading={query.isLoading}
@@ -446,8 +400,8 @@ export function TitlesLens({
               hasFilters={hasFilters}
               selectable={canManageTitles}
               onAddTo={addTo}
-              selectedIds={selectedIds}
-              onToggleSelected={toggle}
+              selectedIds={selection.checkedIds}
+              onToggleSelected={selection.toggle}
               preview={size.wide && pathname === '/catalog' ? preview : undefined}
             />
           )}
@@ -465,6 +419,14 @@ export function TitlesLens({
             <AddTo
               game={adding}
               onClose={() => setAdding(undefined)}
+            />
+          )}
+          {canManageUsers && selection.review && (
+            <BulkAddTo
+              {...selection.review}
+              onClose={selection.close}
+              onSaved={clear}
+              onRecapture={bulk.onCapture}
             />
           )}
           <UntrackConfirmation

@@ -14,6 +14,7 @@ import { collectionKeys } from '../../hooks/api/useCollectionManagement';
 import { ApiClientError, invalidateLibraries } from '../../hooks/api/useLibraryManagement';
 import { usePermissions } from '../../hooks/usePermissions';
 import classes from './AddTo.module.css';
+import { BulkAddTo } from './BulkAddTo';
 import { DestinationPicker, recentDestinationsKey } from './DestinationPicker';
 import { labels } from './selectionLabels';
 import { type Destination, destinationKey, reviewSingleGame } from './singleGameSelection';
@@ -214,6 +215,7 @@ export function AddTo({ game, onClose, preset, onSaved }: Props) {
   const compact = useMediaQuery('(max-width: 36em)');
   const cache = useQueryClient();
   const navigate = useNavigate();
+  const [creating, setCreating] = useState<string>();
   const [destination, choose] = useState(preset);
   const collection = destination?.target === 'Collection';
   const [attempt, setAttempt] = useState(0);
@@ -328,6 +330,20 @@ export function AddTo({ game, onClose, preset, onSaved }: Props) {
     destination,
   ]);
   if (!canManageUsers) return null;
+  if (creating !== undefined)
+    return (
+      <BulkAddTo
+        games={[
+          game,
+        ]}
+        scope={{}}
+        exceptions={[]}
+        initialName={creating}
+        onBack={() => setCreating(undefined)}
+        onClose={dismiss}
+        onSaved={() => complete(true)}
+      />
+    );
   return (
     <Modal
       opened
@@ -374,6 +390,7 @@ export function AddTo({ game, onClose, preset, onSaved }: Props) {
             actor={actor}
             hidden={!!destination}
             choose={choose}
+            onCreate={setCreating}
           />
         </div>
       )}

@@ -731,16 +731,19 @@ it('opens a filtered handpick link to a bounded catalog and reviews only edits a
   expect(api.getTitle).not.toHaveBeenCalled();
 });
 
-it('turns an all-matching selection into an ongoing filter without losing a skip or bypassing ratings', async () => {
-  api.listLibraryPicks.mockResolvedValue(
-    picks([
-      'Solar',
-      'Moon',
-    ]),
-  );
+it.each([
+  'IncludeOnly',
+  'Rules',
+])('offers one-time picks from the %s library URL without creating a library rule', async (mode) => {
+  const catalog = picks([
+    'Solar',
+    'Moon',
+  ]);
+  catalog.data.selectionMode = mode;
+  api.listLibraryPicks.mockResolvedValue(catalog);
   api.applyGameSelection.mockResolvedValue({
     data: {
-      pickedCount: 30000,
+      pickedCount: 31841,
     },
   });
   open('&tab=picks&systemKey=snes');
@@ -750,28 +753,22 @@ it('turns an all-matching selection into an ongoing filter without losing a skip
     }),
   );
   await screen.findByText('1,842 to add');
-  expect(
-    screen.getByRole('radio', {
-      name: 'Add once',
-    }),
-  ).toBeChecked();
+  expect(screen.queryByText('Keep updated')).toBeNull();
+  expect(screen.getByText(/Use a Dynamic collection to follow future matches/)).toBeVisible();
   fireEvent.click(
     screen.getByRole('button', {
       name: /Undo Solar/,
     }),
   );
-  fireEvent.click(screen.getByText('Keep updated'));
   await screen.findByText('1,841 to add');
-  expect(screen.getByText(/Future matches join Draft/)).toBeVisible();
   fireEvent.click(
     screen.getByRole('button', {
       name: 'Review changes',
     }),
   );
   const dialog = within(await screen.findByRole('dialog'));
-  expect(await dialog.findByText(/1 skipped across ongoing filters/)).toBeVisible();
   expect(
-    dialog.getByRole('button', {
+    await dialog.findByRole('button', {
       name: /Above rating limit/,
     }),
   ).toBeVisible();
@@ -780,14 +777,15 @@ it('turns an all-matching selection into an ongoing filter without losing a skip
       name: 'Save to draft',
     }),
   );
-  await screen.findByText(/Draft saved · Rules updated/);
-  expect(api.applyGameSelection.mock.calls[0][0].body).toMatchObject({
+  await screen.findByText(/Draft saved/);
+  const approved = api.applyGameSelection.mock.calls[0][0].body;
+  expect(approved).toMatchObject({
     reviewKey: 'checked',
     selection: {
+      target: 'Library',
       filters: [
         {
           systemKey: 'snes',
-          keepUpdated: true,
         },
       ],
       except: [
@@ -797,11 +795,29 @@ it('turns an all-matching selection into an ongoing filter without losing a skip
       remove: [],
     },
   });
+  expect(approved.selection.filters[0].keepUpdated).toBeUndefined();
+  expect(approved.selection.source).toBeUndefined();
 });
 
-it('can follow a filtered system with no new games yet', async () => {
+it('does not offer a standing filter for an empty legacy library result', async () => {
   const empty = picks([], true);
   empty.data.matchCount = 0;
+  api.listLibraryPicks.mockResolvedValue(empty);
+  open('&tab=picks&systemKey=snes');
+  await screen.findByText('No games match these filters');
+  expect(
+    screen.queryByRole('button', {
+      name: 'Follow future matches',
+    }),
+  ).toBeNull();
+  expect(api.previewGameSelection).not.toHaveBeenCalled();
+});
+
+it('can follow future matches in a new collection even before any games are available', async () => {
+  setupBuilder();
+  const empty = picks([], true);
+  empty.data.matchCount = 0;
+  empty.data.selectionMode = 'Builder';
   api.listLibraryPicks.mockResolvedValue(empty);
   open('&tab=picks&systemKey=snes');
   fireEvent.click(
@@ -819,13 +835,19 @@ it('can follow a filtered system with no new games yet', async () => {
       name: 'Add once',
     }),
   ).toBeDisabled();
+  expect(screen.getByLabelText(/Collection name/)).toBeVisible();
   await waitFor(() =>
-    expect(api.previewGameSelection.mock.calls.at(-1)?.[0].body.selection.filters).toMatchObject([
-      {
-        systemKey: 'snes',
-        keepUpdated: true,
+    expect(api.previewGameSelection.mock.calls.at(-1)?.[0].body.selection).toMatchObject({
+      filters: [
+        {
+          systemKey: 'snes',
+          keepUpdated: true,
+        },
+      ],
+      source: {
+        name: 'SNES',
       },
-    ]),
+    }),
   );
 });
 

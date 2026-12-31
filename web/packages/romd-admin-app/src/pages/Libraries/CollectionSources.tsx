@@ -1,4 +1,5 @@
 import { ActionIcon, Alert, Button, Checkbox, Group, Stack, Text, TextInput } from '@mantine/core';
+import type { LibraryBundle } from '@romd/admin-api-client';
 import { IconPlus, IconSearch, IconStack2, IconX } from '@tabler/icons-react';
 import { useId, useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -9,6 +10,7 @@ import { SourceCards } from './SourceCards';
 
 export function CollectionSources({
   value,
+  bundles = [],
   onChange,
   shelves,
   libraryId,
@@ -19,6 +21,7 @@ export function CollectionSources({
   unavailable = [],
 }: {
   value: string[];
+  bundles?: LibraryBundle[];
   onChange: (ids: string[]) => void;
   shelves?: string[] | null;
   libraryId?: string;
@@ -46,7 +49,15 @@ export function CollectionSources({
       },
     });
   };
-  const [expanded, setExpanded] = useState(!value.length || params.get('choose') === '1');
+  const allIds = [
+    ...new Set([
+      ...value,
+      ...bundles.flatMap((bundle) => bundle.collectionIds),
+    ]),
+  ];
+  const paths = (id: string) =>
+    bundles.filter((bundle) => bundle.collectionIds.includes(id)).map((bundle) => bundle.name);
+  const [expanded, setExpanded] = useState(!allIds.length || params.get('choose') === '1');
   const byId = new Map(
     query.data?.map((c) => [
       c.id,
@@ -76,7 +87,7 @@ export function CollectionSources({
           fw={600}
           aria-live="polite"
         >
-          Collections · {value.length} selected
+          {bundles.length ? 'Direct collections' : 'Collections'} · {value.length} selected
         </Text>
         <Group gap="xs">
           <Button
@@ -94,7 +105,7 @@ export function CollectionSources({
               size="compact-sm"
               variant="light"
               leftSection={<IconPlus size={15} />}
-              disabled={dirty || value.length + unavailable.length >= 500}
+              disabled={dirty || allIds.length + unavailable.length >= 500}
               onClick={create}
             >
               Create collection
@@ -177,7 +188,8 @@ export function CollectionSources({
                   checked={value.includes(c.id)}
                   disabled={
                     !value.includes(c.id) &&
-                    (unavailable.includes(c.id) || value.length + unavailable.length >= 500)
+                    (unavailable.includes(c.id) ||
+                      (!allIds.includes(c.id) && allIds.length + unavailable.length >= 500))
                   }
                   onChange={() => toggle(c.id)}
                 />
@@ -198,6 +210,16 @@ export function CollectionSources({
                   className={classes.sourceName}
                 >
                   {c.name}
+                  {paths(c.id).length > 0 && (
+                    <Text
+                      component="span"
+                      c="dimmed"
+                      size="xs"
+                      display="block"
+                    >
+                      Via {paths(c.id).join(' · ')}
+                    </Text>
+                  )}
                 </Text>
                 <Text
                   size="xs"
@@ -211,9 +233,11 @@ export function CollectionSources({
           </fieldset>
         </>
       )}
-      {libraryId && value.length > 0 && (
+      {libraryId && allIds.length > 0 && (
         <SourceCards
-          ids={value}
+          ids={allIds}
+          direct={value}
+          paths={paths}
           byId={byId}
           loading={query.isPending}
           remove={toggle}
@@ -276,7 +300,7 @@ export function CollectionSources({
           })}
         </ul>
       )}
-      {value.length === 0 && (
+      {allIds.length === 0 && (
         <Text
           size="sm"
           c="dimmed"

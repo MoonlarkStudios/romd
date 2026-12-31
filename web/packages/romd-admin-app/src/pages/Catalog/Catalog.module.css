@@ -58,11 +58,27 @@
 
 .stickyToolbar { position: sticky; top: var(--app-shell-header-offset, 60px); z-index: 5; }
 .resultsToolbar { background: var(--mantine-color-body); padding-block: var(--mantine-spacing-xs); border-bottom: 1px solid var(--mantine-color-default-border); }
+.selectionActions {
+  order: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-basis: 100%;
+  min-width: 0;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-xs);
+  background: var(--mantine-primary-color-light);
+  border-radius: var(--mantine-radius-sm);
+}
 .selectionActions[data-empty] { display: none; }
-.selectionCount { width: 12ch; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.selectionTools { margin-inline-start: auto; }
+.selectionCount { font-variant-numeric: tabular-nums; }
+@container inspector-list (width < 29rem) {
+  .selectionTools button { padding-inline: var(--mantine-spacing-xs); }
+  .selectionTools [data-position="left"] { display: none; }
+}
 .table th { position: sticky; top: calc(var(--app-shell-header-offset, 60px) + var(--catalog-toolbar-height, 56px)); z-index: 4; background: var(--mantine-color-body); }
 @media (max-width: 600px) {
-  .selectionActions { order: 3; flex-basis: 100%; }
   .viewControls { flex-basis: auto; }
 }
 

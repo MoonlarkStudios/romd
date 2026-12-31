@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Group, Loader, Stack, Tabs, Title } from '@mantine/core';
+import { Alert, Badge, Button, Group, Loader, Stack, Title } from '@mantine/core';
 import { IconArrowLeft, IconRefresh } from '@tabler/icons-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -11,7 +11,8 @@ import { workspaceActionProps } from '../../components/Workspace/workspaceAction
 import { useLibrarySetup } from '../../hooks/api/useLibraryManagement';
 import classes from './Libraries.module.css';
 import { LibraryGames } from './LibraryGames';
-import { libraryDirectory, libraryTabs, previewPath } from './libraryNavigation';
+import { LibrarySections } from './LibrarySections';
+import { libraryDirectory, previewPath } from './libraryNavigation';
 
 export function LibrarySetup({ libraryId }: { libraryId: string }) {
   const [params, setParams] = useSearchParams();
@@ -85,7 +86,10 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
     if (!tab || tab === active) return;
     const go = () =>
       setParams(path(tab), {
-        state,
+        state: {
+          ...state,
+          selectionOrigin: undefined,
+        },
       });
     if (tab === 'limits' || tab === 'sources')
       guard.navigateWithinEditor(() =>
@@ -136,47 +140,27 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
         </Title>
         <Group gap="xs">
           <Button
-            component={Link}
-            to={`?${path('games')}`}
-            variant="subtle"
-            color="gray"
+            {...workspaceActionProps}
+            variant="light"
+            onClick={() => onTab('preview')}
           >
-            Advanced setup
+            Preview
           </Button>
           {!dirty && (
             <Button
               {...workspaceActionProps}
               component={Link}
-              variant="light"
               to={`?${path('overview')}&review=publication`}
             >
-              Review publication
+              Review &amp; publish
             </Button>
           )}
         </Group>
       </Group>
-      <Tabs
-        className={classes.tabs}
-        classNames={{
-          list: classes.tabsList,
-          tab: classes.tab,
-        }}
-        value={active}
+      <LibrarySections
+        active={active}
         onChange={onTab}
-      >
-        <Tabs.List>
-          {libraryTabs
-            .filter(([key]) => key !== 'browse' || library.lastMaterializedAt)
-            .map(([key, name]) => (
-              <Tabs.Tab
-                key={key}
-                value={key}
-              >
-                {name}
-              </Tabs.Tab>
-            ))}
-        </Tabs.List>
-      </Tabs>
+      />
       {active === 'sources' &&
         state?.linkedSourceId &&
         library.configuration?.sourceCollectionIds?.includes(state.linkedSourceId) && (
@@ -217,7 +201,16 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
           </Alert>
         )}
       {!library.configuration || !library.revision ? (
-        <Alert color="orange">Open Advanced setup to check this library’s configuration.</Alert>
+        <Alert color="orange">
+          Check this library’s configuration.
+          <Button
+            component={Link}
+            to={`?${path('games')}`}
+            variant="subtle"
+          >
+            Advanced setup
+          </Button>
+        </Alert>
       ) : (
         <>
           {query.isError && (

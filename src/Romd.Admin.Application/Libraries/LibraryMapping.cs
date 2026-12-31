@@ -114,6 +114,8 @@ public static class LibraryMapping
             IncludeMatchingGames = config.IncludeMatchingGames,
             MatchingSystemKeys = config.MatchingPlatformIds.Select(systemKeys.Required).ToArray(),
             MatchingGenres = config.MatchingGenres,
+            Bundles = config.Bundles.Select(b => new LibraryBundle(IdCoder.Encode(b.BundleId), b.Name,
+                b.Revision.ToString(), b.CollectionIds.Select(IdCoder.Encode).ToArray())).ToArray(),
             SourceCollectionIds = config.SourceCollectionIds.Select(IdCoder.Encode).ToArray(),
             IncludeTitleIds = setupOnly ? [] : config.IncludeTitleIds.Select(IdCoder.Encode).ToList(),
             ExcludeTitleIds = setupOnly ? [] : config.ExcludeTitleIds.Select(IdCoder.Encode).ToList()

@@ -1,27 +1,31 @@
 # Audience libraries
 
-A library determines which games a person can access, which rating policy
-applies and which collections they see. Each account can have one assigned
-library, wherever the person plays. Choose collections as game sources,
-display them as shelves, or use them for both purposes. Start with [Your first library](first-library.md) for a
-complete walkthrough.
-
-A [Dynamic collection](collection-workspace.md#choose-automatic-updates) updates
-its membership automatically. Confirm automatic updates when adding a Dynamic
-shelf. Shelves and Home can change immediately for games people already have
-access to. If the collection also supplies or filters games, review the draft
-and publish to change access. While a required refresh is pending, the last
-published games remain available.
+A library determines which games an audience can access. Each person can have
+one assigned library wherever they play. Use [collections](collection-workspace.md)
+for game lists and ongoing rules. Group collections into a bundle to share
+a lineup across libraries. Each library has its own handpicks, exclusions,
+audience limits, shelves and publication. See [Your first library](first-library.md)
+for a walkthrough.
 
 ## Create or open a library
 
-Use **Libraries → New library** to name the library and set a maximum
-content-rating age. **Library builder** starts empty and limits access to
-tracked games by default. Select collections, turn on **All tracked games**
-or pick individual games, then choose **Create draft**.
-**All Titles** starts with owned games including untracked and unrated games.
-The library list and **Overview** show distinct owned games alongside published releases.
-Regional versions and revisions can give one game several releases.
+Choose **Libraries → New library**, name the audience and pick a starting point.
+
+| Starting point | What the draft includes |
+| --- | --- |
+| **Empty library** | Start with optional handpicks and add sources later. |
+| **Choose collections and bundles** | Combine selections you already maintain in Collections. |
+| **All tracked games** | Follow the games you track now and in the future. |
+| **All Titles** | Include owned games across all systems, including untracked and unrated games and refused classifications. |
+
+The first three options start with tracked games only. Set a maximum age
+and decide how to handle unrated games. **Create draft** opens **Composition**.
+Use **Sources** to choose games, **Audience limits** to decide which games
+qualify and **Shelves** to arrange collections for this audience.
+
+The library list and **Settings** show distinct owned games alongside
+published releases. Regional versions and revisions can give one game
+several releases.
 
 Search by library name or filter by publication status. Choose **Drafts and
 unpublished changes** to find libraries awaiting their first publication or an
@@ -31,11 +35,10 @@ library keeps your search and status filter.
 
 ## Browse published games
 
-Opening a published library starts in **All games**. **Live** shows the
-games people can access now. Before first publication the library opens in
-Draft preview. Use **Overview** for audience settings, people, publishing
-and exports. Choose **Add collection** to open the collection chooser in
-**Sources**. **Audience limits** controls what qualifies across the library.
+Open **Games** in a published library to browse **All games**. **Live**
+shows what people can access now. Before first publication you can inspect
+the Draft preview. Choose **Composition** to edit the lineup, **People** to
+assign accounts and **Settings** for draft health, library details and exports.
 
 - Press `/` to search by title or alternate name. Combine system, genre and
   availability filters. Type a system abbreviation such as `SNES` in the
@@ -59,11 +62,17 @@ filters intact. Use **Refresh games** if the results change again.
 
 ## Manage sources
 
-Use **Sources** to combine Curated and Dynamic collections. Edit their games
-and rules in Collections. Each card shows how many games qualify under the
-current settings. A game can count toward multiple collections and still
-appear only once in the library. Open a collection by name to see its shared
-selection. **Games here** inspects the saved selection in this library.
+In **Composition → Sources**, choose **Add collection** for a direct link
+or **Add bundle** to follow a shared group. A library can use up to 100
+bundles and 500 distinct collections in total. Each card shows how many games
+qualify under the current settings. A game can count toward several sources
+and still appear only once in the library.
+
+**Direct** and **Via** show how a collection reaches the draft. Removing a
+direct link leaves bundle links in place. Open a collection by name to see
+its shared selection. **Games here** inspects it in this library.
+
+Save the draft before choosing how a new source appears.
 
 - **Games only** supplies games without adding a shelf.
 - **Browsable shelf** lets people open the collection and browse games they
@@ -71,9 +80,12 @@ selection. **Games here** inspects the saved selection in this library.
 - **Featured on Home** also promotes the shelf. Home shows the first five
   populated featured shelves in order. Set the order in **Shelves**.
 
-Save a new source before choosing how it appears. Confirming **Change shelf
-now** updates display immediately. Removing a game source leaves its shelf
-in place. Removing a shelf preserves the source.
+Confirming **Change shelf now** updates display immediately. Removing a game
+source leaves its shelf in place. Removing a shelf preserves the source.
+A [Dynamic collection](collection-workspace.md#choose-automatic-updates)
+can update a shelf automatically for games people already have access to.
+Confirm automatic updates when adding the shelf. Publication waits for any
+pending refresh that affects game access.
 
 **All tracked games** follows tracking changes into the draft. Allowing
 untracked titles can admit games from other sources. The built-in source
@@ -89,7 +101,7 @@ Choose **Inspect selected games** to see the saved Draft selection. Use the
 list at the left or **Source view** on a phone. Search within a view by
 name or system. **All selected** counts games once before tracking, rating
 and release checks. **Handpicked** includes direct picks and pins.
-**Exceptions** lists skips across this library's ongoing filters.
+**Exceptions** shows skips from older library rules.
 **Excluded here** lists games blocked across all inputs in this library.
 
 Choose **Why?** on a row or **Why is this here?** in a Live game preview.
@@ -106,13 +118,32 @@ pick. **Clear exclusion** lets the remaining sources decide again. It does
 not recreate a replaced pick. Choose **Review changes** for the audience
 impact. **Keep browsing** retains staged changes, **Undo** reverses a row
 and **Clear selection** discards all staged edits. **Save to draft** leaves
-Live access unchanged until publication. Use **Advanced sources** to
-include, require or exclude other libraries and to require or exclude
-collections.
+Live access unchanged until publication.
+
+## Combine collections
+
+For example, create an [Essentials bundle](collection-workspace.md#group-collections-in-a-bundle)
+containing **First Picks** and **Family Night**. In each library, choose
+**Add bundle**, find **Essentials**, inspect the collections and choose
+**Link bundle**. Save the draft.
+
+- In **Essentials**, feature **First Picks** on Home.
+- In **Essentials – Family**, set a lower age limit, exclude any individual
+  games and feature **Family Night**. Add a family-only favorite as a handpick.
+
+Changing the bundle changes both drafts. Each library keeps its own limits,
+shelves and handpicks. Review and publish each audience separately.
+
+Expand a linked bundle to choose **Remove from this library** or **Unpack**.
+Unpacking replaces the bundle with direct links to its current collections.
+Edits to those collections still reach the draft. Later additions to the
+bundle only reach libraries that keep following it. If another editor
+changes a bundle, check the new lineup and choose **Use updated bundle**
+before saving.
 
 ## Create a collection in a library
 
-In the library builder, save any draft edits, then choose **Sources → Create
+Save any draft edits, then choose **Composition → Sources → Create
 collection**. Filter by system, genre or local files. **Add all … matching**
 starts a collection with **Keep updated** selected. Select a highlighted
 game to skip it. You can combine multiple filters in one collection.
@@ -145,9 +176,12 @@ in one step.
 
 Review the result before saving. A rating limit or missing release can
 keep a handpick hidden. Saving leaves tracking, collection membership,
-shelf placement and Live access unchanged. Libraries following this
-library's Live rules can also have pending changes. Review each affected
-draft before publishing.
+shelf placement and Live access unchanged.
+
+For a batch, [select games in Catalog](collection-workspace.md#select-all-matches-in-catalog),
+choose **Add to… → Libraries**, review the audience impact and choose
+**Add to draft**. These are one-time handpicks. Saved exclusions stay in
+place. Use a collection to follow future matches.
 
 Under **Sources → Only in this library**, choose **Add individual games**
 for one-time additions. Save edits to sources or limits first.
@@ -158,8 +192,8 @@ The handpicked and excluded counts open the corresponding saved games.
   **Handpicked** shows saved individual picks. **All games** also shows
   individual exclusions, which you can change in the editor.
 - Search by title or alias, filter by system or genre, or choose **Local files
-  only**. Live passes along your title, system and genre filters. Switch
-  between covers and a list, then choose games across searches and pages.
+  only**. Switch between covers and a list, then choose games across
+  searches and pages.
 - Use **Add … on page** for the remaining choices on one page of up to 24.
   **Add all … matching** captures every available match across pages.
   For example, filter to SNES, choose all matches, then clear the filter and
@@ -187,102 +221,46 @@ A pick alone does not guarantee access. **Preview draft** shows how tracking,
 ratings, file policy and other limits affect the audience. Saving picks leaves
 the published games and shelves unchanged.
 
-### Manage ongoing filters
+## Reuse handpicks as a collection
 
-For an existing library rule, choose **Sources → Inspect selected games**
-and select the rule to see all matches. A game must match
-all conditions in a filter. Matching any one filter is enough to join the
-draft. A game leaves when it stops matching unless another source or
-individual pick keeps it. Rule totals include pins and skips.
-Choose **Skip** or use **Pin** to keep a handpick. **Exceptions**
-lets you restore exceptions, including after you stop following a filter.
-Review the changes before saving. Publish separately to update Live.
+In **Composition → Sources**, open the **handpicked** count and choose
+**Create collection from handpicks**. Name the new Curated collection.
+**This page** copies the visible handpicks. **All … handpicks** includes
+every page, even games outside the current search or hidden by audience
+limits. Check the scope before reviewing.
 
-**Advanced setup → Add games** keeps the earlier filter editor available
-for compatible libraries. Use a Dynamic collection to share a rule across
-libraries. Each library applies its own limits.
+- **Copy only** creates a separate collection and leaves every pick in place.
+- **Replace these picks with the collection** links the new collection to
+  this draft and removes only the copied handpicks. Future collection edits
+  affect the draft. Older setups may offer only a copy.
 
-## Combine collections
+Choose **Review handpicks**. Check **Hidden in this library** and skip
+any games to keep local. Changing scope resets your skips. Choose **Create
+collection** or **Create and replace**. Shelf placement and Live access
+stay the same. If creation is unconfirmed, use **Retry save** in the same
+dialog to recover the result.
 
-In **Collections**, select **GameCube Essentials**, **Nintendo Top 50**
-and **PS1 Essentials**. Selections survive searches. Choose **Build library
-from 3**, name it **My Library** and create the draft. A game in two lists
-counts once. Each collection keeps its own order.
+## Work with an older setup
 
-Combine sources under **New library** or **Sources**. **Advanced setup**
-retains the original editor and conversion tools.
+Create new ongoing filters in [Collections](collection-workspace.md#edit-collection-rules).
+Existing library filters can still affect the draft. Use **Inspect selected
+games** to review their matches and exceptions. **Stop following** removes
+an existing rule after review. Check every added and removed game before
+publishing.
 
-| Control | Effect |
-| --- | --- |
-| **Game sources** | Take games from any included collection or library, plus individual additions. |
-| **All tracked games** | Follow every tracked game into the draft, subject to the same limits as other sources. |
-| **Include matching games** in Advanced setup | Also add games matching a selected system and genre. An empty filter accepts any value. Leaving both blank includes the whole catalog before limits. |
-| **Only keep games in** | Require membership in every listed collection and library. A requirement alone adds no games. |
-| **Exclude games from** | Remove matches from any excluded list or library and any games you exclude individually. |
-| **Audience limits** | Apply allowed systems, genres, tracking, ratings and file policy to all selections, including individual additions. |
+For an older handpicked library with no ongoing rules, **Review conversion**
+opens **Use library builder**. Select collections and choose **Compare
+handpicks**. **Keep exact selection** keeps unmatched picks and excludes
+extra games at conversion time. Later collection edits can change the
+draft. **Start from collections only** clears both individual lists.
 
-Use up to 500 collections across the three groups. Each collection can play
-one role. A library can appear once per reading mode. To combine another
-group of criteria, save it as a library and use it as an input.
-
-**Game results** shows which sources match and which limits apply. Search the
-catalog to find games outside the current selection. Choose **Manage local
-choice** to inspect the saved game. In **Advanced setup**, **Automatic** follows
-the sources. **Include individually** keeps a game if it leaves every included
-list. **Exclude from this library** hides it even when several lists supply
-it. These choices stay local. Clearing the last inclusion leaves an empty
-draft. Review removals before publication.
-
-### Convert an existing library
-
-Existing rules and handpicks retain their behavior until you open
-**Advanced setup**, choose **Use library builder** and save. For an existing handpicked library, individual
-additions and ongoing filters stay in place. If the library has no ongoing
-filters, select collections and choose **Compare handpicks**.
-**Keep exact selection** follows shared games, keeps only unmatched picks
-as individual additions and excludes extras. It preserves the original
-selection at conversion time. Future collection edits can change the draft.
-
-If the lists change before you save, compare again. Changing audience limits
-keeps the selection check active, but those limits may change eligibility.
-**Start from collections only** clears both individual lists. Check added
-and removed games before saving.
-
-Choose **Shelves** to display any of the lists. You can also display a
-different collection, such as **Start Here**. Only accessible games appear.
-Review and publish to change game access. Later membership changes flag
-the draft for a fresh review. A shelf reorder alone leaves selection intact.
-
-## Start from another library
-
-Open **Advanced sources** and use **Read next library from** before choosing a library. Each selected
-library keeps its own mode.
-
-- **Published** is the default. It uses the last published selection.
-- **Live rules** follows saved settings, including unpublished drafts.
-  Unsaved edits have no effect.
-
-For example, to build Family from Essentials, turn on **All tracked games**.
-Under **Advanced sources → Only keep games in**,
-choose **Live rules** and require **Essentials**. Keep untracked titles off,
-set the maximum age to **10+**, and add any Family exclusions. You can
-inherit shelves from one required library. Check **Game results**, save
-and review publication. Publishing Family changes access for Family alone.
-
-If Essentials uses the published games from Tracked, Family sees saved
-Essentials changes applied to that published selection. Tracked changes
-enter the selection when Tracked publishes. Each library applies its own
-tracking, rating, system and file settings.
-
-A change to the source selection flags dependent libraries for review.
-Each keeps its previous games until you publish it separately, including
-when you remove games. **Game results** compares the form with its saved
-settings. **Review publication** compares the saved result with what players
-can access. Shelf inheritance is independent of the game source mode
-and updates shelf placement on save.
-
-A library cannot use itself or a descendant as a source. Change the source
-of every dependent library before deleting its parent.
+New libraries cannot inherit games or shelf layouts from another library.
+If a library still depends on a parent, rebuild the shared selection with
+collections or a bundle and set up each audience separately. Older rules
+can let a handpick bypass a genre or parent limit. Check those games
+carefully. The existing test installation requires an
+[isolated cutover rehearsal](../development/library-cutover.md) before
+any change to that deployment.
 
 ## Choose games and ratings
 
@@ -295,12 +273,11 @@ In **Content ratings**, set the maximum age and choose what to do **When a
 game has no rating**. The default, **Flag for review**, keeps unrated games hidden. The
 strictest available rating board is used unless you choose another basis under
 **Rating sources and exceptions**. Imported files do not establish a reviewed
-age rating. Ratings apply to handpicked games and attached collections too.
+age rating.
 
-In existing rule-based libraries, individual additions can bypass genre
-filters and the source library. The builder applies these limits to all
-games. Check the removal list when converting. Existing handpicked libraries
-start from their explicit selection and can narrow a source.
+In the library builder, every game must pass the audience limits, including
+handpicks and games from bundles. A game can stay in the selection while
+a rating or file policy hides it from this audience.
 
 For original multi-disc games, **Disc sets** chooses accepted sets. Every member
 still follows the audience rules. Resolve selection issues, then save and publish
@@ -308,7 +285,7 @@ the chosen membership.
 
 ## Tracking and ownership
 
-New libraries consider tracked titles. Track a title from the catalog when you
+Most libraries start with tracked titles. Track a title from the catalog when you
 want it in your collection. Enable **Include untracked titles** only to consider
 the wider catalog under the other rules. Handpicked games obey tracking too.
 
@@ -328,12 +305,12 @@ Evaluation saves no rules, starts no publication and changes no consumer access.
 Each results page evaluates again, so concurrent catalog changes can alter
 totals between pages. **Compared with saved rules** describes your unsaved
 edits. Choose **Save and preview** to save them and open the audience preview.
-If saving fails, your edits stay in Games. You can also **Save changes** and
-keep editing. Leaving with unsaved edits asks whether to keep or discard them.
+If saving fails, your edits stay in the editor. Use **Save draft** to keep
+editing. Leaving with unsaved edits asks whether to keep or discard them.
 
 ## Preview an audience
 
-Start in **Overview → Draft health**. The check uses the saved configuration.
+Start in **Settings → Draft health**. The check uses the saved configuration.
 Select a count to see its games or collections. **Selected games** counts the
 selection before all eligibility checks. **Visible owned games** includes
 incomplete games with an owned release. **Owned and playable** excludes those
@@ -346,9 +323,9 @@ Use **Preview draft** or open **Preview → Audience shelves and games**.
 - **Draft** shows the owned games that would be visible after publishing the
   saved rules. It opens by default before first publication and while changes
   are pending.
-- **Live** shows this audience’s last successful publication, even when its
-  source uses Live rules. It opens by default for a current publication. Before
-  the first publication, Live is disabled. If Draft is unavailable during a
+- **Live** shows this audience’s last successful publication. It opens by
+  default for a current publication. Before the first publication, Live
+  is disabled. If Draft is unavailable during a
   rebuild, you can still switch to Live for a published audience.
 - **Changes** compares the two sets. Check additions and removals separately
   and see which shelves would appear or become empty. Before first publication
@@ -370,16 +347,17 @@ preview starts a fresh check once. Choose **Retry** if it changes again.
 
 ## Publish changes
 
-**Save changes** records configuration. Choose **Publish library** for the first
-publication and **Publish changes** after later imports, policy edits, or tracking
-changes. Consumers keep the previous published snapshot until publication succeeds.
+Choose **Review & publish** to check the saved draft. Confirm with
+**Publish library** for the first publication or **Publish changes**
+after later edits, imports or tracking changes. People keep their
+previous published games until publication succeeds.
 
 Review the change in owned games, assigned account count, and shelves that will
 become empty before confirming publication. Review checks the saved rules again.
 If the audience has changed since preview, check the updated impact and tick
-the acknowledgement before publishing. Closing review leaves access unchanged. The library shows the latest publication job and its
-outcome. Repair invalid rules or wait for a catalog rebuild, then review and publish
-again when prompted.
+the acknowledgement before publishing. Closing review leaves access unchanged.
+The library shows the latest publication job and its outcome. Repair invalid
+rules or wait for a catalog rebuild, then review and publish when prompted.
 
 ## Arrange collections
 
@@ -391,15 +369,9 @@ can leave it in Browse. Select a **Draft** or **Live** count to open that shelf.
 Use **Show collections** to find empty or newly visible shelves. Choose **All
 attached collections** to reorder them. See [Collections](collection-workspace.md).
 
-Choose **Inherit shelves** for a required library, or **Inherit collections**
-under **Game source** in an existing rule-based library, to follow the source's shelves. This takes effect when you save. Collections already attached
-locally stay local. Hide an inherited shelf in **Shelves** and attach it
-again to restore it. Rearranging or featuring shelves here preserves your
-layout as the source adds new shelves at the end. Adding a local shelf can
-also preserve the current order and featured settings here. Removing a shelf from the
-source removes its inherited placements. Changing sources or turning off
-inheritance clears inherited placements and overrides, keeping local shelves.
-A shelf can only show games available to that audience.
+Set shelf order and featured status in each library. Linking a bundle
+leaves the layout alone. A shelf can show only games available to this
+audience.
 
 ## Assign or move an account
 

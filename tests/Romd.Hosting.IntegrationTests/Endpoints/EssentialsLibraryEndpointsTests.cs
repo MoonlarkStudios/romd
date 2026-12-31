@@ -223,7 +223,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
     }
 
     [Fact]
-    public async Task Collections_ShelvesAndSources_AreIndependentAndEditsExpireLiveRulesReviews()
+    public async Task Collections_ShelvesAndSources_AreIndependentAndEditsExpireBothReviews()
     {
         await using var fixture = await DeliveryFixture.CreateAsync();
         await using var factory = fixture.CreateAdminHost();
@@ -279,7 +279,9 @@ public sealed partial class EssentialsLibraryEndpointsTests
 
         var childConfig = new LibraryConfiguration { SourceLibraryId = library.Id, SourceMode = LibrarySourceMode.LiveRules };
         using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Child", childConfig), json);
-        var child = (await created.Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+        created.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var independent = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Second edition", proposed), json);
+        var child = (await independent.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
         string childPath = $"/api/libraries/{child.Id}";
         var review = (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{childPath}/publication/review", json)).ShouldNotBeNull();
         review.ProjectedGames.ShouldBe(62);
@@ -298,7 +300,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
     }
 
     [Fact]
-    public async Task Builder_ConversionImpactAndLiveDependencies_AreReviewedBeforePublication()
+    public async Task Builder_ConversionImpactAndIndependentSources_AreReviewedBeforePublication()
     {
         await using var fixture = await DeliveryFixture.CreateAsync();
         await using var factory = fixture.CreateAdminHost();
@@ -328,7 +330,8 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var composed = new LibraryConfiguration
         {
             TitleSelectionMode = LibraryTitleSelectionMode.Builder,
-            LibraryInputs = [new(original.Id, LibrarySourceMode.LiveRules)],
+            SourceCollectionIds = [Shelves[0].PublicId],
+            IncludeTitleIds = Selection.Skip(10).ToArray(),
             RequiredCollectionIds = [Shelves[1].PublicId],
             ExcludedCollectionIds = [Shelves[2].PublicId]
         };
@@ -349,7 +352,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         (await Review()).Revision.ShouldBe(before.Revision);
         using var cycle = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(original.Name,
             converted with { LibraryInputs = [new(child.Id, LibrarySourceMode.LiveRules)] }), json);
-        cycle.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        cycle.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         using var remove = await admin.DeleteAsync($"/api/collections/{Shelves[0].PublicId}/items/{IdCoder.Encode(8)}");
         remove.EnsureSuccessStatusCode();
         (await Review()).ProjectedGames.ShouldBe(7);

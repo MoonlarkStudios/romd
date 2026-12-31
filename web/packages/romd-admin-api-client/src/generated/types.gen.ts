@@ -93,8 +93,9 @@ export type ApplyDatSubscription = {
 };
 
 export type ApplyGameSelectionRequest = {
-    selection: GameSelection;
+    selection: null | GameSelection;
     reviewKey: string;
+    catalog?: null | CatalogSelection;
 };
 
 export type ApplySourceLifecycle = {
@@ -299,7 +300,59 @@ export type BiosFilter = 'Exclude' | 'Include' | 'Only';
 
 export type BulkEnrichmentDiagnosticPhase = 'Pending';
 
+export type BundleAudience = {
+    id: string;
+    name: string;
+    draftGains: number;
+    draftLosses: number;
+    hidden: number;
+    retained: number;
+    displayOnly: Array<BundleMember>;
+};
+
+export type BundleDetail = {
+    id: string;
+    name: string;
+    revision: string;
+    gameCount: number;
+    collections: Array<BundleMember>;
+    libraries: Array<BundleUsage>;
+};
+
+export type BundleMember = {
+    id: string;
+    name: string;
+    behavior: string;
+    gameCount: number;
+};
+
+export type BundlePreview = {
+    reviewKey: string;
+    gameCount: number;
+    added: Array<BundleMember>;
+    removed: Array<BundleMember>;
+    audiences: Array<BundleAudience>;
+};
+
+export type BundleSummary = {
+    id: string;
+    name: string;
+    revision: string;
+    collectionCount: number;
+    gameCount: number;
+    libraryCount: number;
+};
+
+export type BundleUsage = {
+    id: string;
+    name: string;
+};
+
 export type ByteCount = string;
+
+export type CaptureCatalogGamesRequest = {
+    scope: CatalogSelectionScope;
+};
 
 export type CatalogCount = {
     totalCount: number;
@@ -314,6 +367,13 @@ export type CatalogFilters = {
     contentRatings: Array<FacetItem>;
     platforms: Array<FacetItem>;
     enrichmentStatuses: Array<FacetItem>;
+};
+
+export type CatalogGameCapture = {
+    count: number;
+    matchKey: string;
+    canKeepUpdated: boolean;
+    reason: null | string;
 };
 
 export type CatalogProjectionDiagnostic = {
@@ -334,6 +394,37 @@ export type CatalogProjectionDiagnostics = {
 };
 
 export type CatalogProjectionState = 'Clean' | 'Dirty' | 'Failed';
+
+export type CatalogSelection = {
+    target: GameSelectionTarget;
+    titles: Array<string>;
+    except: Array<string>;
+    targetId?: null | string;
+    scope?: null | CatalogSelectionScope;
+    matchKey?: null | string;
+    create?: null | NewCatalogCollection;
+    handpicks?: null | LibraryHandpicks;
+};
+
+export type CatalogSelectionScope = {
+    query?: null | string;
+    systemKey?: null | string;
+    genre?: null | string;
+    releaseCompleteness?: null | string;
+    releaseReview?: null | string;
+    enrichmentStatus?: null | string;
+    enrichment?: null | Array<string>;
+    artworkStatus?: null | string;
+    tracked?: null | string;
+    localFilesOnly?: boolean;
+};
+
+export type CatalogSelectionSummary = {
+    destination: string;
+    alreadyPicked: number;
+    automatic: number;
+    blocked: number;
+};
 
 export type CatalogTitle = {
     artwork?: Array<ResolvedArtwork>;
@@ -970,6 +1061,7 @@ export type GameSelectionPreview = {
     restoreCount?: number;
     rulePreview?: null | CollectionRulePreview;
     source?: null | LibrarySourcePreview;
+    catalog?: null | CatalogSelectionSummary;
 };
 
 export type GameSelectionTarget = 'Library' | 'Collection';
@@ -1445,6 +1537,13 @@ export type LibraryBrowsePage = {
     };
 };
 
+export type LibraryBundle = {
+    id: string;
+    name: string;
+    version: string;
+    collectionIds: Array<string>;
+};
+
 export type LibraryCollection = {
     id: string;
     name: string;
@@ -1461,6 +1560,7 @@ export type LibraryCollectionChange = {
 export type LibraryCompleteness = 'All' | 'Playable' | 'Incomplete';
 
 export type LibraryConfiguration = {
+    bundles?: Array<LibraryBundle>;
     sourceCollectionIds?: Array<string>;
     requiredCollectionIds?: Array<string>;
     excludedCollectionIds?: Array<string>;
@@ -1579,6 +1679,12 @@ export type LibraryFacet = {
     id: string;
     name: string;
     count: number;
+};
+
+export type LibraryHandpicks = {
+    libraryId: string;
+    version: string;
+    replace: boolean;
 };
 
 export type LibraryInput = {
@@ -1880,6 +1986,13 @@ export type MoveGameResponse = {
     oldTitleDeleted?: boolean;
 };
 
+export type NewCatalogCollection = {
+    requestId: string;
+    name: string;
+    behavior: string;
+    keepUpdated: boolean;
+};
+
 export type OperationalDiagnostics = {
     generatedAt: string;
     catalogProjections: CatalogProjectionDiagnostics;
@@ -2018,6 +2131,12 @@ export type PageOfArtworkCompletionItem = {
 
 export type PageOfBios = {
     items: Array<Bios>;
+    nextCursor?: null | string;
+    hasNextPage: boolean;
+};
+
+export type PageOfBundleSummary = {
+    items: Array<BundleSummary>;
     nextCursor?: null | string;
     hasNextPage: boolean;
 };
@@ -2339,14 +2458,21 @@ export type PreviewArtworkRequest = {
     candidateReference: string;
 };
 
+export type PreviewBundleRequest = {
+    name: string;
+    collectionIds: Array<string>;
+    bundleId?: null | string;
+};
+
 export type PreviewGameSelectionRequest = {
-    selection: GameSelection;
+    selection: null | GameSelection;
     review: boolean;
     visibleIds?: null | Array<string>;
     audienceId?: null | string;
     outcome?: null | string;
     cursor?: null | string;
     direction?: null | string;
+    catalog?: null | CatalogSelection;
 };
 
 export type PreviewSystemNameAliasesRequest = {
@@ -2745,6 +2871,12 @@ export type RomMatch = {
     titleName?: null | string;
 };
 
+export type SaveBundleRequest = {
+    name: string;
+    collectionIds: Array<string>;
+    reviewKey: string;
+};
+
 export type SavedArtwork = {
     id: string;
     role: string;
@@ -2775,6 +2907,8 @@ export type SelectionSource = {
     role: string;
     count: number;
     isSystem: boolean;
+    direct?: boolean;
+    bundleNames?: null | Array<string>;
 };
 
 export type SelectionSummary = {
@@ -4476,6 +4610,31 @@ export type DownloadOriginalDiscCueResponses = {
      */
     200: unknown;
 };
+
+export type CaptureCatalogGamesData = {
+    body: CaptureCatalogGamesRequest;
+    path?: never;
+    query?: never;
+    url: '/api/game-selections/catalog/preview';
+};
+
+export type CaptureCatalogGamesErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+};
+
+export type CaptureCatalogGamesError = CaptureCatalogGamesErrors[keyof CaptureCatalogGamesErrors];
+
+export type CaptureCatalogGamesResponses = {
+    /**
+     * OK
+     */
+    200: CatalogGameCapture;
+};
+
+export type CaptureCatalogGamesResponse = CaptureCatalogGamesResponses[keyof CaptureCatalogGamesResponses];
 
 export type ListDatCatalogsData = {
     body?: never;
@@ -9153,6 +9312,226 @@ export type UpdateCollectionItemNoteResponses = {
 };
 
 export type UpdateCollectionItemNoteResponse = UpdateCollectionItemNoteResponses[keyof UpdateCollectionItemNoteResponses];
+
+export type ListBundlesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        query?: string;
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/bundles';
+};
+
+export type ListBundlesErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+};
+
+export type ListBundlesError = ListBundlesErrors[keyof ListBundlesErrors];
+
+export type ListBundlesResponses = {
+    /**
+     * OK
+     */
+    200: PageOfBundleSummary;
+};
+
+export type ListBundlesResponse = ListBundlesResponses[keyof ListBundlesResponses];
+
+export type CreateBundleData = {
+    body: SaveBundleRequest;
+    path?: never;
+    query?: never;
+    url: '/api/bundles';
+};
+
+export type CreateBundleErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type CreateBundleError = CreateBundleErrors[keyof CreateBundleErrors];
+
+export type CreateBundleResponses = {
+    /**
+     * Created
+     */
+    201: BundleDetail;
+};
+
+export type CreateBundleResponse = CreateBundleResponses[keyof CreateBundleResponses];
+
+export type DeleteBundleData = {
+    body?: never;
+    headers: {
+        /**
+         * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
+         */
+        'If-Match': string;
+    };
+    path: {
+        bundleId: string;
+    };
+    query?: never;
+    url: '/api/bundles/{bundleId}';
+};
+
+export type DeleteBundleErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+    /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Precondition Required
+     */
+    428: ProblemDetails;
+};
+
+export type DeleteBundleError = DeleteBundleErrors[keyof DeleteBundleErrors];
+
+export type DeleteBundleResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteBundleResponse = DeleteBundleResponses[keyof DeleteBundleResponses];
+
+export type GetBundleData = {
+    body?: never;
+    path: {
+        bundleId: string;
+    };
+    query?: never;
+    url: '/api/bundles/{bundleId}';
+};
+
+export type GetBundleErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type GetBundleError = GetBundleErrors[keyof GetBundleErrors];
+
+export type GetBundleResponses = {
+    /**
+     * OK
+     */
+    200: BundleDetail;
+};
+
+export type GetBundleResponse = GetBundleResponses[keyof GetBundleResponses];
+
+export type ReplaceBundleData = {
+    body: SaveBundleRequest;
+    headers: {
+        /**
+         * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
+         */
+        'If-Match': string;
+    };
+    path: {
+        bundleId: string;
+    };
+    query?: never;
+    url: '/api/bundles/{bundleId}';
+};
+
+export type ReplaceBundleErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+    /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Precondition Required
+     */
+    428: ProblemDetails;
+};
+
+export type ReplaceBundleError = ReplaceBundleErrors[keyof ReplaceBundleErrors];
+
+export type ReplaceBundleResponses = {
+    /**
+     * OK
+     */
+    200: BundleDetail;
+};
+
+export type ReplaceBundleResponse = ReplaceBundleResponses[keyof ReplaceBundleResponses];
+
+export type PreviewBundleData = {
+    body: PreviewBundleRequest;
+    path?: never;
+    query?: never;
+    url: '/api/bundles/preview';
+};
+
+export type PreviewBundleErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type PreviewBundleError = PreviewBundleErrors[keyof PreviewBundleErrors];
+
+export type PreviewBundleResponses = {
+    /**
+     * OK
+     */
+    200: BundlePreview;
+};
+
+export type PreviewBundleResponse = PreviewBundleResponses[keyof PreviewBundleResponses];
 
 export type ListEnrichmentWorkbenchData = {
     body?: never;

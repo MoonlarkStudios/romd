@@ -2,6 +2,7 @@ using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Collections;
 using Romd.Admin.Application.Common.Persistence;
+using Romd.Admin.Application.Curation.Queries.CaptureCatalogGames;
 using Romd.Admin.Application.Libraries.Queries.BrowseLibrary;
 using Romd.Application.Common.Cqrs;
 using Romd.Application.Common.Ids;
@@ -19,10 +20,11 @@ public sealed record RuleGroupInput(string? Key, CatalogFilter Filter);
 
 public sealed record SourceInput(string Behavior, string? Name, int? CollectionId);
 
-public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetId, string Revision, SelectionFilter[] Filters,
+public sealed partial record SelectionInput(Guid ActorId, bool IsCollection, int TargetId, string Revision, SelectionFilter[] Filters,
     int[] Add, int[] Remove, int[] Except, int[] Skip, int[] Restore, int[] Pin, bool Sync, string? StopKey,
     int[] Release, int[] Exclude, int[] ClearExclusion, bool Review, int[] Visible, int? AudienceId, string? Outcome, string? Cursor,
-    RuleGroupInput[]? ReplaceGroups, string? Direction, string? Behavior = null, SourceInput? Source = null)
+    RuleGroupInput[]? ReplaceGroups, string? Direction, string? Behavior = null, SourceInput? Source = null,
+    CatalogSelection? Catalog = null, CatalogFilter? Follow = null)
 {
     public static Error Changed() => Error.Conflict("Selection.Changed",
         "The selection or audience changed. Review again before saving.");
@@ -31,17 +33,8 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
         IReferenceCatalogService catalog, Guid actorId, CancellationToken ct)
     {
         var selection = request.Selection;
-        bool Decode(IReadOnlyList<string>? keys, int max, out int[] ids)
-        {
-            ids = [];
-            if (keys is null || keys.Count > max)
-                return false;
-            ids = new int[keys.Count];
-            for (int i = 0; i < keys.Count; i++)
-                if (!IdCoder.TryDecode(keys[i], out ids[i]))
-                    return false;
-            return ids.Distinct().Count() == keys.Count;
-        }
+        if (request.Catalog is { } batch)
+            return ReadBatch(request, batch, actorId);
 
         if (selection is null || !Enum.IsDefined(selection.Target) || !IdCoder.TryDecode(selection.TargetId, out var id) ||
             !Guid.TryParseExact(selection.Revision, "D", out _) || selection.Filters is null or { Count: > 32 } ||
@@ -131,6 +124,8 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
                 return Error.Validation("Selection.InvalidSystem", "Choose a known system.");
             filters.Add(new(f.MatchKey, f.Query, system, f.Genre, f.LocalFilesOnly, f.KeepUpdated));
         }
+        if (selection.Target == GameSelectionTarget.Library && selection.Source is null && filters.Any(f => f.KeepUpdated))
+            return Error.Validation("Selection.CollectionRequired", "Create or choose a collection to keep a filter updated.");
         SourceInput? source = null;
         if (selection.Source is { } requested)
         {
@@ -175,7 +170,7 @@ public sealed record SelectionPlan(GameSelectionPreview Preview, SelectionWrite 
 public sealed record PreviewGameSelectionQuery(PreviewGameSelectionRequest Request) : IQuery<GameSelectionPreview>;
 
 public sealed class PreviewGameSelectionQueryHandler(ILibraryBrowser browser, IReferenceCatalogService catalog,
-    IAuditContext audit, IReadSnapshotTransactionFactory snapshots, ILogger<PreviewGameSelectionQueryHandler> logger)
+    IAuditContext audit, CatalogCaptureService captures, IReadSnapshotTransactionFactory snapshots, ILogger<PreviewGameSelectionQueryHandler> logger)
     : IQueryHandler<PreviewGameSelectionQuery, GameSelectionPreview>
 {
     public async Task<ErrorOr<GameSelectionPreview>> HandleAsync(PreviewGameSelectionQuery query, CancellationToken ct = default)
@@ -183,7 +178,7 @@ public sealed class PreviewGameSelectionQueryHandler(ILibraryBrowser browser, IR
         var input = await SelectionInput.ReadAsync(query.Request, catalog, audit.ActorId, ct);
         if (input.IsError)
             return input.Errors;
-        var result = await snapshots.ExecuteReadSnapshotAsync(token => browser.PlanSelectionAsync(input.Value, token), logger, ct);
+        var result = await snapshots.ExecuteReadSnapshotAsync(token => input.Value.PlanAsync(browser, captures, token), logger, ct);
         return result.IsError ? result.Errors : result.Value.Preview;
     }
 }

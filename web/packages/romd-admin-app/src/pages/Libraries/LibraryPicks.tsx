@@ -323,7 +323,7 @@ function PickerResults({
   const { filters, filter, changes, games, page, eligible, remaining, pages, busy } = browser;
   const [params] = useSearchParams();
   const fromSources = !browser.collection && params.get('from') === 'sources';
-  const once = fromSources && !browser.inline;
+  const canFollow = browser.collection || browser.inline;
   const filtered = !!(
     filters.search ||
     filters.genre ||
@@ -455,10 +455,7 @@ function PickerResults({
         )}
       </Group>
       <PickerFilters browser={browser} />
-      <RuleChoices
-        browser={browser}
-        once={once}
-      />
+      <RuleChoices browser={browser} />
       {browser.source && <InlineSource browser={browser} />}
       <div
         className={classes.toolbar}
@@ -469,7 +466,7 @@ function PickerResults({
             view={view}
             setView={setView}
           />
-          {!once &&
+          {canFollow &&
             !busy &&
             page &&
             !browser.updating &&
@@ -479,7 +476,6 @@ function PickerResults({
             filtered &&
             !filters.search.trim() &&
             !browser.currentFollowed &&
-            page.selectionMode !== 'Rules' &&
             (browser.inline ? 0 : browser.rules.length) + browser.following.length < 32 && (
               <Button
                 size="compact-sm"
@@ -796,7 +792,7 @@ export function LibraryPicks({
                 ? 'Add games once or choose Keep updated to use a collection. Individual picks stay in this library.'
                 : 'Choose games from the catalog. Library limits still apply.'}{' '}
             Live stays the same until you publish.{' '}
-            {fromManagement &&
+            {page &&
               !browser.inline &&
               'These are one-time picks. Use a Dynamic collection to follow future matches.'}
           </>

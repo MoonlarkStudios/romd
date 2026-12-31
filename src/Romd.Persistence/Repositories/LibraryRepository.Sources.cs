@@ -39,6 +39,50 @@ public sealed partial class LibraryRepository
             $"""SELECT "Id" FROM romd."Collections" WHERE "Id" = ANY({ids}) ORDER BY "Id" FOR SHARE""", ct);
     }
 
+    public async Task LockSelectionAudiencesAsync(int targetId, bool collection, CancellationToken ct)
+    {
+        if (context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Selection review requires a transaction.");
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH RECURSIVE affected(id) AS (
+                (SELECT {targetId} WHERE NOT {collection}
+                 UNION SELECT "LibraryId" FROM romd."EffectiveLibraryCollectionSources"
+                       WHERE {collection} AND "CollectionId" = {targetId})
+                UNION
+                SELECT edge.child FROM affected JOIN (
+                    SELECT "LibraryId" AS child, "SourceId" AS parent FROM romd."LibraryDependencies" WHERE "Mode" = 1
+                    UNION ALL
+                    SELECT "Id", "SourceLibraryId" FROM romd."Libraries" WHERE "SourceLibraryId" IS NOT NULL
+                ) edge ON edge.parent = affected.id
+            )
+            SELECT "Id" FROM romd."Libraries"
+            WHERE "Id" IN (SELECT id FROM affected)
+               OR ({collection} AND "Id" IN (SELECT "LibraryId" FROM romd."LibraryCollections" WHERE "CollectionId" = {targetId}))
+            ORDER BY "Id" FOR UPDATE
+            """, ct);
+    }
+
+    public async Task LockBundlesAsync(IReadOnlyList<int> bundleIds, CancellationToken ct)
+    {
+        if (context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Bundle selection requires a transaction.");
+        var ids = bundleIds.ToArray();
+        await context.Database.ExecuteSqlInterpolatedAsync(
+            $"""SELECT "Id" FROM romd."Bundles" WHERE "Id" = ANY({ids}) ORDER BY "Id" FOR SHARE""", ct);
+    }
+
+    internal static async Task<bool> BundlesMatchAsync(RomdDbContext db, LibraryConfiguration config, CancellationToken ct)
+    {
+        if (config.Bundles.Count == 0)
+            return true;
+        var ids = config.Bundles.Select(b => b.BundleId).ToArray();
+        var rows = await db.Bundles.Where(b => ids.Contains(b.Id))
+            .Select(b => new { b.Id, b.Name, b.Revision, Members = b.Members.Select(m => m.CollectionId).Order().ToArray() })
+            .ToDictionaryAsync(b => b.Id, ct);
+        return config.Bundles.All(b => rows.TryGetValue(b.BundleId, out var row) &&
+            row.Name == b.Name && row.Revision == b.Revision && row.Members.SequenceEqual(b.CollectionIds));
+    }
+
     public Task<bool> HasDerivedLibrariesAsync(int libraryId, CancellationToken ct) =>
         context.Libraries.AnyAsync(l => l.SourceLibraryId == libraryId ||
             context.LibraryDependencies.Any(d => d.SourceId == libraryId && d.LibraryId == l.Id), ct);
@@ -51,7 +95,8 @@ public sealed partial class LibraryRepository
             previous.CatalogRules.Filters.Count > 0 ||
             proposed.LibraryInputs.Count > 0 || proposed.RequiredCollectionIds.Count > 0 || proposed.ExcludedCollectionIds.Count > 0)
             return false;
-        var members = await context.CollectionItems.Where(i => proposed.SourceCollectionIds.Contains(i.CollectionId))
+        var included = proposed.IncludedCollections();
+        var members = await context.CollectionItems.Where(i => included.Contains(i.CollectionId))
             .Select(i => i.TitleId).Distinct().ToArrayAsync(ct);
         var original = previous.IncludeTitleIds.Except(previous.ExcludeTitleIds).ToHashSet();
         return original.Except(members).ToHashSet().SetEquals(proposed.IncludeTitleIds) &&
@@ -119,6 +164,7 @@ public sealed partial class LibraryRepository
         // Compare normalized saved policies by value, ignoring placement-only edits.
         var comparable = previous with { InheritCollections = current.InheritCollections };
         return previous.SourceCollectionIds.SequenceEqual(current.SourceCollectionIds) &&
+            previous.Bundles.Select(b => (b.BundleId, b.Revision)).SequenceEqual(current.Bundles.Select(b => (b.BundleId, b.Revision))) &&
             previous.RequiredCollectionIds.SequenceEqual(current.RequiredCollectionIds) &&
             previous.ExcludedCollectionIds.SequenceEqual(current.ExcludedCollectionIds) &&
             JsonSerializer.Serialize(comparable) == JsonSerializer.Serialize(current)

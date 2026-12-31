@@ -50,6 +50,8 @@ export function SourceCards({
   dirty,
   eligible,
   ids,
+  direct = ids,
+  paths = () => [],
   byId,
   loading,
   remove,
@@ -60,6 +62,8 @@ export function SourceCards({
   inheriting?: boolean;
   eligible?: Record<string, number> | null;
   ids: string[];
+  direct?: string[];
+  paths?: (id: string) => string[];
   byId: Map<string, CollectionSummary>;
   loading: boolean;
   remove: (id: string) => void;
@@ -121,6 +125,7 @@ export function SourceCards({
         {ids.map((id) => {
           const c = byId.get(id);
           const row = placements.get(id);
+          const bundles = paths(id);
           const name = c?.name ?? (loading ? 'Loading…' : 'Unavailable collection');
           const mode = row ? (row.isFeatured ? 'featured' : 'shelf') : 'games';
           return (
@@ -174,6 +179,14 @@ export function SourceCards({
                       {name}
                     </Text>
                   )}
+                  {bundles.length > 0 && (
+                    <Text
+                      size="xs"
+                      c="dimmed"
+                    >
+                      {direct.includes(id) && 'Direct · '}Via {bundles.join(' · ')}
+                    </Text>
+                  )}
                   {c && (
                     <Group
                       gap="xs"
@@ -197,16 +210,22 @@ export function SourceCards({
                     </Group>
                   )}
                 </div>
-                <ActionIcon
-                  type="button"
-                  variant="subtle"
-                  color="gray"
-                  disabled={save.isPending}
-                  aria-label={`Remove ${name} as a game source`}
-                  onClick={() => remove(id)}
-                >
-                  <IconX size={17} />
-                </ActionIcon>
+                {direct.includes(id) && (
+                  <ActionIcon
+                    type="button"
+                    variant="subtle"
+                    color="gray"
+                    disabled={save.isPending}
+                    aria-label={
+                      bundles.length
+                        ? `Remove direct link to ${name}, keep bundle links`
+                        : `Remove ${name} as a game source`
+                    }
+                    onClick={() => remove(id)}
+                  >
+                    <IconX size={17} />
+                  </ActionIcon>
+                )}
               </Group>
               <Group
                 justify="space-between"

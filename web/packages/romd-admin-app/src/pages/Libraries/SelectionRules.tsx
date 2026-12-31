@@ -17,14 +17,8 @@ export function ruleLabel(rule: SavedGameRule) {
   );
 }
 
-export function RuleChoices({
-  browser,
-  once = false,
-}: {
-  browser: LibraryPicksState;
-  once?: boolean;
-}) {
-  const { page, rules, captures, following, collection, stop, sync } = browser;
+export function RuleChoices({ browser }: { browser: LibraryPicksState }) {
+  const { rules, captures, following, collection, stop, sync } = browser;
   if (stop || sync)
     return (
       <div className={classes.captures}>
@@ -47,16 +41,13 @@ export function RuleChoices({
       aria-label="Selected filters"
     >
       {captures.map(({ label, filter, count }) => {
-        const reason = once
-          ? 'Only these games. Select a highlighted game to skip it.'
-          : filter.query
-            ? 'Title searches can only be added once. Clear search to follow a filter.'
-            : page?.selectionMode === 'Rules'
-              ? 'Use the library builder to combine filters with your existing rules.'
+        const reason =
+          !collection && !browser.inline
+            ? 'Only these games. Select a highlighted game to skip it.'
+            : filter.query
+              ? 'Title searches can only be added once. Clear search to follow a filter.'
               : browser.existingRule(filter)
-                ? collection
-                  ? 'Already following. These games will stay pinned if they stop matching.'
-                  : 'Already following this filter.'
+                ? 'Already following. These games will stay pinned if they stop matching.'
                 : !filter.keepUpdated &&
                     (browser.inline ? 0 : rules.length) + following.length >= 32
                   ? 'You can follow up to 32 filters.'
@@ -86,9 +77,7 @@ export function RuleChoices({
                       ? browser.smart
                         ? 'Future matches update this collection and its shelves automatically.'
                         : 'Review future changes before updating shelves.'
-                      : browser.inline
-                        ? 'The collection includes every catalog match, even games picked or excluded here. Select a highlighted game to skip it.'
-                        : 'Future matches join Draft. Publish to update Live.'
+                      : 'The collection includes every catalog match, even games picked or excluded here. Select a highlighted game to skip it.'
                     : 'Only these games. Select a highlighted game to skip it.')}
               </Text>
             </div>

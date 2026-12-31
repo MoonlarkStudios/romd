@@ -81,7 +81,7 @@ internal static class TrackingLibraryInvalidation
                                         AND NOT EXISTS (SELECT 1 FROM romd."LibraryDependencies" d WHERE d."LibraryId" = library."Id")
                                         -- A title may enter a collection concurrently. Only narrow
                                         -- to explicit picks if no collection can add a title.
-                                        AND NOT EXISTS (SELECT 1 FROM romd."LibraryCollectionSources" src
+                                        AND NOT EXISTS (SELECT 1 FROM romd."EffectiveLibraryCollectionSources" src
                                             WHERE src."LibraryId" = library."Id" AND src."Role" = 0)
                                     THEN COALESCE(reason.tracking_config->'IncludeTitleIds', '[]'::jsonb) @> jsonb_build_array(title."Id")
                                     ELSE COALESCE(reason.tracking_config->'AllowedPlatformIds', '[]'::jsonb) = '[]'::jsonb

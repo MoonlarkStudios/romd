@@ -121,6 +121,7 @@ export const defaultContentRatingPolicy: NonNullable<LibraryConfiguration['conte
 export const defaultLibraryConfiguration: Required<LibraryConfiguration> = {
   titleSelectionMode: 'Rules',
   sourceCollectionIds: [],
+  bundles: [],
   excludedCollectionIds: [],
   requiredCollectionIds: [],
   libraryInputs: [],

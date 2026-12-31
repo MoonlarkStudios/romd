@@ -8,16 +8,12 @@ using Microsoft.Extensions.Options;
 using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Libraries;
 using Romd.Domain.Identity;
-using Romd.Domain.Jobs;
 using Romd.Hosting.IntegrationTests.Infrastructure;
-using Romd.Infrastructure;
-using Romd.Infrastructure.Jobs;
 using Shouldly;
 using Xunit;
 
 using static Romd.Hosting.IntegrationTests.Endpoints.EssentialsCatalog;
 using DeliveryFixture = Romd.Hosting.IntegrationTests.Endpoints.ConsumerDeliveryEndpointsTests.ConsumerDeliveryFixture;
-using JobReference = Romd.Contracts.Management.Models.JobReference;
 
 namespace Romd.Hosting.IntegrationTests.Endpoints;
 
@@ -75,30 +71,34 @@ public sealed partial class EssentialsLibraryEndpointsTests
         }
 
         var initial = await Page("?systemKey=snes");
-        await Apply(await Review(new(target, id, initial.Revision,
-            [new(initial.MatchKey, null, "snes", null, false, true)], [], [], [game, other])));
+        var followed = new GameSelection(target, id, initial.Revision,
+            [new(initial.MatchKey, null, "snes", null, false, true)], [], [], [game, other]);
         if (!collection)
         {
+            await Reject(followed, HttpStatusCode.BadRequest);
             await Apply(await Review(new(target, id, (await Page()).Revision, [], [], [], [],
                 new([], [], [], Exclude: [game, excludedOnly]))));
             await Apply(await Review(new(target, id, (await Page()).Revision, [], [excludedOnly], [], [],
                 new([], [], [], ClearExclusion: [excludedOnly]))));
+            var excluded = await Page("?scope=Excluded");
+            excluded.Titles.Items.Single().Id.ShouldBe(game);
+            excluded.Rules.ShouldBeEmpty();
+            (await Page("?scope=Handpicked")).Titles.Items.Single().Id.ShouldBe(excludedOnly);
+            return;
         }
+        await Apply(await Review(followed));
 
         var before = await Page($"?scope=Inspect&titleId={game}");
         before.Titles.Items.Single().IsSkipped.ShouldBeTrue();
-        before.Titles.Items.Single().IsExcluded.ShouldBe(!collection);
-        var edit = new GameRuleEdit([], [game], [], ClearExclusion: collection ? [] : [game]);
+        before.Titles.Items.Single().IsExcluded.ShouldBeFalse();
+        var edit = new GameRuleEdit([], [game], []);
         var pick = new GameSelection(target, id, before.Revision, [], [game], [], [], edit);
         await Reject(pick with { Rules = edit with { Restore = [] } }, HttpStatusCode.Conflict);
-        if (!collection)
-            await Reject(pick with { Rules = edit with { ClearExclusion = [] } }, HttpStatusCode.Conflict);
         await Reject(pick with { Rules = edit with { Pin = [game] } }, HttpStatusCode.BadRequest);
         await Reject(pick with { Add = [game, other] }, HttpStatusCode.BadRequest);
 
         var request = await Review(pick);
-        await Apply(request with { Selection = pick with { Add = [] } },
-            collection ? HttpStatusCode.Conflict : HttpStatusCode.BadRequest);
+        await Apply(request with { Selection = pick with { Add = [] } }, HttpStatusCode.Conflict);
         await Apply(request);
         await Apply(request, HttpStatusCode.Conflict);
         var after = await Page($"?scope=Inspect&titleId={game}");
@@ -111,8 +111,6 @@ public sealed partial class EssentialsLibraryEndpointsTests
             new([], [], [], StopKey: after.Rules.Single().Key))));
         var remaining = await Page("?scope=Handpicked");
         remaining.Titles.Items.ShouldContain(t => t.Id == game);
-        if (!collection)
-            remaining.Titles.Items.ShouldContain(t => t.Id == excludedOnly);
         (await Page("?scope=Exceptions")).Titles.Items.Single().Id.ShouldBe(other);
     }
 
@@ -172,6 +170,18 @@ public sealed partial class EssentialsLibraryEndpointsTests
         page.AvailableCount.ShouldBe(3);
         var rule = new GameSelectionFilter(page.MatchKey, null, "snes", "Racing", true, true);
         var initial = new GameSelection(target, id, page.Revision, [rule], [], [], [IdCoder.Encode(2)]);
+        if (!collection)
+        {
+            using var rejected = await admin.PostAsJsonAsync(PreviewSelection, new PreviewGameSelectionRequest(initial, true), json);
+            rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+            (await Page()).Rules.ShouldBeEmpty();
+            var once = initial with { Filters = [rule with { KeepUpdated = false }] };
+            await Apply(once, await Review(once));
+            await MatchAsync(2, 4, 6, 36);
+            var handpicks = await Page("?scope=Handpicked");
+            handpicks.Titles.Items.Select(g => g.Id).ShouldBe([IdCoder.Encode(1), IdCoder.Encode(3), IdCoder.Encode(10)], ignoreOrder: true);
+            return;
+        }
         var review = await Review(initial);
         review.SavedSkips.ShouldBe(1);
         review.AddCount.ShouldBe(2);
@@ -189,7 +199,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         // Management counts raw matches separately from unique members and editorial skips.
         var selected = await Page("?scope=Selected&limit=1");
         var summary = selected.Summary.ShouldNotBeNull();
-        summary.SelectedCount.ShouldBe(collection ? shelf.Titles.Count + 2 : 3);
+        summary.SelectedCount.ShouldBe(shelf.Titles.Count + 2);
         summary.HandpickedCount.ShouldBe(summary.SelectedCount - 1);
         selected.Titles.Items.Count.ShouldBe(1);
         selected.Rules.Single().MatchCount.ShouldBe(3);
@@ -211,88 +221,66 @@ public sealed partial class EssentialsLibraryEndpointsTests
         await Apply(release, unpin, HttpStatusCode.Conflict);
         pin = await Edit(new([], [], [IdCoder.Encode(1)]));
         await Apply(pin, await Review(pin));
-        if (collection)
-        {
-            var note = handpicked.Titles.Items.Single(t => t.Id == IdCoder.Encode(8));
-            note.Selection!.HasNote.ShouldBeTrue();
-            var dropNote = await Edit(new([], [], [], Release: [note.Id]));
-            using var refused = await admin.PostAsJsonAsync(PreviewSelection, new PreviewGameSelectionRequest(dropNote, true), json);
-            refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-            var source = (await admin.GetFromJsonAsync<LibraryPickPage>(
-                $"{path}/picks?scope=Source&sourceId={id}", json)).ShouldNotBeNull();
-            source.Summary!.Collections.Single().Id.ShouldBe(id);
-            source.MatchCount.ShouldBe(summary.SelectedCount);
-            var why = (await admin.GetFromJsonAsync<LibraryPickPage>(
-                $"{path}/picks?scope=Inspect&titleId={IdCoder.Encode(1)}", json)).ShouldNotBeNull();
-            var origin = why.Titles.Items.Single().Selection!.Collections.Single();
-            origin.Handpicked.ShouldBeTrue();
-            origin.Rules.Count.ShouldBe(1);
-            var local = new GameSelection(GameSelectionTarget.Library, library.Id, source.Revision, [], [], [], [],
-                new([], [], [], Exclude: [IdCoder.Encode(1)]));
-            var hide = await Review(local);
-            hide.Audiences.Single().DraftLosses.ShouldBe(1);
-            await Apply(local, hide);
-            (await Page("?scope=Selected")).MatchCount.ShouldBe(summary.SelectedCount);
-            var excluded = (await admin.GetFromJsonAsync<LibraryPickPage>($"{path}/picks?scope=Excluded", json)).ShouldNotBeNull();
-            excluded.Titles.Items.Single().Selection!.DraftReason.ShouldBe("ManualExclude");
-            var clear = local with { Revision = excluded.Revision, Rules = new([], [], [], ClearExclusion: [IdCoder.Encode(1)]) };
-            var restored = await Review(clear);
-            restored.Audiences.Single().DraftGains.ShouldBe(1);
-            await Apply(clear, restored);
-        }
+        var note = handpicked.Titles.Items.Single(t => t.Id == IdCoder.Encode(8));
+        note.Selection!.HasNote.ShouldBeTrue();
+        var dropNote = await Edit(new([], [], [], Release: [note.Id]));
+        using var refused = await admin.PostAsJsonAsync(PreviewSelection, new PreviewGameSelectionRequest(dropNote, true), json);
+        refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var source = (await admin.GetFromJsonAsync<LibraryPickPage>(
+            $"{path}/picks?scope=Source&sourceId={id}", json)).ShouldNotBeNull();
+        source.Summary!.Collections.Single().Id.ShouldBe(id);
+        source.MatchCount.ShouldBe(summary.SelectedCount);
+        var why = (await admin.GetFromJsonAsync<LibraryPickPage>(
+            $"{path}/picks?scope=Inspect&titleId={IdCoder.Encode(1)}", json)).ShouldNotBeNull();
+        var origin = why.Titles.Items.Single().Selection!.Collections.Single();
+        origin.Handpicked.ShouldBeTrue();
+        origin.Rules.Count.ShouldBe(1);
+        var local = new GameSelection(GameSelectionTarget.Library, library.Id, source.Revision, [], [], [], [],
+            new([], [], [], Exclude: [IdCoder.Encode(1)]));
+        var hide = await Review(local);
+        hide.Audiences.Single().DraftLosses.ShouldBe(1);
+        await Apply(local, hide);
+        (await Page("?scope=Selected")).MatchCount.ShouldBe(summary.SelectedCount);
+        var excluded = (await admin.GetFromJsonAsync<LibraryPickPage>($"{path}/picks?scope=Excluded", json)).ShouldNotBeNull();
+        excluded.Titles.Items.Single().Selection!.DraftReason.ShouldBe("ManualExclude");
+        var clear = local with { Revision = excluded.Revision, Rules = new([], [], [], ClearExclusion: [IdCoder.Encode(1)]) };
+        var restored = await Review(clear);
+        restored.Audiences.Single().DraftGains.ShouldBe(1);
+        await Apply(clear, restored);
         await MatchAsync(2, 4, 6, 36);
         var updated = await Page("?scope=Automatic");
         updated.SkippedCount.ShouldBe(1);
-        if (collection)
-        {
-            updated.Titles.Items.Single().Id.ShouldBe(IdCoder.Encode(3));
-            updated.PendingAddCount.ShouldBe(1);
-            updated.PendingRemoveCount.ShouldBe(1);
-            (await Page("?scope=Updates")).MatchCount.ShouldBe(2);
-            var sync = await Edit(new([], [], [], Sync: true));
-            var impact = await Review(sync);
-            impact.AddCount.ShouldBe(1);
-            impact.RemoveCount.ShouldBe(1);
-            impact.Audiences.Single().DraftLosses.ShouldBe(1);
-            impact.Audiences.Single().DraftGains.ShouldBe(1);
-            await MatchAsync(2, 5, 6);
-            await Apply(sync, impact, HttpStatusCode.Conflict);
-            await Apply(sync, await Review(sync));
-            await using var db = fixture.CreateSetupDbContext();
-            var rows = await db.CollectionItems.Where(i => i.CollectionId == shelf.Id).OrderBy(i => i.SortOrder).ToArrayAsync();
-            rows.Select(i => i.TitleId).ShouldBe([.. shelf.Titles, 1, 5]);
-            rows.Select(i => i.SortOrder).ShouldBe(Enumerable.Range(0, 12));
-            rows.Single(i => i.TitleId == 8).Note.ShouldBe(PrivateNote);
-            rows[^1].FollowsRule.ShouldBeTrue();
+        updated.Titles.Items.Single().Id.ShouldBe(IdCoder.Encode(3));
+        updated.PendingAddCount.ShouldBe(1);
+        updated.PendingRemoveCount.ShouldBe(1);
+        (await Page("?scope=Updates")).MatchCount.ShouldBe(2);
+        var sync = await Edit(new([], [], [], Sync: true));
+        var impact = await Review(sync);
+        impact.AddCount.ShouldBe(1);
+        impact.RemoveCount.ShouldBe(1);
+        impact.Audiences.Single().DraftLosses.ShouldBe(1);
+        impact.Audiences.Single().DraftGains.ShouldBe(1);
+        await MatchAsync(2, 5, 6);
+        await Apply(sync, impact, HttpStatusCode.Conflict);
+        await Apply(sync, await Review(sync));
+        await using var db = fixture.CreateSetupDbContext();
+        var rows = await db.CollectionItems.Where(i => i.CollectionId == shelf.Id).OrderBy(i => i.SortOrder).ToArrayAsync();
+        rows.Select(i => i.TitleId).ShouldBe([.. shelf.Titles, 1, 5]);
+        rows.Select(i => i.SortOrder).ShouldBe(Enumerable.Range(0, 12));
+        rows.Single(i => i.TitleId == 8).Note.ShouldBe(PrivateNote);
+        rows[^1].FollowsRule.ShouldBeTrue();
 
-            await MatchAsync(2, 4, 5, 6);
-            var skipOnly = (await Edit(new([], [], [], Sync: true))) with { Except = [IdCoder.Encode(4)] };
-            var skipPreview = await Review(skipOnly);
-            skipPreview.AddCount.ShouldBe(0);
-            skipPreview.SavedSkips.ShouldBe(1);
-            await Apply(skipOnly, skipPreview);
-            (await Page()).PendingAddCount.ShouldBe(0);
-            (await Page()).SkippedCount.ShouldBe(2);
-            await MatchAsync(2, 5, 6);
-            var undoSkip = await Edit(new([], [IdCoder.Encode(4)], []));
-            await Apply(undoSkip, await Review(undoSkip));
-        }
-        else
-        {
-            updated.Titles.Items.Single().Id.ShouldBe(IdCoder.Encode(4));
-            updated.PickedCount.ShouldBe(2);
-            (await admin.GetFromJsonAsync<Library>(path, json)).ShouldNotBeNull().CatalogRuleCount.ShouldBe(1);
-            using var withoutReview = await admin.PostAsync($"{path}/materialize", null);
-            withoutReview.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-            var publication = (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{path}/publication/review")).ShouldNotBeNull();
-            publication.ProjectedGames.ShouldBe(3);
-            publication.PublishedGames.ShouldBe(0);
-            using var accepted = await admin.PostAsync($"{path}/materialize?reviewedRevision={publication.Revision}", null);
-            var job = (await accepted.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
-            await using var worker = host.Services.CreateAsyncScope();
-            await worker.ServiceProvider.GetRequiredService<JobRunner<MaterializationJob>>().RunAsync(job.JobId, "rules", default);
-            (await admin.GetFromJsonAsync<LibraryPreviewStats>($"{path}/preview/stats", json)).ShouldNotBeNull().LiveCount.ShouldBe(3);
-        }
+        await MatchAsync(2, 4, 5, 6);
+        var skipOnly = (await Edit(new([], [], [], Sync: true))) with { Except = [IdCoder.Encode(4)] };
+        var skipPreview = await Review(skipOnly);
+        skipPreview.AddCount.ShouldBe(0);
+        skipPreview.SavedSkips.ShouldBe(1);
+        await Apply(skipOnly, skipPreview);
+        (await Page()).PendingAddCount.ShouldBe(0);
+        (await Page()).SkippedCount.ShouldBe(2);
+        await MatchAsync(2, 5, 6);
+        var undoSkip = await Edit(new([], [IdCoder.Encode(4)], []));
+        await Apply(undoSkip, await Review(undoSkip));
         var restore = await Edit(new([], [IdCoder.Encode(2)], []));
         await Apply(restore, await Review(restore));
         (await Page()).SkippedCount.ShouldBe(0);

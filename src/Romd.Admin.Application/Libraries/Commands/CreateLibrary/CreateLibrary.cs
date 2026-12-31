@@ -45,6 +45,9 @@ public sealed class CreateLibraryCommandHandler(IReferenceCatalogService referen
             return LibraryErrors.InvalidConfiguration();
         }
 
+        if (command.Configuration.Inputs().Any() || command.Configuration.InheritCollections || command.Configuration.IncludeMatchingGames)
+            return Error.Validation("Libraries.CollectionRequired", "Choose collections or bundles to share games. Keep shelf layout local.");
+
         var now = clock.GetUtcNow();
         var library = Library.CreateNew(command.Name, command.Configuration, now);
         if (command.IsDefault)
@@ -59,10 +62,9 @@ public sealed class CreateLibraryCommandHandler(IReferenceCatalogService referen
             {
                 if (command.Configuration is { } proposed && proposed.CollectionInputs().Length > 0)
                     await libraryRepository.LockSelectionSourcesAsync(proposed.CollectionInputs(), token);
-                await libraryRepository.LockLibraryGraphAsync(command.Configuration.SourceLibraryId, token,
-                    command.Configuration.LibraryInputs.Select(i => i.LibraryId).ToArray());
-                if (command.Configuration.Inputs().Any() && !await libraryRepository.CanUseInputsAsync(null, command.Configuration, token))
-                    return LibraryErrors.SourceUnavailable();
+                if (command.Configuration is { Bundles.Count: > 0 } linked)
+                    await libraryRepository.LockBundlesAsync(linked.Bundles.Select(b => b.BundleId).ToArray(), token);
+                await libraryRepository.LockLibraryGraphAsync(null, token);
 
                 if (await libraryRepository.ValidateConfigurationReferencesAsync(command.Configuration, token) is not null)
                 {
@@ -79,12 +81,6 @@ public sealed class CreateLibraryCommandHandler(IReferenceCatalogService referen
                 var committedLibrary = await libraryRepository.GetByNameAsync(library.Name, token)
                     ?? throw new InvalidOperationException("Staged library was not available after flush.");
 
-                if (command.Configuration.InheritCollections)
-                {
-                    var shelves = await libraryRepository.ResetInheritedShelvesAsync(committedLibrary.Id, token);
-                    if (shelves.IsError)
-                        return shelves.Errors;
-                }
 
                 await outbox.EnqueueAsync(
                     AdminRealtimeEventTypes.LibraryUpdated,

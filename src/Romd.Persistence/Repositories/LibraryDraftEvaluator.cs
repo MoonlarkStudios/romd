@@ -86,6 +86,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 return merged.Errors;
             configuration = merged.Value;
         }
+        if (!await LibraryRepository.BundlesMatchAsync(context, configuration, ct))
+            return Error.Conflict("Libraries.BundleChanged", "A bundle changed. Review its collections again.");
         var savedSource = await LibrarySourcePlan.ResolveAsync(context, libraryId, saved, ct);
         var draftSource = saved.SourceLibraryId == configuration.SourceLibraryId && saved.SourceMode == configuration.SourceMode &&
             saved.LibraryInputs.SequenceEqual(configuration.LibraryInputs)
@@ -100,7 +102,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
             .Where(c => collectionIds.Contains(c.Id)).OrderBy(c => c.Id)
             .Select(c => new { c.Id, c.MembershipRevision }).ToArrayAsync(ct);
         string fingerprint = KeysetCursor.Fingerprint("admin.library.configuration.preview", libraryId, versions, change, useSavedChoices,
-            library.MaterializationRevision, configuration, configuration.SourceCollectionIds, configuration.RequiredCollectionIds,
+            library.MaterializationRevision, configuration, configuration.SourceCollectionIds, configuration.Bundles, configuration.RequiredCollectionIds,
             configuration.ExcludedCollectionIds, savedSource?.Inputs, draftSource.Inputs, view, search?.Trim().ToLowerInvariant(), "id:asc");
         var decoded = KeysetCursor.Decode<IntegerPosition>(cursor, fingerprint, p => p.IsValid);
         if (decoded.IsError)
@@ -131,7 +133,7 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         // Setup also needs distinct owned and playable counts across all pages.
         int owned = 0, playable = 0;
         var eligibleByCollection = useSavedChoices
-            ? configuration.SourceCollectionIds.ToDictionary(id => id, _ => 0)
+            ? configuration.IncludedCollections().ToDictionary(id => id, _ => 0)
             : null;
         bool deferOwnership = !useSavedChoices && saved.ShowMissingGames && configuration.ShowMissingGames &&
             savedSource is { UsesRules: false } && !draftSource.UsesRules;

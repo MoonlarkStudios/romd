@@ -14,7 +14,7 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import { useHotkeys } from '@mantine/hooks';
-import type { LibraryPickScope } from '@romd/admin-api-client';
+import type { LibraryPickPage, LibraryPickScope } from '@romd/admin-api-client';
 import {
   IconArrowLeft,
   IconBan,
@@ -36,14 +36,17 @@ import { useDraftGuard } from '../../components/Administration/DraftGuard';
 import workspace from '../../components/Workspace/Workspace.module.css';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useManagedSystems } from '../../hooks/api/useManagedSystems';
+import { usePermissions } from '../../hooks/usePermissions';
 import { rememberCatalogPosition, useRestoreCatalogPosition } from '../Catalog/catalogNavigation';
 import { GameSearch, GameSystemFilter } from '../Catalog/GameBrowserControls';
 import { CollectionRuleEditor } from '../Collections/CollectionRuleEditor';
 import { collectionBehaviorLabel } from '../Collections/collectionBehavior';
 import { collectionDirectory } from '../Collections/collectionNavigation';
 import { ChangeTray } from './GameSelectionReview';
+import { HandpickReuse } from './HandpickReuse';
 import rail from './LibraryBrowser.module.css';
-import { libraryDirectory, libraryTabs } from './libraryNavigation';
+import { LibrarySections } from './LibrarySections';
+import { libraryDirectory } from './libraryNavigation';
 import { SelectionRow } from './SelectionRow';
 import { ruleLabel } from './SelectionRules';
 import classes from './SelectionWorkspace.module.css';
@@ -278,26 +281,24 @@ function SelectionHeader({ browser, targetId }: { browser: LibraryPicksState; ta
   const { state } = useLocation();
   const navigate = useNavigate();
   const directory = collection ? collectionDirectory(params) : libraryDirectory(params);
-  const tabs = collection
-    ? [
-        [
-          'build',
-          'Build',
-        ],
-        [
-          'selection',
-          'Selection',
-        ],
-        [
-          'audiences',
-          'Audiences',
-        ],
-        [
-          'preview',
-          'Preview',
-        ],
-      ]
-    : libraryTabs;
+  const tabs = [
+    [
+      'build',
+      'Build',
+    ],
+    [
+      'selection',
+      'Selection',
+    ],
+    [
+      'audiences',
+      'Audiences',
+    ],
+    [
+      'preview',
+      'Preview',
+    ],
+  ];
   const path = (tab: string) => {
     const next = new URLSearchParams(params);
     next.set('tab', tab);
@@ -383,31 +384,42 @@ function SelectionHeader({ browser, targetId }: { browser: LibraryPicksState; ta
           {collection ? 'Add games' : 'Add individual games'}
         </Button>
       </Group>
-      <Tabs
-        className={classes.tabs}
-        classNames={{
-          list: workspace.tabsList,
-          tab: workspace.tab,
-        }}
-        value={collection ? 'selection' : 'sources'}
-        onChange={(tab) => {
-          if (tab)
+      {collection ? (
+        <Tabs
+          className={classes.tabs}
+          classNames={{
+            list: workspace.tabsList,
+            tab: workspace.tab,
+          }}
+          value="selection"
+          onChange={(tab) => {
+            if (tab)
+              setParams(path(tab), {
+                state: tabState,
+              });
+          }}
+        >
+          <Tabs.List>
+            {tabs.map(([key, label]) => (
+              <Tabs.Tab
+                key={key}
+                value={key}
+              >
+                {label}
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+        </Tabs>
+      ) : (
+        <LibrarySections
+          active="selection"
+          onChange={(tab) =>
             setParams(path(tab), {
               state: tabState,
-            });
-        }}
-      >
-        <Tabs.List>
-          {tabs.map(([key, label]) => (
-            <Tabs.Tab
-              key={key}
-              value={key}
-            >
-              {label}
-            </Tabs.Tab>
-          ))}
-        </Tabs.List>
-      </Tabs>
+            })
+          }
+        />
+      )}
     </>
   );
 }
@@ -494,6 +506,8 @@ export function SelectionWorkspace({
 }) {
   const browser = useSavedSelection(targetId, collection);
   const [editing, setEditing] = useState(false);
+  const { canManageUsers } = usePermissions();
+  const [reusing, setReusing] = useState<LibraryPickPage>();
   const [editReview, setEditReview] = useState(0);
   const { page, filters, filter, selection, stale, matchError, error, busy } = browser;
   const location = useLocation();
@@ -627,6 +641,19 @@ export function SelectionWorkspace({
                   )}
                 </Group>
               )}
+              {!collection &&
+                canManageUsers &&
+                active.scope === 'Handpicked' &&
+                active.count > 0 && (
+                  <Button
+                    {...workspaceActionProps}
+                    variant="light"
+                    disabled={locked}
+                    onClick={() => setReusing(page)}
+                  >
+                    Create collection from handpicks
+                  </Button>
+                )}
               {rule && !collection && (
                 <Button
                   variant="default"
@@ -937,6 +964,22 @@ export function SelectionWorkspace({
       )}
       {browser.choices.size + browser.changes.length + browser.pins.length >= pickLimit && (
         <Alert>Review these changes before editing more games.</Alert>
+      )}
+      {reusing && canManageUsers && (
+        <HandpickReuse
+          libraryId={targetId}
+          page={reusing}
+          filtered={!!filtered}
+          onClose={() => setReusing(undefined)}
+          onReload={() => {
+            setReusing(undefined);
+            browser.retry();
+          }}
+          onSaved={(replace) => {
+            setReusing(undefined);
+            if (replace) browser.filter({});
+          }}
+        />
       )}
       {editing && page && (
         <CollectionRuleEditor

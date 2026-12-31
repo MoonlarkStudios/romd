@@ -174,6 +174,17 @@ function Explanation({
               >
                 {source.name} · {source.role}
               </Text>
+              {source.bundleNames?.map((name, index) => (
+                <Text
+                  size="sm"
+                  key={name + String(index)}
+                >
+                  Via bundle · {name}
+                </Text>
+              ))}
+              {source.direct && !!source.bundleNames?.length && (
+                <Text size="sm">Also linked directly</Text>
+              )}
               {!membership ? (
                 <Text size="sm">Missing from this required collection.</Text>
               ) : (

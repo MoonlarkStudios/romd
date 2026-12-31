@@ -1,0 +1,75 @@
+.search { flex: 1 1 15rem; min-inline-size: 0; }
+.members {
+  max-block-size: min(44dvh, 30rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+}
+.member {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-xs);
+  cursor: pointer;
+}
+.member + .member { border-top: 1px solid var(--mantine-color-default-border); }
+.member:hover { background: var(--mantine-color-default-hover); }
+.member[data-checked] { background: var(--mantine-primary-color-light); }
+.member:focus-within { outline: 2px solid var(--romd-admin-focus); outline-offset: -2px; }
+.cover {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  inline-size: 2.25rem;
+  block-size: 3rem;
+  border-radius: var(--mantine-radius-xs);
+  color: var(--mantine-color-dimmed);
+  background: var(--mantine-color-default-hover);
+  object-fit: cover;
+}
+.copy { min-inline-size: 0; overflow-wrap: anywhere; }
+.directory {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+.bundle {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-md);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-xs);
+  border-bottom: 1px solid var(--mantine-color-default-border);
+  color: inherit;
+  text-decoration: none;
+}
+.bundle:hover { background: var(--mantine-color-default-hover); }
+.bundle:focus-visible { outline: 2px solid var(--romd-admin-focus); outline-offset: -2px; }
+.bundle > svg { flex-shrink: 0; color: var(--mantine-color-dimmed); }
+.bundle .copy { flex: 1; }
+.symbol {
+  display: grid;
+  place-items: center;
+  inline-size: 3rem;
+  block-size: 3rem;
+  flex: 0 0 auto;
+  background: var(--mantine-primary-color-light);
+  color: var(--mantine-primary-color-light-color);
+  border-radius: var(--mantine-radius-sm);
+}
+.actions {
+  position: sticky;
+  bottom: 0;
+  padding-block: var(--mantine-spacing-sm);
+  background: var(--mantine-color-body);
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+.change {
+  padding: var(--mantine-spacing-sm);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm);
+  overflow-wrap: anywhere;
+}
+.change summary { cursor: pointer; }

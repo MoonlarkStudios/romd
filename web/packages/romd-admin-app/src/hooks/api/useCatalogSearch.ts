@@ -80,7 +80,7 @@ export function useCatalogSearch(params: CatalogSearchParams, options?: UseCatal
   });
 }
 
-function catalogFilterQuery(params: CatalogSearchParams) {
+export function catalogFilterQuery(params: CatalogSearchParams) {
   const query: NonNullable<ListCatalogTitlesData['query']> = {};
   if (params.query) query.query = params.query;
   if (params.systemKey) query.systemKey = params.systemKey;

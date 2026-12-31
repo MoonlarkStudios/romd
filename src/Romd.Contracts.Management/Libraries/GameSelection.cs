@@ -28,10 +28,22 @@ public sealed record GameSelection(GameSelectionTarget Target, string TargetId, 
     IReadOnlyList<GameSelectionFilter> Filters, IReadOnlyList<string> Add, IReadOnlyList<string> Remove,
     IReadOnlyList<string> Except, GameRuleEdit? Rules = null, LibrarySelectionSource? Source = null);
 
-public sealed record PreviewGameSelectionRequest(GameSelection Selection, bool Review,
-    IReadOnlyList<string>? VisibleIds = null, string? AudienceId = null, string? Outcome = null, string? Cursor = null, string? Direction = null);
+/// <summary>Supply explicit title IDs or a scoped capture. Only a new collection can keep a filter.</summary>
+public sealed record CatalogSelection(GameSelectionTarget Target, IReadOnlyList<string> Titles, IReadOnlyList<string> Except,
+    string? TargetId = null, CatalogSelectionScope? Scope = null, string? MatchKey = null, NewCatalogCollection? Create = null,
+    LibraryHandpicks? Handpicks = null);
 
-public sealed record ApplyGameSelectionRequest(GameSelection Selection, string ReviewKey);
+public sealed record LibraryHandpicks(string LibraryId, string Version, bool Replace);
+
+public sealed record NewCatalogCollection(Guid RequestId, string Name, string Behavior, bool KeepUpdated);
+
+public sealed record CatalogSelectionSummary(string Destination, int AlreadyPicked, int Automatic, int Blocked);
+
+public sealed record PreviewGameSelectionRequest(GameSelection? Selection, bool Review,
+    IReadOnlyList<string>? VisibleIds = null, string? AudienceId = null, string? Outcome = null, string? Cursor = null, string? Direction = null,
+    CatalogSelection? Catalog = null);
+
+public sealed record ApplyGameSelectionRequest(GameSelection? Selection, string ReviewKey, CatalogSelection? Catalog = null);
 
 public sealed record GameSelectionOutcome(string Reason, int Count);
 
@@ -48,4 +60,4 @@ public sealed record CollectionRulePreview(int Selected, int UniqueMatches, int 
 public sealed record GameSelectionPreview(int AddCount, int RemoveCount, int ExceptionCount,
     IReadOnlyList<string> VisibleMatches, IReadOnlyList<GameSelectionAudience> Audiences,
     Page<GameSelectionItem> Items, string? ReviewKey, int SavedSkips = 0, int PinCount = 0, int RestoreCount = 0,
-    CollectionRulePreview? RulePreview = null, LibrarySourcePreview? Source = null);
+    CollectionRulePreview? RulePreview = null, LibrarySourcePreview? Source = null, CatalogSelectionSummary? Catalog = null);

@@ -1,5 +1,6 @@
 import { useDebouncedValue } from '@mantine/hooks';
 import {
+  type ApplyGameSelectionRequest,
   applyGameSelection,
   type CollectionRuleGroup,
   type GameSelection,
@@ -77,11 +78,15 @@ export async function previewSelection(body: PreviewGameSelectionRequest, signal
 }
 
 export async function applySelection(selection: GameSelection, reviewKey: string) {
+  return applyReviewedSelection({
+    selection,
+    reviewKey,
+  });
+}
+
+export async function applyReviewedSelection(body: ApplyGameSelectionRequest) {
   const response = await applyGameSelection({
-    body: {
-      selection,
-      reviewKey,
-    },
+    body,
   });
   if (response.error || !response.data)
     throw new ApiClientError(

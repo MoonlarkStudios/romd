@@ -9,7 +9,6 @@ import {
   SimpleGrid,
   Skeleton,
   Stack,
-  Tabs,
   Text,
   Title,
 } from '@mantine/core';
@@ -69,6 +68,7 @@ import { LibraryPeople } from './LibraryPeople';
 import { LibraryPicks } from './LibraryPicks';
 import { LibraryPublicationProgress, LibraryPublishDialog } from './LibraryPublishDialog';
 import { LibraryRules } from './LibraryRules';
+import { LibrarySections } from './LibrarySections';
 import { LibrarySetup } from './LibrarySetup';
 import { LibraryRelationships } from './LibrarySource';
 import { libraryDirectory, previewPath } from './libraryNavigation';
@@ -277,6 +277,10 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
     const next = new URLSearchParams(params);
     next.set('tab', tab);
     next.delete('placements');
+    if (tab === 'browse' || tab === 'sources' || tab === 'limits') {
+      next.delete('inspect');
+      next.delete('review');
+    }
     setParams(next, {
       state,
     });
@@ -388,50 +392,56 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
             </Group>
           </Stack>
           <Group>
-            {library.exportFormats.length > 1 && (
-              <NativeSelect
-                aria-label="Library export format"
-                value={exportChoice.format}
-                disabled={exporter.isPending}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  const choice = library.exportFormats.find((offered) => offered.format === value);
-                  if (choice) setExportFormat(choice.format);
-                }}
-                data={library.exportFormats.map((choice) => ({
-                  value: choice.format,
-                  label: archiveFormatLabel(choice),
-                }))}
-              />
+            {active === 'overview' && (
+              <>
+                {library.exportFormats.length > 1 && (
+                  <NativeSelect
+                    aria-label="Library export format"
+                    value={exportChoice.format}
+                    disabled={exporter.isPending}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
+                      const choice = library.exportFormats.find(
+                        (offered) => offered.format === value,
+                      );
+                      if (choice) setExportFormat(choice.format);
+                    }}
+                    data={library.exportFormats.map((choice) => ({
+                      value: choice.format,
+                      label: archiveFormatLabel(choice),
+                    }))}
+                  />
+                )}
+                <Button
+                  {...workspaceActionProps}
+                  variant="light"
+                  leftSection={<IconDownload size={17} />}
+                  loading={exporter.isPending}
+                  disabled={
+                    !libraryId ||
+                    library.configurationState !== 'Valid' ||
+                    awaitsFirstPublication(library)
+                  }
+                  onClick={() =>
+                    exporter.mutate(
+                      {
+                        libraryId,
+                        format: exportChoice.format,
+                      },
+                      {
+                        onSuccess: (result) =>
+                          setQueuedExport({
+                            jobId: result.jobId,
+                            label: archiveFormatLabel(exportChoice),
+                          }),
+                      },
+                    )
+                  }
+                >
+                  Export library ZIP
+                </Button>
+              </>
             )}
-            <Button
-              {...workspaceActionProps}
-              variant="light"
-              leftSection={<IconDownload size={17} />}
-              loading={exporter.isPending}
-              disabled={
-                !libraryId ||
-                library.configurationState !== 'Valid' ||
-                awaitsFirstPublication(library)
-              }
-              onClick={() =>
-                exporter.mutate(
-                  {
-                    libraryId,
-                    format: exportChoice.format,
-                  },
-                  {
-                    onSuccess: (result) =>
-                      setQueuedExport({
-                        jobId: result.jobId,
-                        label: archiveFormatLabel(exportChoice),
-                      }),
-                  },
-                )
-              }
-            >
-              Export library ZIP
-            </Button>
             <Button
               {...workspaceActionProps}
               variant={needsLibraryRefresh(library) ? 'filled' : 'light'}
@@ -440,16 +450,29 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
               disabled={!!publishBlockedReason}
               onClick={() => setReviewing(true)}
             >
-              {refreshing ? 'Publishing library…' : publishLabel}
+              {refreshing ? 'Publishing library…' : 'Review & publish'}
             </Button>
-            <Button
-              variant="light"
-              {...workspaceActionProps}
-              leftSection={<IconEye size={17} />}
-              onClick={() => go('preview')}
-            >
-              Preview audience
-            </Button>
+            {active !== 'preview' && (
+              <Button
+                variant="light"
+                {...workspaceActionProps}
+                leftSection={<IconEye size={17} />}
+                onClick={() => go('preview')}
+              >
+                Preview
+              </Button>
+            )}
+            {active === 'overview' && (
+              <Button
+                {...workspaceActionProps}
+                variant="light"
+                leftSection={<IconSettings size={16} />}
+                disabled={dirty}
+                onClick={() => setSettings(true)}
+              >
+                Edit details
+              </Button>
+            )}
             <Menu position="bottom-end">
               <Menu.Target>
                 <Button
@@ -556,39 +579,14 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           }}
         />
       )}
-      <Tabs
-        value={active}
-        onChange={(v) => {
-          if (v) go(v);
-        }}
-        className={classes.tabs}
-        classNames={{
-          list: classes.tabsList,
-          tab: classes.tab,
-        }}
-      >
-        <Tabs.List>
-          {library.lastMaterializedAt && !inspect && (
-            <Tabs.Tab value="browse">Browse games</Tabs.Tab>
-          )}
-          {!inspect && <Tabs.Tab value="sources">Sources</Tabs.Tab>}
-          {!inspect && <Tabs.Tab value="limits">Audience limits</Tabs.Tab>}
-          {tabs
-            .filter((tab) => tab !== 'games' || active === 'games' || !!inspect)
-            .map((tab) => (
-              <Tabs.Tab
-                key={tab}
-                value={tab}
-              >
-                {tab === 'access'
-                  ? 'People'
-                  : tab === 'collections'
-                    ? 'Shelves'
-                    : tab.charAt(0).toUpperCase() + tab.slice(1)}
-              </Tabs.Tab>
-            ))}
-        </Tabs.List>
-      </Tabs>
+      <LibrarySections
+        active={
+          active === 'preview' && !library.lastMaterializedAt && params.get('section') === 'games'
+            ? 'browse'
+            : active
+        }
+        onChange={go}
+      />
       {active === 'overview' && (
         <Stack gap="xl">
           <SimpleGrid
@@ -678,7 +676,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 mt="sm"
               >
                 {library.configuration?.contentRatingPolicy?.maxMinimumAge == null
-                  ? 'No rating-age ceiling; other rules still apply'
+                  ? 'No rating-age ceiling. Other audience limits still apply.'
                   : 'Maximum content-rating age'}
               </Text>
               <Button
@@ -743,7 +741,12 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
         <LibraryCollections
           libraryName={library.name}
           libraryId={libraryId}
-          sourceIds={library.configuration?.sourceCollectionIds}
+          sourceIds={Array.from(
+            new Set([
+              ...(library.configuration?.sourceCollectionIds ?? []),
+              ...(library.configuration?.bundles?.flatMap((bundle) => bundle.collectionIds) ?? []),
+            ]),
+          )}
         />
       )}
       {active === 'access' && <LibraryPeople library={library} />}

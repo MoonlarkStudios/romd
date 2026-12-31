@@ -446,6 +446,7 @@ public static class LibraryEndpoints
                 failures[$"configuration.{field}"] = ["Expected an array."];
         }
 
+        CheckArray(dto.Bundles, "bundles");
         CheckArray(dto.LibraryInputs, "libraryInputs");
         CheckArray(dto.SourceCollectionIds, "sourceCollectionIds");
         CheckArray(dto.RequiredCollectionIds, "requiredCollectionIds");
@@ -466,6 +467,19 @@ public static class LibraryEndpoints
         var sourceId = RequestBodyIds.CollectOptional(dto.SourceLibraryId, "configuration.sourceLibraryId", failures);
         var excludedDatIds = RequestBodyIds.Collect(dto.ExcludedDatIds, "configuration.excludedDatIds", failures);
         var selectedDiscSetIds = RequestBodyIds.Collect(dto.SelectedDiscSetIds, "configuration.selectedDiscSetIds", failures);
+        var bundles = new List<Romd.Domain.Libraries.LibraryBundleInput>();
+        foreach (var bundle in dto.Bundles)
+        {
+            if (bundle is null || !IdCoder.TryDecode(bundle.Id, out int bundleId) ||
+                !Guid.TryParseExact(bundle.Version, "D", out var version) || bundle.CollectionIds is null ||
+                string.IsNullOrWhiteSpace(bundle.Name))
+            {
+                failures["configuration.bundles"] = ["Choose a current bundle."];
+                break;
+            }
+            var ids = RequestBodyIds.Collect(bundle.CollectionIds, "configuration.bundles.collectionIds", failures);
+            bundles.Add(new(bundleId, bundle.Name, version, ids));
+        }
         var sourceCollectionIds = RequestBodyIds.Collect(dto.SourceCollectionIds, "configuration.sourceCollectionIds", failures);
         var required = RequestBodyIds.Collect(dto.RequiredCollectionIds, "configuration.requiredCollectionIds", failures);
         var excluded = RequestBodyIds.Collect(dto.ExcludedCollectionIds, "configuration.excludedCollectionIds", failures);
@@ -497,6 +511,7 @@ public static class LibraryEndpoints
             SourceLibraryId = sourceId,
             SourceMode = dto.SourceMode.ToDomain(),
             InheritCollections = dto.InheritCollections,
+            Bundles = bundles,
             SourceCollectionIds = sourceCollectionIds,
             RequiredCollectionIds = required,
             ExcludedCollectionIds = excluded,

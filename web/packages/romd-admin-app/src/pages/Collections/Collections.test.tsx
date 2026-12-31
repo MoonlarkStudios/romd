@@ -1738,7 +1738,7 @@ describe('Collections', () => {
     );
     await userEvent.click(
       await screen.findByRole('checkbox', {
-        name: 'Select Essential RPGs for a library',
+        name: 'Select Essential RPGs for a library or bundle',
       }),
     );
     await userEvent.type(
@@ -1750,7 +1750,7 @@ describe('Collections', () => {
     expect(screen.queryByText('Essential RPGs')).not.toBeInTheDocument();
     await userEvent.click(
       screen.getByRole('checkbox', {
-        name: 'Select Recently Added for a library',
+        name: 'Select Recently Added for a library or bundle',
       }),
     );
     await userEvent.click(

@@ -30,7 +30,7 @@ import { Libraries } from './index';
 import { LibraryCollections } from './LibraryCollections';
 import { LibraryGames } from './LibraryGames';
 import { LibraryRules } from './LibraryRules';
-import { availableSources, LibraryRelationships } from './LibrarySource';
+import { LibraryRelationships } from './LibrarySource';
 import { LibraryWorkspace } from './LibraryWorkspace';
 
 vi.mock('../../hooks/api/useJobs', async (original) => ({
@@ -54,6 +54,8 @@ vi.mock('@romd/admin-api-client', async () => ({
   listLibraryTitleReleaseDiagnostics: vi.fn(),
   getJob: vi.fn(),
   listLibraries: vi.fn(),
+  listBundles: vi.fn(),
+  getBundle: vi.fn(),
   materializeLibrary: vi.fn(),
   getLibraryPublicationStatus: vi.fn(),
   reviewLibraryPublication: vi.fn(),
@@ -77,6 +79,7 @@ vi.mock('@romd/admin-api-client', async () => ({
 import {
   createLibrary,
   exportLibrary,
+  getBundle,
   getCatalogFilters,
   getJob,
   getLibraryPreviewStats,
@@ -85,6 +88,7 @@ import {
   getLibraryTitleVisibility,
   getTitle,
   listAdminSystems,
+  listBundles,
   listCatalogTitles,
   listCollections,
   listDats,
@@ -462,6 +466,18 @@ describe('Library sources and audience limits', () => {
     const router = setup(30000);
     const user = userEvent.setup();
     expect(await screen.findByText('10 eligible games')).toBeVisible();
+    const destinations = within(
+      screen.getByRole('tablist', {
+        name: 'Library',
+      }),
+    ).getAllByRole('tab');
+    expect(destinations.map((tab) => tab.textContent)).toEqual([
+      'Games',
+      'Composition',
+      'People',
+      'Settings',
+    ]);
+    expect(destinations[1]).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('9 visible owned')).toBeVisible();
     expect(screen.getByText('10 of 222 eligible')).toBeVisible();
     expect(
@@ -553,6 +569,102 @@ describe('Library sources and audience limits', () => {
     expect(router.state.location.search).toBe('?tab=sources');
     expect(getLibrary).not.toHaveBeenCalled();
     expect(updateLibrary).not.toHaveBeenCalled();
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
+  it('unpacks only the requested bundle, deduplicates overlapping links and reviews the draft without touching shelves', async () => {
+    const starter = {
+      id: 'starter',
+      name: 'Starter',
+      version: 'starter-1',
+      collectionIds: [
+        'arcade',
+        'coop',
+      ],
+    };
+    const shared = {
+      id: 'shared',
+      name: 'Shared',
+      version: 'shared-1',
+      collectionIds: [
+        'coop',
+      ],
+    };
+    vi.mocked(getBundle).mockImplementation(async ({ path }) => {
+      const bundle = path.bundleId === 'starter' ? starter : shared;
+      return {
+        data: {
+          ...bundle,
+          revision: bundle.version,
+          gameCount: 222,
+          libraries: [],
+          collections: bundle.collectionIds.map((id) => ({
+            id,
+            name: id,
+            behavior: 'Curated',
+            gameCount: 18,
+          })),
+        },
+      } as never;
+    });
+    setup(30000, {
+      ...defaultLibraryConfiguration,
+      titleSelectionMode: 'Builder',
+      sourceCollectionIds: [
+        'arcade',
+      ],
+      bundles: [
+        starter,
+        shared,
+      ],
+    });
+    const user = userEvent.setup();
+    const starterRow = within(
+      await screen.findByRole('region', {
+        name: 'Starter bundle',
+      }),
+    );
+    await user.click(
+      starterRow.getByRole('button', {
+        name: /Starter/,
+      }),
+    );
+    const unpack = await starterRow.findByRole('button', {
+      name: 'Unpack',
+    });
+    await waitFor(() => expect(unpack).toBeEnabled());
+    await user.click(unpack);
+    const next = {
+      bundles: [
+        shared,
+      ],
+      sourceCollectionIds: [
+        'arcade',
+        'coop',
+      ],
+      includeTitleIds: [],
+      excludeTitleIds: [],
+    };
+    await waitFor(() =>
+      expect(
+        vi.mocked(previewLibraryConfiguration).mock.calls.at(-1)?.[0].body.configuration,
+      ).toMatchObject(next),
+    );
+    expect(updateLibrarySetup).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('region', {
+        name: 'Shared bundle',
+      }),
+    ).toBeVisible();
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Save draft',
+      }),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(updateLibrarySetup).mock.calls.at(-1)?.[0].body).toMatchObject(next),
+    );
+    expect(getLibrary).not.toHaveBeenCalled();
     expect(replaceLibraryAttachments).not.toHaveBeenCalled();
     expect(materializeLibrary).not.toHaveBeenCalled();
   });
@@ -1218,7 +1330,7 @@ describe('audience libraries', () => {
     const dialog = within(await screen.findByRole('dialog'));
     expect(
       dialog.getByRole('radio', {
-        name: /Library builder/,
+        name: /Choose collections and bundles/,
       }),
     ).toBeChecked();
     await userEvent.type(
@@ -1278,7 +1390,7 @@ describe('audience libraries', () => {
     expect(materializeLibrary).not.toHaveBeenCalled();
   });
 
-  it('combines three collections, a publication, an unpublished exclusion and a global age limit', async () => {
+  it('combines direct collections, an overlapping bundle and an age limit in a draft', async () => {
     vi.mocked(listCollections).mockResolvedValue({
       data: finalPage([
         {
@@ -1295,19 +1407,34 @@ describe('audience libraries', () => {
         },
       ]),
     } as never);
-    vi.mocked(listLibraries).mockResolvedValue({
+    const bundle = {
+      id: 'lineup',
+      name: 'Essentials',
+      revision: 'lineup-version',
+      gameCount: 120,
+      collectionCount: 2,
+      libraryCount: 1,
+    };
+    vi.mocked(listBundles).mockResolvedValue({
       data: finalPage([
-        {
-          ...library,
-          name: 'Arcade',
-        },
-        {
-          ...library,
-          id: 'pending',
-          name: 'Hold for review',
-          lastMaterializedAt: null,
-        },
+        bundle,
       ]),
+    } as never);
+    vi.mocked(getBundle).mockResolvedValue({
+      data: {
+        ...bundle,
+        collections: [
+          {
+            id: 'gc',
+            name: 'GameCube Essentials',
+          },
+          {
+            id: 'extra',
+            name: 'Party picks',
+          },
+        ],
+        libraries: [],
+      },
     } as never);
     vi.mocked(createLibrary).mockResolvedValue({
       data: library,
@@ -1325,6 +1452,41 @@ describe('audience libraries', () => {
       }),
       'My Library',
     );
+    await userEvent.click(
+      form.getByRole('radio', {
+        name: /Choose collections and bundles/,
+      }),
+    );
+    expect(
+      form.getByRole('button', {
+        name: 'Create draft',
+      }),
+    ).toBeDisabled();
+    expect(
+      form.queryByRole('combobox', {
+        name: 'Include library',
+      }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      form.getByRole('button', {
+        name: 'Add bundle',
+      }),
+    );
+    await userEvent.click(
+      await form.findByRole('button', {
+        name: /Essentials.*120 distinct games/,
+      }),
+    );
+    await userEvent.click(
+      await form.findByRole('button', {
+        name: 'Link bundle',
+      }),
+    );
+    expect(
+      form.getByRole('button', {
+        name: 'Create draft',
+      }),
+    ).toBeEnabled();
     for (const name of [
       'GameCube Essentials',
       'Nintendo Top 50',
@@ -1336,38 +1498,7 @@ describe('audience libraries', () => {
         }),
       );
     }
-    await userEvent.click(form.getByText('Advanced sources'));
-    await userEvent.click(
-      await form.findByRole('combobox', {
-        name: 'Include library',
-      }),
-    );
-    await userEvent.click(
-      await form.findByRole('option', {
-        name: 'Arcade',
-      }),
-    );
-    await userEvent.click(
-      form.getByRole('button', {
-        name: 'Exclude games from',
-      }),
-    );
-    await userEvent.selectOptions(
-      form.getByRole('combobox', {
-        name: 'Exclude library mode',
-      }),
-      'LiveRules',
-    );
-    await userEvent.click(
-      form.getByRole('combobox', {
-        name: 'Exclude library',
-      }),
-    );
-    await userEvent.click(
-      await form.findByRole('option', {
-        name: 'Hold for review (draft)',
-      }),
-    );
+    expect(form.getByText(/4 distinct collections/)).toBeVisible();
     await userEvent.click(
       form.getByLabelText('Maximum content-rating age', {
         selector: 'input',
@@ -1394,16 +1525,16 @@ describe('audience libraries', () => {
           'n64',
           'ps',
         ],
-        libraryInputs: [
+        libraryInputs: [],
+        bundles: [
           {
-            libraryId: library.id,
-            mode: 'Published',
-            role: 'Include',
-          },
-          {
-            libraryId: 'pending',
-            mode: 'LiveRules',
-            role: 'Exclude',
+            id: 'lineup',
+            name: 'Essentials',
+            version: 'lineup-version',
+            collectionIds: [
+              'gc',
+              'extra',
+            ],
           },
         ],
         contentRatingPolicy: {
@@ -1972,6 +2103,165 @@ describe('audience libraries', () => {
       }),
     ).not.toBeInTheDocument();
   });
+  it('defaults to an empty draft and clears hidden source selections when switching starting points', async () => {
+    vi.mocked(createLibrary).mockResolvedValue({
+      data: library,
+    } as never);
+    render(<Libraries />);
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole('button', {
+        name: 'New library',
+      }),
+    );
+    const form = within(await screen.findByRole('dialog'));
+    expect(
+      form.getByRole('radio', {
+        name: /Empty library/,
+      }),
+    ).toBeChecked();
+    await user.type(
+      form.getByRole('textbox', {
+        name: 'Library name',
+      }),
+      'Family',
+    );
+    expect(
+      form.getByRole('button', {
+        name: 'Create draft',
+      }),
+    ).toBeEnabled();
+    expect(
+      form.getByLabelText('Unrated games', {
+        selector: 'input',
+      }),
+    ).toHaveValue('Flag for review');
+    await user.click(
+      form.getByRole('radio', {
+        name: /Choose collections and bundles/,
+      }),
+    );
+    await user.click(
+      await form.findByRole('checkbox', {
+        name: 'Couch Co-op',
+      }),
+    );
+    await user.click(
+      form.getByRole('radio', {
+        name: /Empty library/,
+      }),
+    );
+    await user.click(
+      form.getByRole('button', {
+        name: 'Create draft',
+      }),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(createLibrary).mock.calls.at(-1)?.[0].body.configuration).toMatchObject({
+        titleSelectionMode: 'Builder',
+        bundles: [],
+        sourceCollectionIds: [],
+        libraryInputs: [],
+        includeAllTrackedGames: false,
+        includeMatchingGames: false,
+        includeTitleIds: [],
+        excludeTitleIds: [],
+        contentRatingPolicy: {
+          maxMinimumAge: 18,
+          unknownRatingPolicy: 'NeedsReview',
+        },
+      }),
+    );
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+    expect(materializeLibrary).not.toHaveBeenCalled();
+  });
+
+  it('updates details independently without replaying sources, limits, or individual choices', async () => {
+    vi.mocked(updateLibrary).mockResolvedValue({
+      data: library,
+    } as never);
+    render(
+      <LibraryRules
+        section="settings"
+        library={{
+          ...library,
+          configuration: {
+            ...defaultLibraryConfiguration,
+            titleSelectionMode: 'Builder',
+            bundles: [
+              {
+                id: 'lineup',
+                name: 'All',
+                version: 'v1',
+                collectionIds: [
+                  'coop',
+                ],
+              },
+            ],
+            includeTitleIds: [
+              'manual',
+            ],
+          },
+        }}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.type(
+      screen.getByRole('textbox', {
+        name: 'Library name',
+      }),
+      ' group',
+    );
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Save changes',
+      }),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(updateLibrary).mock.calls.at(-1)?.[0].body).toEqual({
+        name: 'Kids group',
+        isDefault: false,
+      }),
+    );
+  });
+
+  it('round trips the observed bundle alongside direct links without promoting its members', () => {
+    const bundles = [
+      {
+        id: 'lineup',
+        name: 'All',
+        version: 'a',
+        collectionIds: [
+          'coop',
+          'arcade',
+        ],
+      },
+    ];
+    const sourceCollectionIds = [
+      'coop',
+    ];
+    const form = toFormState({
+      ...library,
+      configuration: {
+        ...defaultLibraryConfiguration,
+        titleSelectionMode: 'Builder',
+        bundles,
+        sourceCollectionIds,
+      },
+    });
+    expect(
+      toConfiguration({
+        ...form,
+        maxMinimumAge: '8',
+      }),
+    ).toMatchObject({
+      bundles,
+      sourceCollectionIds,
+      contentRatingPolicy: {
+        maxMinimumAge: 8,
+      },
+    });
+  });
   it('shows server errors when creation fails and preserves the entered name', async () => {
     vi.mocked(createLibrary).mockResolvedValue({
       error: {
@@ -1997,9 +2287,9 @@ describe('audience libraries', () => {
       screen.getByRole('button', {
         name: 'Create draft',
       }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await userEvent.click(
-      screen.getByRole('switch', {
+      screen.getByRole('radio', {
         name: /All tracked games/,
       }),
     );
@@ -2024,6 +2314,8 @@ describe('audience libraries', () => {
         expect.objectContaining({
           body: expect.objectContaining({
             configuration: expect.objectContaining({
+              includeAllTrackedGames: true,
+              sourceCollectionIds: [],
               contentRatingPolicy: expect.objectContaining({
                 maxMinimumAge: 8,
                 unknownRatingPolicy: 'NeedsReview',
@@ -2630,7 +2922,7 @@ it('keeps unsaved audience rules until the user explicitly discards them', async
     }),
   );
   await userEvent.click(
-    screen.getByRole('tab', {
+    screen.getByRole('button', {
       name: 'Preview',
     }),
   );
@@ -2647,7 +2939,7 @@ it('keeps unsaved audience rules until the user explicitly discards them', async
   ).toBeChecked();
   expect(router.state.location.search).toBe('?tab=games');
   await userEvent.click(
-    screen.getByRole('tab', {
+    screen.getByRole('button', {
       name: 'Preview',
     }),
   );
@@ -2658,6 +2950,11 @@ it('keeps unsaved audience rules until the user explicitly discards them', async
   );
   await waitFor(() => expect(router.state.location.search).toBe('?tab=preview'));
   expect(await screen.findByText('Audience shelves and games')).toBeInTheDocument();
+  expect(
+    screen.getByRole('tab', {
+      name: 'Composition',
+    }),
+  ).toHaveAttribute('tabIndex', '0');
 });
 
 it('drops the library details draft after a discarded Back within the same library', async () => {
@@ -3220,7 +3517,7 @@ it('keeps published previews available after uploads and refreshes only on reque
   expect(materializeLibrary).not.toHaveBeenCalled();
   await userEvent.click(
     screen.getByRole('button', {
-      name: 'Publish changes',
+      name: 'Review & publish',
     }),
   );
   const review = await screen.findByRole('dialog', {
@@ -3541,7 +3838,7 @@ it('previews a new library before publishing without granting access', async () 
   expect(materializeLibrary).not.toHaveBeenCalled();
 });
 
-describe('library inheritance', () => {
+describe('existing library dependencies', () => {
   const source = {
     ...library,
     id: 'picks',
@@ -3556,353 +3853,64 @@ describe('library inheritance', () => {
     },
   };
 
-  it('only offers published sources outside the current branch', () => {
-    const grandchild = {
-      ...library,
-      id: 'branch',
-      configuration: {
-        sourceLibraryId: library.id,
-      },
+  it('shows legacy dependencies without exposing controls to add or edit them', async () => {
+    const configuration = {
+      ...derived.configuration,
+      titleSelectionMode: 'Builder' as const,
+      libraryInputs: [
+        {
+          libraryId: 'pending',
+          role: 'Exclude' as const,
+          mode: 'LiveRules' as const,
+        },
+      ],
     };
-    const leaf = {
-      ...library,
-      id: 'leaf',
-      configuration: {
-        sourceLibraryId: grandchild.id,
-      },
-    };
-    const draft = {
-      ...library,
-      id: 'draft',
-      lastMaterializedAt: null,
-    };
-    const invalid = {
-      ...library,
-      id: 'broken',
-      configurationState: 'Invalid',
-    };
-    expect(
-      availableSources(
-        [
-          derived,
-          leaf,
-          source,
-          draft,
-          invalid,
-          grandchild,
-        ],
-        library.id,
-      ),
-    ).toEqual([
-      source,
-    ]);
-  });
-
-  it('offers valid drafts only for Live rules and respects published boundaries and cycles', () => {
-    const draft = {
-      ...source,
-      lastMaterializedAt: null,
-    };
-    const descendant = {
-      ...source,
-      id: 'descendant',
-      configuration: {
-        sourceLibraryId: library.id,
-      },
-    };
-    const invalid = {
-      ...source,
-      id: 'invalid',
-      configurationState: 'Invalid',
-    };
-    const blocked = {
-      ...source,
-      id: 'blocked',
-      configuration: {
-        sourceLibraryId: draft.id,
-      },
-    };
-    const choices = [
-      draft,
-      descendant,
-      invalid,
-      blocked,
-    ];
-    expect(availableSources(choices, library.id, 'LiveRules')).toEqual([
-      draft,
-    ]);
-    expect(availableSources(choices, library.id)).toEqual([
-      blocked,
-    ]);
-  });
-
-  it('requires a positive selection and preserves an unpublished Live rules limit', async () => {
-    const draft = {
-      ...source,
-      lastMaterializedAt: null,
-    };
-    vi.mocked(listLibraries).mockResolvedValue({
-      data: finalPage([
-        draft,
-      ]),
-    } as never);
-    vi.mocked(createLibrary).mockResolvedValue({
-      data: derived,
-    } as never);
-    render(<Libraries />);
-    await userEvent.click(
-      screen.getByRole('button', {
-        name: 'New library',
-      }),
-    );
-    await userEvent.type(
-      await screen.findByRole('textbox', {
-        name: 'Library name',
-      }),
-      'Family',
-    );
-    await userEvent.click(screen.getByText('Advanced sources'));
-    await userEvent.click(
-      await screen.findByRole('button', {
-        name: 'Only keep games in',
-      }),
-    );
-    const mode = screen.getByRole('combobox', {
-      name: 'Require library mode',
-    });
-    expect(mode).toHaveValue('Published');
-    await userEvent.click(
-      screen.getByRole('combobox', {
-        name: 'Require library',
-      }),
-    );
-    expect(
-      screen.queryByRole('option', {
-        name: 'Staff Picks (draft)',
-      }),
-    ).toBeNull();
-    await userEvent.keyboard('{Escape}');
-    await userEvent.selectOptions(mode, 'LiveRules');
-    await userEvent.click(
-      screen.getByRole('combobox', {
-        name: 'Require library',
-      }),
-    );
-    await userEvent.click(
-      await screen.findByRole('option', {
-        name: 'Staff Picks (draft)',
-      }),
-    );
-    const create = screen.getByRole('button', {
-      name: 'Create draft',
-    });
-    expect(create).toBeDisabled();
-    expect(
-      screen.getByRole('switch', {
-        name: /Inherit shelves from Staff Picks/,
-      }),
-    ).not.toBeChecked();
-    await userEvent.selectOptions(
-      screen.getByRole('combobox', {
-        name: 'Include library mode',
-      }),
-      'LiveRules',
-    );
-    await userEvent.click(
-      screen.getByRole('combobox', {
-        name: 'Include library',
-      }),
-    );
-    expect(
-      screen.queryByRole('option', {
-        name: 'Staff Picks (draft)',
-      }),
-    ).toBeNull();
-    await userEvent.keyboard('{Escape}');
-    await userEvent.click(
-      screen.getByRole('switch', {
-        name: /All tracked games/,
-      }),
-    );
-    await userEvent.click(create);
-    await waitFor(() => expect(createLibrary).toHaveBeenCalled());
-    expect(vi.mocked(createLibrary).mock.calls.at(-1)?.[0].body.configuration).toMatchObject({
-      sourceLibraryId: draft.id,
-      sourceMode: 'LiveRules',
-      includeAllTrackedGames: true,
-      includeUntrackedTitles: false,
-    });
-  });
-
-  it('keeps shelf settings when changing only the source mode', async () => {
-    vi.mocked(listLibraries).mockResolvedValue({
-      data: finalPage([
-        source,
-        derived,
-      ]),
-    } as never);
     render(
       <LibraryRules
-        section="games"
-        library={derived}
+        section="sources"
+        library={{
+          ...derived,
+          configuration,
+          revision: 'checked',
+        }}
       />,
     );
-    await screen.findByText(/published owned games in Staff Picks/);
-    await userEvent.click(
-      screen.getByRole('radio', {
+    expect(screen.getByText('This library uses an older setup')).toBeVisible();
+    expect(
+      screen.queryByRole('radio', {
         name: 'Live rules',
       }),
-    );
-    expect(screen.queryByText(/published owned games in Staff Picks/)).not.toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole('button', {
-        name: 'Save changes',
-      }),
-    );
-    await waitFor(() => expect(updateLibrary).toHaveBeenCalled());
-    expect(vi.mocked(updateLibrary).mock.calls.at(-1)?.[0].body.configuration).toMatchObject({
-      sourceLibraryId: source.id,
-      sourceMode: 'LiveRules',
-      inheritCollections: true,
-    });
-  });
-
-  it('blocks a catalog save while Live rules is missing a source', async () => {
-    render(
-      <LibraryRules
-        section="games"
-        library={library}
-      />,
-    );
-    await userEvent.click(
-      screen.getByRole('radio', {
-        name: 'Live rules',
-      }),
-    );
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole('button', {
-        name: 'Save changes',
+      screen.queryByRole('combobox', {
+        name: /library/i,
       }),
-    ).toBeDisabled();
-    expect(screen.getByPlaceholderText('Choose a source library')).toHaveValue('');
-  });
-
-  it('persists a selected source and optional shelves with a new draft', async () => {
-    vi.mocked(listLibraries).mockResolvedValue({
-      data: finalPage([
-        source,
-      ]),
-    } as never);
-    vi.mocked(createLibrary).mockResolvedValue({
-      data: derived,
-    } as never);
-    render(<Libraries />);
-    await userEvent.click(
-      screen.getByRole('button', {
-        name: 'New library',
-      }),
-    );
-    await userEvent.type(
-      await screen.findByRole('textbox', {
-        name: 'Library name',
-      }),
-      'Younger players',
-    );
-    await userEvent.click(
-      screen.getByRole('switch', {
-        name: /All tracked games/,
-      }),
-    );
-    await userEvent.click(screen.getByText('Advanced sources'));
-    await userEvent.click(screen.getByText('Only keep games in'));
-    await userEvent.click(
-      screen.getByRole('combobox', {
-        name: 'Require library',
-      }),
-    );
-    await userEvent.click(
-      await screen.findByRole('option', {
-        name: 'Staff Picks',
-      }),
-    );
-    await userEvent.click(
-      screen.getByRole('switch', {
-        name: /Inherit shelves/,
-      }),
-    );
-    await userEvent.click(
-      screen.getByRole('button', {
-        name: 'Create draft',
-      }),
-    );
-    await waitFor(() =>
-      expect(createLibrary).toHaveBeenCalledWith({
-        body: expect.objectContaining({
-          configuration: expect.objectContaining({
-            sourceLibraryId: source.id,
-            sourceMode: 'Published',
-            inheritCollections: true,
-            includeUntrackedTitles: false,
-          }),
-        }),
-      }),
-    );
-  });
-
-  it('keeps selection and shelf options through handpicking and clears both when returning to the catalog', async () => {
-    vi.mocked(listLibraries).mockResolvedValue({
-      data: finalPage([
-        source,
-        derived,
-      ]),
-    } as never);
-    const form = toFormState(derived);
-    expect(
-      toConfiguration({
-        ...form,
-        titleSelectionMode: 'IncludeOnly',
-      }),
-    ).toMatchObject({
-      sourceLibraryId: source.id,
-      inheritCollections: true,
-    });
-    render(
-      <LibraryRules
-        section="games"
-        library={derived}
-      />,
-    );
-    expect(await screen.findByText(/published owned games in Staff Picks/)).toBeInTheDocument();
-    expect(
-      screen.getByRole('switch', {
-        name: /Inherit shelves/,
-      }),
-    ).toBeChecked();
-    await userEvent.click(
-      screen.getByRole('combobox', {
-        name: 'Game source',
-      }),
-    );
-    await userEvent.click(
-      await screen.findByRole('option', {
-        name: 'Entire catalog',
-      }),
-    );
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('switch', {
         name: /Inherit shelves/,
       }),
     ).not.toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole('button', {
-        name: 'Save changes',
+    expect(
+      screen.queryByRole('switch', {
+        name: /Include matching games/,
       }),
-    );
-    await waitFor(() => expect(updateLibrary).toHaveBeenCalled());
-    const config = vi.mocked(updateLibrary).mock.calls.at(-1)?.[0].body.configuration;
-    expect(config?.sourceLibraryId).toBeNull();
-    expect(config?.sourceMode).toBe('Published');
-    expect(config?.inheritCollections).toBe(false);
+    ).not.toBeInTheDocument();
+    const original = toFormState({
+      ...derived,
+      configuration,
+    });
+    expect(
+      toConfiguration({
+        ...original,
+        includeAllTrackedGames: true,
+      }),
+    ).toMatchObject({
+      sourceLibraryId: source.id,
+      sourceMode: 'Published',
+      inheritCollections: true,
+      libraryInputs: configuration.libraryInputs,
+    });
   });
 
   it('shows both the published limit and Live rules exclusion on the same linked library', async () => {
@@ -4326,7 +4334,7 @@ describe('Essentials saved audience workflow', () => {
       try {
         await userEvent.click(
           screen.getByRole('button', {
-            name: 'Publish changes',
+            name: 'Review & publish',
           }),
         );
         const dialog = within(

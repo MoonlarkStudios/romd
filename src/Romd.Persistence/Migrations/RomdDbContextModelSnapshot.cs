@@ -974,6 +974,62 @@ namespace Romd.Persistence.Migrations
                     b.ToTable("BiosGameMappings", "romd");
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.BundleCollectionEntity", b =>
+                {
+                    b.Property<int>("BundleId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CollectionId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("BundleId", "CollectionId");
+
+                    b.HasIndex("CollectionId", "BundleId");
+
+                    b.ToTable("BundleCollections", "romd");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.BundleEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<long?>("UpdatedAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name", "Id");
+
+                    b.ToTable("Bundles", "romd", t =>
+                        {
+                            t.HasCheckConstraint("CK_Bundles_Name", "btrim(\"Name\") <> ''");
+                        });
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.CatalogReleaseEntity", b =>
                 {
                     b.Property<int>("Id")
@@ -2070,6 +2126,22 @@ namespace Romd.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.EffectiveLibraryCollectionSourceEntity", b =>
+                {
+                    b.Property<int>("CollectionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Role")
+                        .HasColumnType("integer");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("EffectiveLibraryCollectionSources", "romd");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.EnrichmentOmissionEntity", b =>
                 {
                     b.Property<int>("TitleId")
@@ -2592,6 +2664,21 @@ namespace Romd.Persistence.Migrations
                     b.HasIndex("JobId", "CreatedAt", "Id");
 
                     b.ToTable("JobItems", "romd");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.LibraryBundleEntity", b =>
+                {
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("BundleId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("LibraryId", "BundleId");
+
+                    b.HasIndex("BundleId", "LibraryId");
+
+                    b.ToTable("LibraryBundles", "romd");
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.LibraryCollectionEntity", b =>
@@ -4318,6 +4405,33 @@ namespace Romd.Persistence.Migrations
                         {
                             t.ExcludeFromMigrations();
                         });
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.SelectionReceiptEntity", b =>
+                {
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Intent")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("PickedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Revision")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SourceCollectionId")
+                        .HasColumnType("text");
+
+                    b.HasKey("RequestId");
+
+                    b.ToTable("SelectionReceipts", "romd");
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.ServerImportActivityEntity", b =>
@@ -6157,6 +6271,26 @@ namespace Romd.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.BundleCollectionEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.BundleEntity", "Bundle")
+                        .WithMany("Members")
+                        .HasForeignKey("BundleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Entities.CollectionEntity", "Collection")
+                        .WithMany()
+                        .HasForeignKey("CollectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_BundleCollections_Collection");
+
+                    b.Navigation("Bundle");
+
+                    b.Navigation("Collection");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.CatalogReleaseEntity", b =>
                 {
                     b.HasOne("Romd.Persistence.Entities.TitleEntity", null)
@@ -6478,6 +6612,26 @@ namespace Romd.Persistence.Migrations
                         .HasForeignKey("JobId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.LibraryBundleEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.BundleEntity", "Bundle")
+                        .WithMany("Libraries")
+                        .HasForeignKey("BundleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_LibraryBundles_Bundle");
+
+                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", "Library")
+                        .WithMany("Bundles")
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Bundle");
+
+                    b.Navigation("Library");
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.LibraryCollectionEntity", b =>
@@ -7077,6 +7231,13 @@ namespace Romd.Persistence.Migrations
                     b.Navigation("Variants");
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.BundleEntity", b =>
+                {
+                    b.Navigation("Libraries");
+
+                    b.Navigation("Members");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.CollectionEntity", b =>
                 {
                     b.Navigation("Items");
@@ -7091,6 +7252,8 @@ namespace Romd.Persistence.Migrations
 
             modelBuilder.Entity("Romd.Persistence.Entities.LibraryEntity", b =>
                 {
+                    b.Navigation("Bundles");
+
                     b.Navigation("Dependencies");
 
                     b.Navigation("SelectionSources");

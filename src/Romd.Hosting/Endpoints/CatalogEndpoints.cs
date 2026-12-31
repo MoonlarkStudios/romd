@@ -9,6 +9,8 @@ using Romd.Application.Common.Ids;
 using Romd.Application.Common.Security;
 using Romd.Admin.Application.Search;
 using Romd.Admin.Application.Search.ReadModels;
+using Romd.Admin.Application.Curation.Queries.CaptureCatalogGames;
+using Romd.Contracts.Management.Libraries;
 using Romd.Domain.Identity;
 using Romd.Host.Authorization;
 using Models = Romd.Contracts.Management.Models;
@@ -25,6 +27,13 @@ public static class CatalogEndpoints
     /// </summary>
     public static IEndpointRouteBuilder MapCatalogEndpoints(this IEndpointRouteBuilder app)
     {
+        app.MapPost("/game-selections/catalog/preview", async (CaptureCatalogGamesRequest request,
+            IQueryHandler<CaptureCatalogGamesQuery, CatalogGameCapture> handler, CancellationToken ct) =>
+            (await handler.HandleAsync(new(request.Scope), ct)).Match(Results.Ok, errors => errors.ToProblem()))
+            .WithName("CaptureCatalogGames").WithTags("Game selections")
+            .Produces<CatalogGameCapture>().ProducesProblems(400)
+            .RequireAuthorization(AuthorizationPolicies.RequireAdmin);
+
         var group = app.MapGroup("/catalog")
             .WithTags("Catalog");
 
@@ -99,71 +108,13 @@ public static class CatalogEndpoints
         CancellationToken cancellationToken = default,
         bool countOnly = false)
     {
-        // Supplied-but-invalid values fail with 400 preserving every failure; absent values keep
-        // documented defaults (docs/decisions/api-contract-policy.md, "Strict Validation").
-        var validationFailures = new Dictionary<string, string[]>();
-
-        if (artworkStatus is not (null or "Poster" or "Backdrop" or "Logo" or "Hero" or "NeedsMatch"))
-            validationFailures["artworkStatus"] = ["Choose Poster, Backdrop, Logo, Hero, or NeedsMatch."];
-        if (!string.IsNullOrWhiteSpace(enrichmentStatus) && !EnrichmentFilterParser.IsLastAttemptStatus(enrichmentStatus))
-            validationFailures["enrichmentStatus"] =
-                [$"'{enrichmentStatus}' is not a valid last-attempt status. Accepted values: None, Pending, Completed, Failed, NotFound, LowConfidence. Filter assessment flags with 'enrichment'."];
-        EnrichmentFlagFilter[]? enrichmentFlags = null;
-        // A query string cannot express an empty list; a supplied blank value binds as an entry and is rejected.
-        if (enrichment is { Length: > 0 })
-        {
-            var parsedEnrichment = EnrichmentFilterParser.ParseFlags(enrichment);
-            if (parsedEnrichment.IsError)
-                validationFailures["enrichment"] = parsedEnrichment.Errors.Select(error => error.Description).ToArray();
-            else
-                enrichmentFlags = parsedEnrichment.Value;
-        }
-        var review = releaseReview switch
-        {
-            "missing" => (Romd.Admin.Application.TrackedCollection.TrackedCollectionView?)Romd.Admin.Application.TrackedCollection.TrackedCollectionView.Missing,
-            "upgrades" => Romd.Admin.Application.TrackedCollection.TrackedCollectionView.Upgrades,
-            _ => null
-        };
-        if (releaseReview is not (null or "all" or "missing" or "upgrades"))
-            validationFailures["releaseReview"] = ["Choose all, missing, or upgrades."];
-
-        var sortField = TitleSortField.Name;
-        if (ParseSortField(sortBy) is { } parsedSortField)
-        {
-            sortField = parsedSortField;
-        }
-        else
-        {
-            validationFailures["sortBy"] =
-                [$"'{sortBy}' is not a valid sort field. Accepted values: name, rating, relevance."];
-        }
-
-        var releaseCompletenessFilter = ReleaseCompletenessFilter.All;
-        if (ParseReleaseCompletenessFilter(releaseCompleteness) is { } parsedReleaseCompleteness)
-        {
-            releaseCompletenessFilter = parsedReleaseCompleteness;
-        }
-        else
-        {
-            validationFailures["releaseCompleteness"] =
-                [$"'{releaseCompleteness}' is not a valid release-completeness filter. Accepted values: all, complete, partial, none."];
-        }
-
-        var trackedFilter = TrackedFilter.All;
-        if (ParseTrackedFilter(tracked) is { } parsedTracked)
-        {
-            trackedFilter = parsedTracked;
-        }
-        else
-        {
-            validationFailures["tracked"] =
-                [$"'{tracked}' is not a valid tracked filter. Accepted values: all, tracked, untracked."];
-        }
-
-        if (validationFailures.Count > 0)
-        {
-            return ProblemResults.ValidationProblem("Catalog.InvalidQuery", validationFailures);
-        }
+        var scope = new CatalogSelectionScope(query, systemKey?.Key, genre, releaseCompleteness, releaseReview,
+            enrichmentStatus, enrichment, artworkStatus, tracked, localFilesOnly);
+        var filters = CatalogScopeParser.Parse(scope, systemKey?.SystemId);
+        if (filters.IsError)
+            return filters.Errors.ToProblem();
+        if (ParseSortField(sortBy) is not { } sortField)
+            return ProblemResults.ValidationProblem("Catalog.InvalidQuery", "sortBy", "Choose name, rating, or relevance.");
 
         // Validate relevance sort requires a query
         if (sortField == TitleSortField.Relevance && string.IsNullOrWhiteSpace(query))
@@ -174,20 +125,12 @@ public static class CatalogEndpoints
                 "Relevance sorting requires a search query.");
         }
 
-        var filters = new TitleSearchFilters(
-            PlatformId: systemKey?.SystemId,
-            Genre: genre,
-            ReleaseCompleteness: releaseCompletenessFilter,
-            EnrichmentStatus: enrichmentStatus,
-            Tracked: trackedFilter, ArtworkStatus: artworkStatus, Enrichment: enrichmentFlags, ReleaseReview: review,
-            LocalFilesOnly: localFilesOnly);
-
         // Resolve library ID for user (Contributors+ bypass filtering)
         int? libraryId = currentUser.HasRole(RomdRoleType.Contributor) ? null : currentUser.LibraryId;
 
         var result = await searchRepository.SearchTitlesAsync(
             query,
-            filters,
+            filters.Value,
             sortField,
             cursor,
             limit,
@@ -216,39 +159,6 @@ public static class CatalogEndpoints
             "name" => TitleSortField.Name,
             "rating" => TitleSortField.Rating,
             "relevance" => TitleSortField.Relevance,
-            _ => null
-        };
-    }
-
-    private static ReleaseCompletenessFilter? ParseReleaseCompletenessFilter(string? value)
-    {
-        if (value is null)
-        {
-            return ReleaseCompletenessFilter.All; // documented default when absent
-        }
-
-        return value.ToLowerInvariant() switch
-        {
-            "all" => ReleaseCompletenessFilter.All,
-            "complete" => ReleaseCompletenessFilter.Complete,
-            "partial" => ReleaseCompletenessFilter.Partial,
-            "none" => ReleaseCompletenessFilter.None,
-            _ => null
-        };
-    }
-
-    private static TrackedFilter? ParseTrackedFilter(string? value)
-    {
-        if (value is null)
-        {
-            return TrackedFilter.All; // documented default when absent
-        }
-
-        return value.ToLowerInvariant() switch
-        {
-            "all" => TrackedFilter.All,
-            "tracked" => TrackedFilter.Tracked,
-            "untracked" => TrackedFilter.Untracked,
             _ => null
         };
     }

@@ -195,7 +195,7 @@ public static class MaterializedLibraryProjectionBuilder
                 return "ExcludedCollection";
             if (title.MatchedInputs.Any(i => i.Role == LibraryInputRole.Exclude))
                 return "ExcludedLibrary";
-            if (!config.IncludeTitleIds.Contains(title.TitleId) && !title.CollectionIds.Any(config.SourceCollectionIds.Contains) &&
+            if (!config.IncludeTitleIds.Contains(title.TitleId) && !title.CollectionIds.Any(config.IncludesCollection) &&
                 !(config.IncludeAllTrackedGames && title.IsTracked) &&
                 !title.MatchedInputs.Any(i => i.Role == LibraryInputRole.Include) && !MatchesRule(title, config))
                 return "OutsideSourceCollections";

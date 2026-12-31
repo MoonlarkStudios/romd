@@ -38,8 +38,10 @@ public sealed partial class LibraryDraftEvaluator
                     .Select(c => new { c.Id, c.Name, c.IsSystem, Count = c.Items.Count }).ToListAsync(ct);
                 foreach (var row in rows)
                     collections.Add(new(IdCoder.Encode(row.Id), row.Name,
-                        config.SourceCollectionIds.Contains(row.Id) ? "Include" :
-                        config.RequiredCollectionIds.Contains(row.Id) ? "Require" : "Exclude", row.Count, row.IsSystem));
+                        config.IncludesCollection(row.Id) ? "Include" :
+                        config.RequiredCollectionIds.Contains(row.Id) ? "Require" : "Exclude", row.Count, row.IsSystem,
+                        config.DirectCollections().Contains(row.Id),
+                        config.Bundles.Where(b => b.CollectionIds.Contains(row.Id)).Select(b => b.Name).ToArray()));
             }
             // The common case needs only IDs. Advanced sources and limits use the
             // same evaluator as the Draft counts.

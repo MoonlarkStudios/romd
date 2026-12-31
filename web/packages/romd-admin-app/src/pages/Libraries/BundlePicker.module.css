@@ -1,0 +1,21 @@
+.link {
+  padding: var(--mantine-spacing-sm);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+}
+.row {
+  display: flex;
+  inline-size: 100%;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  padding-block: 0.3rem;
+  border-radius: var(--mantine-radius-sm);
+}
+.row:hover { background-color: var(--mantine-color-default-hover); }
+.description { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.options { max-height: 14rem; overflow-y: auto; overflow-wrap: anywhere; }
+.stack { display: flex; align-items: center; justify-content: center; min-width: 3.5rem; }
+.stack img { width: 2rem; height: 2.75rem; border-radius: 0.24rem; object-fit: cover; border: 1px solid var(--mantine-color-body); }
+.stack img + img { margin-inline-start: -1.3rem; }
+.stack img:first-child:not(:last-child) { transform: rotate(-9deg); }
+.stack img:last-child:not(:first-child) { transform: rotate(8deg); }

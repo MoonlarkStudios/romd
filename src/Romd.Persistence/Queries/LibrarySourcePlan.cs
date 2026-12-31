@@ -104,7 +104,7 @@ internal sealed class LibrarySourcePlan
     public static IQueryable<int> ExplicitTitles(RomdDbContext context, LibraryConfiguration config)
     {
         var additions = config.IncludeTitleIds.ToArray();
-        var ids = config.SourceCollectionIds.ToArray();
+        var ids = config.IncludedCollections();
         var individual = context.Titles.Where(t => additions.Contains(t.Id)).Select(t => t.Id);
         var selected = ids.Length == 0 ? individual : individual.Concat(
             context.CollectionItems.Where(item => ids.Contains(item.CollectionId)).Select(item => item.TitleId));

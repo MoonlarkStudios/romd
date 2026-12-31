@@ -14,7 +14,7 @@ public sealed partial class LibraryDraftEvaluator
         CollectionRulePreview? Preview, SourcePlan? Source = null);
 
     // The same resolution drives the tray, the audience comparison and the locked write.
-    // Only filters are saved for libraries. Collection membership is an ordered, reviewed snapshot.
+    // Ongoing filters belong to collections. Library additions are local handpicks.
     private async Task<ErrorOr<ResolvedChanges>> ResolveChangesAsync(SelectionInput input, PickDestination destination,
         string observation, CancellationToken ct)
     {

@@ -35,7 +35,7 @@ import { HandpickConversion } from './HandpickConversion';
 import classes from './Libraries.module.css';
 import { hasInclusions, LibraryBuilder } from './LibraryBuilder';
 import { LibraryDiscSets } from './LibraryDiscSets';
-import { LibrarySource, requiresSource } from './LibrarySource';
+import { requiresSource } from './LibrarySource';
 import { LocalChoices } from './LocalChoices';
 import { TitleOverridePicker, toConfiguration, toFormState } from './libraryForm';
 import {
@@ -89,6 +89,7 @@ export function LibraryRules({
   const facets = useCatalogFilterFacets();
   const summaries = useLibraries(
     section === 'games' && form.titleSelectionMode === 'Builder' && !library.collectionIds,
+    true,
   );
   const shelves =
     library.collectionIds ?? summaries.data?.find((item) => item.id === library.id)?.collectionIds;
@@ -188,12 +189,12 @@ export function LibraryRules({
             libraryId: library.id,
             request: {
               name: section === 'settings' ? form.name.trim() : library.name,
-              configuration:
-                section !== 'settings' || !library.configuration
-                  ? configuration
-                  : {
-                      ...library.configuration,
-                    },
+              // A details edit must never replay stale source membership or individual choices.
+              ...(section === 'settings' && library.configuration
+                ? {}
+                : {
+                    configuration,
+                  }),
               ...(preserve
                 ? {
                     preserveHandpicks: true,
@@ -230,6 +231,15 @@ export function LibraryRules({
             This library’s saved rules need repair. Saving replaces them with the rules shown here.
           </Alert>
         )}
+        {section !== 'settings' && (form.sourceLibraryId || form.libraryInputs.length > 0) && (
+          <Alert
+            color="orange"
+            title="This library uses an older setup"
+          >
+            Its existing library dependencies stay in place. Rebuild the selection with collections
+            or bundles in a new draft before retiring this library.
+          </Alert>
+        )}
         {section === 'sources' && (
           <>
             {savedMode === 'Builder' ? (
@@ -250,7 +260,7 @@ export function LibraryRules({
             ) : (
               <Alert title={savedMode === 'Rules' ? 'Selected by rules' : 'Handpicked library'}>
                 {savedMode === 'Rules'
-                  ? 'Individual additions can bypass genre and parent library limits. '
+                  ? 'Individual additions can bypass genre limits. '
                   : 'This setup uses individual games. '}
                 To add collections, review your current selection and choose Use library builder.
                 Your saved setup stays in place until you confirm the change.
@@ -272,8 +282,8 @@ export function LibraryRules({
           <>
             {savedMode === 'IncludeOnly' ? (
               <Alert>
-                Handpicked libraries use tracking and ratings. Review conversion in Advanced setup
-                to add system and genre limits.
+                Handpicked libraries use tracking and ratings. Open Sources and review conversion to
+                add system and genre limits.
               </Alert>
             ) : (
               <LibraryBuilder
@@ -372,6 +382,7 @@ export function LibraryRules({
                           'sourceLibraryId',
                           'sourceMode',
                           'sourceCollectionIds',
+                          'bundles',
                           'requiredCollectionIds',
                           'excludedCollectionIds',
                           'includeTitleIds',
@@ -392,11 +403,18 @@ export function LibraryRules({
                 />
               </>
             ) : (
-              <>
-                <Group justify="space-between">
-                  <Text size="sm">
-                    {form.titleSelectionMode === 'Rules' ? 'Selected by rules' : 'Handpicked games'}
+              <Group justify="space-between">
+                <Text size="sm">
+                  {form.titleSelectionMode === 'Rules' ? 'Selected by rules' : 'Handpicked games'}
+                </Text>
+                {form.titleSelectionMode === 'Rules' ? (
+                  <Text
+                    size="sm"
+                    c="dimmed"
+                  >
+                    To compose collections and bundles, start a new draft in Libraries.
                   </Text>
+                ) : (
                   <Button
                     variant="light"
                     type="button"
@@ -404,11 +422,9 @@ export function LibraryRules({
                       setForm((current) => ({
                         ...current,
                         titleSelectionMode: 'Builder',
-                        includeMatchingGames: current.titleSelectionMode === 'Rules',
-                        allowedSystemKeys:
-                          current.titleSelectionMode === 'Rules' ? current.allowedSystemKeys : [],
-                        allowedGenres:
-                          current.titleSelectionMode === 'Rules' ? current.allowedGenres : [],
+                        includeMatchingGames: false,
+                        allowedSystemKeys: [],
+                        allowedGenres: [],
                         includeTitleIds: current.includeTitleIds.filter(
                           (id) => !current.excludeTitleIds.includes(id),
                         ),
@@ -417,19 +433,8 @@ export function LibraryRules({
                   >
                     Use library builder
                   </Button>
-                </Group>
-                <Divider label="Optional library limit" />
-                <LibrarySource
-                  currentId={library.id}
-                  value={form}
-                  onChange={(settings) =>
-                    setForm((current) => ({
-                      ...current,
-                      ...settings,
-                    }))
-                  }
-                />
-              </>
+                )}
+              </Group>
             )}
             <Switch
               label="Include untracked titles"

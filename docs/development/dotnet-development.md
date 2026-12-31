@@ -287,7 +287,15 @@ collections without rewriting rules, items or placements. System lists
 remain read-only. Migration `20261231013000_SmartCollections` records catalog
 writer versions and each Smart collection's last successful observation
 and failed attempt. It enables no automatic updates on upgrade.
-Schema readiness is version 118.
+Migration `20261231124406_CatalogSelectionReceipts` records the actor,
+intent and original response for each reviewed collection creation from
+Catalog. Deleting the collection preserves the receipt to prevent a retry
+from creating another collection.
+Migration `20261231124553_CollectionBundles` adds flat collection bundles
+and library links. The effective source view combines direct links and
+bundle members for publication checks and invalidation. Existing library
+sources, selections and shelves keep their original relationships.
+Schema readiness is version 120.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

@@ -42,6 +42,7 @@ export interface LibraryFormState extends SourceSettings {
   isDefault: boolean;
   titleSelectionMode: TitleSelectionModeValue;
   sourceCollectionIds: string[];
+  bundles: NonNullable<LibraryConfiguration['bundles']>;
   allowedSystemKeys: string[];
   excludedDatIds: string[];
   selectedDiscSetIds: string[];
@@ -105,6 +106,7 @@ export function toFormState(library: Library | null): LibraryFormState {
     includeMatchingGames: configuration.includeMatchingGames ?? false,
     matchingSystemKeys: configuration.matchingSystemKeys ?? [],
     matchingGenres: configuration.matchingGenres ?? [],
+    bundles: configuration.bundles ?? [],
     sourceCollectionIds: [
       ...(configuration.sourceCollectionIds ?? []),
     ],
@@ -169,6 +171,7 @@ export function toConfiguration(form: LibraryFormState): LibraryConfiguration {
     sourceCollectionIds: builder ? form.sourceCollectionIds : [],
     ...(builder
       ? {
+          bundles: form.bundles,
           libraryInputs: form.libraryInputs,
           requiredCollectionIds: form.requiredCollectionIds,
           excludedCollectionIds: form.excludedCollectionIds,

@@ -11,7 +11,14 @@ import {
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { listCollections, listLibraries } from '@romd/admin-api-client';
-import { IconBooks, IconChevronRight, IconLock, IconSearch, IconX } from '@tabler/icons-react';
+import {
+  IconBooks,
+  IconChevronRight,
+  IconLock,
+  IconPlus,
+  IconSearch,
+  IconX,
+} from '@tabler/icons-react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { GameCover } from '../../components/GameCover';
@@ -196,11 +203,13 @@ function DestinationGroup({
 export function DestinationPicker({
   choose,
   hidden,
+  onCreate,
   actor,
 }: {
   actor?: string;
   choose: (destination: Destination) => void;
   hidden: boolean;
+  onCreate?: (suggestion: string) => void;
 }) {
   const [text, setText] = useState('');
   const [search] = useDebouncedValue(text.trim(), 200);
@@ -269,6 +278,18 @@ export function DestinationPicker({
         value={scope}
         onChange={setScope}
       />
+      {showLists && onCreate && (
+        <Button
+          {...workspaceActionProps}
+          mt="xs"
+          fullWidth
+          variant="light"
+          leftSection={<IconPlus size={16} />}
+          onClick={() => onCreate(text.trim())}
+        >
+          New collection
+        </Button>
+      )}
       <Stack
         key={scope + search}
         className={classes.results}

@@ -82,12 +82,12 @@ function delta(gains: number, losses: number) {
   return gains || losses ? `+${gains.toLocaleString()} / −${losses.toLocaleString()}` : 'No change';
 }
 
-type Drill = {
+export type Drill = {
   direction?: 'Arriving' | 'Leaving';
   audienceId?: string;
   outcome?: string;
 };
-function Impact({
+export function Impact({
   audience,
   collection,
   drill,

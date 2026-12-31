@@ -13,6 +13,12 @@ public sealed record EvaluateLibraryQuery(int LibraryId, LibraryConfiguration Co
 public sealed class EvaluateLibraryQueryHandler(ILibraryDraftEvaluator evaluator)
     : IQueryHandler<EvaluateLibraryQuery, LibraryEvaluation>
 {
-    public Task<ErrorOr<LibraryEvaluation>> HandleAsync(EvaluateLibraryQuery query, CancellationToken ct = default) =>
-        evaluator.EvaluateAsync(query.LibraryId, query.Configuration, query.View, query.Search, query.AfterId, ct, query.Cursor, query.Limit, query.Change, query.UseSavedChoices);
+    public Task<ErrorOr<LibraryEvaluation>> HandleAsync(EvaluateLibraryQuery query, CancellationToken ct = default)
+    {
+        // Preserve the saved baseline for a collection impact check during cutover.
+        if (query.Change is null && (query.Configuration.Inputs().Any() || query.Configuration.InheritCollections))
+            return Task.FromResult<ErrorOr<LibraryEvaluation>>(LibraryErrors.InvalidConfiguration());
+        return evaluator.EvaluateAsync(query.LibraryId, query.Configuration, query.View, query.Search, query.AfterId,
+            ct, query.Cursor, query.Limit, query.Change, query.UseSavedChoices);
+    }
 }

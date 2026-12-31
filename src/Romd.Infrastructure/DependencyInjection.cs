@@ -17,6 +17,7 @@ using Romd.Admin.Application.Artwork;
 using Romd.Admin.Application.Artwork.Providers;
 using Romd.Admin.Application.Artwork.Settings;
 using Romd.Admin.Application.Catalog;
+using Romd.Admin.Application.Bundles;
 using Romd.Admin.Application.Collections;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
@@ -508,6 +509,8 @@ public static class DependencyInjection
     {
         services.TryAddScoped<ILibraryCandidateReader, MaterializationDataProvider>();
         services.AddScoped<ILibraryDraftEvaluator, LibraryDraftEvaluator>();
+        services.AddScoped<IBundlePlanner, LibraryDraftEvaluator>();
+        services.AddScoped<IBundleRepository, BundleRepository>();
         services.AddScoped<Romd.Admin.Application.Libraries.Queries.BrowseLibrary.ILibraryBrowser, LibraryDraftEvaluator>();
         services.AddScoped<ITaxonomyResolver<Region>>(sp =>
             new TaxonomyResolver<Region>(
@@ -1149,6 +1152,8 @@ public static class DependencyInjection
         services.AddScoped<ICollectionRepository, CollectionRepository>();
         services.AddScoped<ICollectionCoverMediaReader, Romd.Persistence.Queries.CollectionCoverMediaReader>();
         services.AddScoped<ISearchRepository, SearchRepository>();
+        services.AddScoped<Romd.Admin.Application.Curation.Queries.CaptureCatalogGames.CatalogCaptureService>();
+        services.AddScoped<Romd.Admin.Application.Curation.ISelectionReceipts, SelectionReceipts>();
         services.AddScoped<UploadJobRepository>();
         services.AddScoped<IUploadJobRepository>(sp => sp.GetRequiredService<UploadJobRepository>());
         services.AddScoped<IUploadJobAcceptance>(sp => sp.GetRequiredService<UploadJobRepository>());

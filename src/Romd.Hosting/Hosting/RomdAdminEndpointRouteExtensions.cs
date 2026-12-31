@@ -28,6 +28,7 @@ public static class RomdAdminEndpointRouteExtensions
         api.MapTitleEndpoints();
         api.MapTrackedCollectionEndpoints();
         api.MapCollectionEndpoints();
+        api.MapBundleEndpoints();
         api.MapEnrichmentEndpoints();
         api.MapExportEndpoints();
         api.MapSearchEndpoints();

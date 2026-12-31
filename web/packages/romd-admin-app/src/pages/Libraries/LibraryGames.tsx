@@ -92,7 +92,10 @@ export function LibraryGames({
             <div className={panel === 'results' ? classes.mobileHidden : undefined}>{editor}</div>
             <div className={panel === 'rules' ? classes.mobileHidden : undefined}>
               {requiresSource(configuration) ? (
-                <Alert>Choose a source library to see which games qualify.</Alert>
+                <Alert color="orange">
+                  This older library has a missing dependency. Rebuild it with collections or
+                  bundles in a new draft.
+                </Alert>
               ) : (
                 <DraftResults
                   library={library}

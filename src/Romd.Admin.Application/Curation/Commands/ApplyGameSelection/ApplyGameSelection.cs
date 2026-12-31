@@ -4,6 +4,8 @@ using Romd.Admin.Application.Collections;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
 using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
+using Romd.Admin.Application.Curation.Queries.CaptureCatalogGames;
+using Romd.Application.Common.Pagination;
 using Romd.Admin.Application.Libraries;
 using Romd.Admin.Application.Libraries.Queries.BrowseLibrary;
 using Romd.Application.Common.Cqrs;
@@ -20,14 +22,15 @@ public sealed record ApplyGameSelectionCommand(ApplyGameSelectionRequest Request
 
 public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IReferenceCatalogService catalog,
     IAuditContext audit, ILibraryRepository libraries, ICollectionRepository collections, IUnitOfWork unitOfWork,
-    IAdminEventOutbox outbox, TimeProvider clock, ILogger<ApplyGameSelectionCommandHandler> logger)
+    IAdminEventOutbox outbox, TimeProvider clock, CatalogCaptureService captures, ISelectionReceipts receipts,
+    ILogger<ApplyGameSelectionCommandHandler> logger)
     : ICommandHandler<ApplyGameSelectionCommand, LibraryPickSummary>
 {
     public async Task<ErrorOr<LibraryPickSummary>> HandleAsync(ApplyGameSelectionCommand command, CancellationToken ct = default)
     {
         if (command.Request.ReviewKey is not { Length: 32 })
             return Error.Validation("Selection.ReviewRequired", "Review the selection before saving.");
-        var parsed = await SelectionInput.ReadAsync(new(command.Request.Selection, true), catalog, audit.ActorId, ct);
+        var parsed = await SelectionInput.ReadAsync(new(command.Request.Selection, true, Catalog: command.Request.Catalog), catalog, audit.ActorId, ct);
         if (parsed.IsError)
             return parsed.Errors;
 
@@ -39,7 +42,25 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
             return LibraryErrors.NotFound();
         return await unitOfWork.ExecuteInTransactionAsync<LibraryPickSummary>(async token =>
         {
-            if (input.IsCollection)
+            var create = input.Catalog?.Create;
+            string? intent = null;
+            if (create is not null)
+            {
+                intent = KeysetCursor.Fingerprint("catalog.creation.v1", command.Request);
+                var prior = await receipts.ReplayAsync(create.RequestId, audit.ActorId, intent, token);
+                if (prior.IsError)
+                    return prior.Errors;
+                if (prior.Value is { } saved)
+                    return saved;
+                if (input.Catalog?.Handpicks is not null)
+                {
+                    baseline = await libraries.GetByIdAsync(input.TargetId, token);
+                    if (baseline is null)
+                        return LibraryErrors.NotFound();
+                    await libraries.LockSelectionSourcesAsync(baseline.Configuration.CollectionInputs(), token);
+                }
+            }
+            else if (input.IsCollection)
             {
                 if (!await collections.LockForAppendStagedAsync(id, token))
                     return CollectionErrors.NotFound();
@@ -54,7 +75,11 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
             await libraries.LockLibraryGraphAsync(baseline?.Configuration.SourceLibraryId, token,
                 baseline?.Configuration.LibraryInputs.Select(i => i.LibraryId).ToArray());
 
-            var checkedPlan = await browser.PlanSelectionAsync(input, token);
+            // Publication may change Live shelf visibility without taking the graph guard.
+            // Serialize it with the final review through the end of this transaction.
+            if (create is null || input.Catalog?.Handpicks is not null)
+                await libraries.LockSelectionAudiencesAsync(input.TargetId, input.IsCollection && create is null, token);
+            var checkedPlan = await input.PlanAsync(browser, captures, token);
             if (checkedPlan.IsError)
                 return checkedPlan.Errors;
             var plan = checkedPlan.Value;
@@ -65,13 +90,37 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
             {
                 if (plan.Write.SmartObservation is { } observation && !await collections.CanActivateSmartAsync(observation, token))
                     return SelectionInput.Changed();
-                var revision = await collections.AppendStagedAsync(id, plan.Write, audit.ActorId, clock.GetUtcNow(), token);
-                return new LibraryPickSummary(revision.ToString(), await collections.CountItemsAsync(id, token));
+                var now = clock.GetUtcNow();
+                if (create is not null)
+                {
+                    var creation = await collections.AddStagedAsync(Domain.Collections.Collection.CreateNew(create.Name.Trim(), now), token);
+                    await unitOfWork.FlushAsync(token);
+                    id = creation.ReadAfterFlush().Id;
+                }
+                var revision = await collections.AppendStagedAsync(id, plan.Write, audit.ActorId, now, token);
+                var result = new LibraryPickSummary(revision.ToString(), await collections.CountItemsAsync(id, token),
+                    create is null ? null : IdCoder.Encode(id));
+                if (create is not null)
+                {
+                    if (input.Catalog?.Handpicks is { Replace: true } reuse)
+                    {
+                        var original = await libraries.GetByIdAsync(input.TargetId, token);
+                        if (original is null || original.MaterializationRevision.ToString() != reuse.Version)
+                            return SelectionInput.Changed();
+                        var remove = new SelectionWrite([], plan.Write.Add, [], [], original.Configuration.CatalogRules, [], [], []);
+                        var linked = await SavePicksAsync(original, plan with { Write = remove }, id, token);
+                        if (linked.IsError)
+                            return linked.Errors;
+                    }
+                    receipts.Record(create.RequestId, audit.ActorId, intent!, result);
+                    await unitOfWork.FlushAsync(token);
+                }
+                return result;
             }
 
             var library = await libraries.GetByIdAsync(id, token);
             if (library is null || library.MaterializationRevision != baseline!.MaterializationRevision ||
-                library.MaterializationRevision.ToString() != input.Revision)
+                input.Catalog is null && library.MaterializationRevision.ToString() != input.Revision)
                 return SelectionInput.Changed();
             int? sourceId = input.Source?.CollectionId;
             if (plan.Source is { } source && sourceId is null)

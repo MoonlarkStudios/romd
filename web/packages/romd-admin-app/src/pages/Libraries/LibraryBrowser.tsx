@@ -31,7 +31,7 @@ import {
   IconStarFilled,
 } from '@tabler/icons-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Link, Navigate, useLocation } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { ArtworkFrame } from '../../components/ArtworkFrame';
 import { titleSectionPath } from '../../components/Title/titleSections';
 import { InspectorLayout } from '../../components/Workspace/InspectorLayout';
@@ -40,6 +40,7 @@ import {
   useInspectorSelection,
   useInspectorSize,
 } from '../../components/Workspace/useInspectorSelection';
+import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useLibraryAttachments } from '../../hooks/api/useLibraryExperience';
 import { useManagedSystems } from '../../hooks/api/useManagedSystems';
 import { GENRES } from '../Catalog/CatalogFilters';
@@ -55,6 +56,7 @@ import {
 import { GameExplanation } from './GameExplanation';
 import workspace from './Libraries.module.css';
 import classes from './LibraryBrowser.module.css';
+import { LibrarySections } from './LibrarySections';
 import { libraryDirectory, previewPath } from './libraryNavigation';
 import { type LibraryBrowserState, useLibraryBrowser } from './useLibraryBrowser';
 
@@ -392,6 +394,7 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
   const location = useLocation();
   const returnTo = location.pathname + location.search;
   const directory = libraryDirectory(params);
+  const navigate = useNavigate();
   const tab = (value: string) => {
     const next = new URLSearchParams(params);
     next.set('tab', value);
@@ -506,6 +509,7 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
         replace
         to={previewPath(params, {
           mode: 'Draft',
+          section: 'games',
         })}
       />
     );
@@ -559,28 +563,28 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
             Live
           </Badge>
           {data?.hasPendingChanges && (
-            <Anchor
-              component={Link}
-              size="sm"
-              c="orange"
-              to={`${tab('overview')}&review=publication`}
+            <Badge
+              variant="light"
+              color="orange"
             >
-              Review unpublished changes
-            </Anchor>
+              Unpublished changes
+            </Badge>
           )}
         </Group>
         <Group gap="xs">
           <Button
+            {...workspaceActionProps}
             component={Link}
-            to={tab('overview')}
-            variant="subtle"
-            color="gray"
-            size="sm"
+            state={location.state}
+            to={`${tab('overview')}&review=publication`}
+            variant={data?.hasPendingChanges ? 'filled' : 'light'}
           >
-            Overview
+            Review &amp; publish
           </Button>
           <Button
+            {...workspaceActionProps}
             component={Link}
+            state={location.state}
             to={previewPath(params, {
               mode: 'Draft',
             })}
@@ -588,19 +592,6 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
             size="sm"
           >
             Preview draft
-          </Button>
-          <Button
-            component={Link}
-            to={tab('sources')}
-            state={{
-              ...location.state,
-              selectionOrigin: data?.name,
-            }}
-            id="open-sources"
-            onClick={(e) => rememberCatalogPosition(returnTo, e)}
-            variant="light"
-          >
-            Sources
           </Button>
           <Button
             component={Link}
@@ -629,6 +620,18 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
           </Button>
         </Group>
       </Group>
+      <LibrarySections
+        active="browse"
+        returnTo={returnTo}
+        onChange={(destination) =>
+          navigate(tab(destination), {
+            state: {
+              ...location.state,
+              selectionOrigin: destination === 'sources' ? data?.name : undefined,
+            },
+          })
+        }
+      />
       <div className={classes.workspace}>
         <ScopeRail
           browser={browser}

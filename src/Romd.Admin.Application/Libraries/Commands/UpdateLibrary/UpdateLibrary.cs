@@ -89,6 +89,9 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
             return LibraryErrors.InvalidConfiguration();
         }
 
+        if (command.Configuration is { } proposedConfig && (proposedConfig.Inputs().Any() || proposedConfig.InheritCollections))
+            return Error.Validation("Libraries.CollectionRequired", "Choose collections or bundles to share games. Keep shelf layout local.");
+
         ErrorOr<Library> receipt;
         try
         {
@@ -96,6 +99,8 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
             {
                 if (command.Configuration is { } proposed && proposed.CollectionInputs().Length > 0)
                     await libraryRepository.LockSelectionSourcesAsync(proposed.CollectionInputs(), token);
+                if (command.Configuration is { Bundles.Count: > 0 } linked)
+                    await libraryRepository.LockBundlesAsync(linked.Bundles.Select(b => b.BundleId).ToArray(), token);
                 await libraryRepository.LockLibraryGraphAsync(command.Configuration?.SourceLibraryId, token,
                     command.Configuration?.LibraryInputs.Select(i => i.LibraryId).ToArray());
                 var library = await libraryRepository.GetByIdAsync(command.LibraryId, token);
@@ -108,6 +113,11 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                     return PicksChanged();
 
                 var previous = library.Configuration;
+                // Full, unversioned edits from an older tab must never detach a newly linked bundle.
+                if (command.SetupPrecondition is null && command.Configuration is { } replacement &&
+                    previous.Bundles.Count > 0 && !previous.Bundles.Select(b => b.BundleId)
+                        .SequenceEqual(replacement.Bundles.Select(b => b.BundleId)))
+                    return Error.Conflict("Libraries.BundleChanged", "Review bundle changes in Composition and save the current draft.");
                 // Catalog rules are edited only by the reviewed picker. A settings
                 // edit must preserve the current server-owned filters and exceptions.
                 var configuration = (command.Configuration ?? previous) with { CatalogRules = previous.CatalogRules };
@@ -122,8 +132,12 @@ public sealed class UpdateLibraryCommandHandler(IReferenceCatalogService referen
                         return merged.Errors;
                     configuration = merged.Value;
                 }
-                if (configuration.Inputs().Any() && !await libraryRepository.CanUseInputsAsync(command.LibraryId, configuration, token))
-                    return LibraryErrors.SourceUnavailable();
+                if (configuration.IncludeMatchingGames && (!previous.IncludeMatchingGames ||
+                    !previous.MatchingPlatformIds.SequenceEqual(configuration.MatchingPlatformIds) ||
+                    !previous.MatchingGenres.SequenceEqual(configuration.MatchingGenres)))
+                    return Error.Validation("Libraries.CollectionRequired", "Create a Dynamic collection to keep a filter updated.");
+                if (configuration.Bundles.Count > 0 && await libraryRepository.HasDerivedLibrariesAsync(library.Id, token))
+                    return Error.Conflict("Libraries.Dependents", "Rebuild dependent libraries before adding a bundle.");
 
                 if (command.PreserveHandpicks && !await libraryRepository.PreservesHandpicksAsync(previous, configuration, token))
                     return Error.Conflict("Libraries.SelectionChanged", "The selections changed. Check handpicks against the collections again.");

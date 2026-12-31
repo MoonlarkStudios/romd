@@ -20,6 +20,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     {
         var entity = await context.Libraries
             .Include(l => l.SelectionSources)
+            .Include(l => l.Bundles).ThenInclude(link => link.Bundle).ThenInclude(b => b.Members)
+            .AsSplitQuery()
             .AsNoTracking()
             .FirstOrDefaultAsync(l => l.Id == id, ct);
 
@@ -30,6 +32,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     {
         var entity = await context.Libraries
             .Include(l => l.SelectionSources)
+            .Include(l => l.Bundles).ThenInclude(link => link.Bundle).ThenInclude(b => b.Members)
+            .AsSplitQuery()
             .AsNoTracking()
             .FirstOrDefaultAsync(l => l.Name == name, ct);
 
@@ -40,6 +44,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     {
         var entity = await context.Libraries
             .Include(l => l.SelectionSources)
+            .Include(l => l.Bundles).ThenInclude(link => link.Bundle).ThenInclude(b => b.Members)
+            .AsSplitQuery()
             .AsNoTracking()
             .FirstOrDefaultAsync(l => l.IsDefault, ct);
 
@@ -50,6 +56,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     {
         var entities = await context.Libraries
             .Include(l => l.SelectionSources)
+            .Include(l => l.Bundles).ThenInclude(link => link.Bundle).ThenInclude(b => b.Members)
+            .AsSplitQuery()
             .AsNoTracking()
             .OrderBy(l => l.Name)
             .ToListAsync(ct);
@@ -102,6 +110,9 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
         {
             return validationError;
         }
+
+        if (!await BundlesMatchAsync(context, configuration, ct))
+            return "A selected bundle changed. Check its collections again.";
 
         if (configuration.CollectionInputs().Length > 0 && await FindMissingIdAsync(
                 context.Collections.AsNoTracking().Select(c => c.Id), configuration.CollectionInputs(), ct) is not null)
@@ -175,6 +186,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     {
         var entities = await context.Libraries
             .Include(l => l.SelectionSources)
+            .Include(l => l.Bundles).ThenInclude(link => link.Bundle).ThenInclude(b => b.Members)
+            .AsSplitQuery()
             .AsNoTracking()
             .Where(l => l.NeedsMaterialization && l.ConfigurationState == ValidConfigurationState)
             .ToListAsync(ct);
@@ -217,7 +230,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     public async Task<IReadOnlyList<int>> GetSelectedPlatformIdsAsync(LibraryConfiguration configuration, CancellationToken ct) =>
         await context.Titles.Where(title => context.CollectionItems.Any(item =>
-                configuration.SourceCollectionIds.Contains(item.CollectionId) && item.TitleId == title.Id) ||
+                configuration.IncludedCollections().Contains(item.CollectionId) && item.TitleId == title.Id) ||
                 configuration.IncludeTitleIds.Contains(title.Id))
             .Select(title => title.PlatformId).Distinct().ToArrayAsync(ct);
 
@@ -310,6 +323,11 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             wanted.Remove(link.CollectionId);
         }
         entity.SelectionSources.AddRange(wanted.Values);
+
+        await context.Entry(entity).Collection(l => l.Bundles).LoadAsync(ct);
+        var bundles = updated.Bundles.ToDictionary(link => link.BundleId);
+        entity.Bundles.RemoveAll(link => !bundles.Remove(link.BundleId));
+        entity.Bundles.AddRange(bundles.Values);
 
         await context.Entry(entity).Collection(l => l.Dependencies).LoadAsync(ct);
         var dependencies = updated.Dependencies.ToDictionary(link => (link.SourceId, link.Mode));

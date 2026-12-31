@@ -24,6 +24,8 @@ public enum LibraryInputRole { Include, Require, Exclude }
 
 public sealed record LibraryInput(int LibraryId, LibrarySourceMode Mode, LibraryInputRole Role);
 
+public sealed record LibraryBundleInput(int BundleId, string Name, Guid Revision, IReadOnlyList<int> CollectionIds);
+
 public enum LibraryConfigurationState
 {
     Valid = 0,
@@ -117,7 +119,23 @@ public sealed record LibraryConfiguration
         init => _matchingGenres = value is null ? null! : Array.AsReadOnly(value.ToArray());
     }
 
-    public int[] CollectionInputs() => [.. SourceCollectionIds, .. RequiredCollectionIds, .. ExcludedCollectionIds];
+    private IReadOnlyList<LibraryBundleInput> _bundles = [];
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<LibraryBundleInput> Bundles
+    {
+        get => _bundles;
+        init => _bundles = Array.AsReadOnly(value.OrderBy(b => b.BundleId)
+            .Select(b => b with { CollectionIds = Array.AsReadOnly(b.CollectionIds.Order().ToArray()) }).ToArray());
+    }
+
+    public bool IncludesCollection(int id) => SourceCollectionIds.Contains(id) || Bundles.Any(b => b.CollectionIds.Contains(id));
+
+    public int[] DirectCollections() => [.. SourceCollectionIds, .. RequiredCollectionIds, .. ExcludedCollectionIds];
+
+    public int[] IncludedCollections() => SourceCollectionIds.Union(Bundles.SelectMany(b => b.CollectionIds)).Order().ToArray();
+
+    public int[] CollectionInputs() => [.. IncludedCollections(), .. RequiredCollectionIds, .. ExcludedCollectionIds];
 
     public IEnumerable<LibraryInput> Inputs()
     {
@@ -250,6 +268,13 @@ public static class LibraryConfigurationValidator
             config.ExcludedCollectionIds is null || config.LibraryInputs is null ||
             config.MatchingPlatformIds is null || config.MatchingGenres is null)
             return "Selection inputs are required.";
+
+        if (config.SourceCollectionIds.Distinct().Count() != config.SourceCollectionIds.Count ||
+            config.Bundles.Count > 100 || config.Bundles.Select(b => b.BundleId).Distinct().Count() != config.Bundles.Count ||
+            config.Bundles.Count > 0 && config.TitleSelectionMode != LibraryTitleSelectionMode.Builder ||
+            config.Bundles.Any(b => b.BundleId <= 0 || b.Revision == Guid.Empty || string.IsNullOrWhiteSpace(b.Name) ||
+                b.CollectionIds.Count is 0 or > 500 || b.CollectionIds.Distinct().Count() != b.CollectionIds.Count))
+            return "Choose distinct collections and up to 100 current bundles in the library builder.";
 
         var collections = config.CollectionInputs();
         if (collections.Length > 500 || collections.Any(id => id <= 0) ||

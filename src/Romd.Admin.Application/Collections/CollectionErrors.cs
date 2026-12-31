@@ -7,7 +7,7 @@ namespace Romd.Admin.Application.Collections;
 public static class CollectionErrors
 {
     public static Error UsedForSelection() =>
-        Error.Conflict("Collections.UsedForSelection", "Remove this collection from library game selection before deleting it.");
+        Error.Conflict("Collections.UsedForSelection", "Remove this collection from bundles and library game selection before deleting it.");
 
     public static Error NotFound() =>
         Error.NotFound("Collections.NotFound", "Collection not found.");

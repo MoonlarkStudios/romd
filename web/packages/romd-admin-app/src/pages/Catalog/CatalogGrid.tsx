@@ -18,6 +18,7 @@ interface CatalogGridProps {
   onAddTo?: (title: AddToGame) => void;
   selectAll?: ReactNode;
   selectionDisabled?: boolean;
+  skipLimitReached?: boolean;
   onResetFilters?: () => void;
   view: CatalogView;
   isLoading?: boolean;
@@ -102,6 +103,7 @@ type GameResultsProps =
       systemNames?: never;
       selectAll?: never;
       selectionDisabled?: never;
+      skipLimitReached?: never;
       hasMore?: never;
       onLoadMore?: never;
       isLoadingMore?: never;
@@ -117,6 +119,7 @@ export function GameResults({
   titles,
   selectAll,
   selectionDisabled,
+  skipLimitReached,
   onResetFilters,
   view,
   isLoading = false,
@@ -244,7 +247,9 @@ export function GameResults({
                 key={title.id}
                 title={title}
                 selectable={selectable}
-                selectionDisabled={selectionDisabled}
+                selectionDisabled={
+                  selectionDisabled || (skipLimitReached && selectedIds?.has(title.id))
+                }
                 selected={selectedIds?.has(title.id) ?? false}
                 onToggleSelected={onToggleSelected}
                 onAddTo={onAddTo}
@@ -269,7 +274,9 @@ export function GameResults({
               key={title.id}
               title={title}
               selectable={selectable}
-              selectionDisabled={selectionDisabled}
+              selectionDisabled={
+                selectionDisabled || (skipLimitReached && selectedIds?.has(title.id))
+              }
               selected={selectedIds?.has(title.id) ?? false}
               onToggleSelected={onToggleSelected}
               onAddTo={onAddTo}

@@ -9,7 +9,8 @@ public enum LibraryPickScope
     Selected, Handpicked, Exceptions, Excluded, Rule, Source, Updates, Inspect
 }
 
-public sealed record SelectionSource(string Id, string Name, string Role, int Count, bool IsSystem);
+public sealed record SelectionSource(string Id, string Name, string Role, int Count, bool IsSystem,
+    bool Direct = true, IReadOnlyList<string>? BundleNames = null);
 public sealed record SelectionSummary(int SelectedCount, int HandpickedCount, int ExcludedCount,
     IReadOnlyList<SelectionSource> Collections, ContentRatingPolicy? Ratings);
 public sealed record SelectionOrigin(string CollectionId, bool Handpicked, IReadOnlyList<string> Rules);

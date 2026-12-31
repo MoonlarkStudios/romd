@@ -424,14 +424,16 @@ public sealed partial class CollectionRepository(
         {
             // Reject normal conflicts without attempting cascading deletes. The restrictive
             // FK also protects against a new source committed after this statement's snapshot.
-            int deleted = await context.Collections.Where(c => c.Id == id &&
-                !context.LibraryCollectionSources.Any(link => link.CollectionId == id)).ExecuteDeleteAsync(ct);
-            if (deleted == 0 && await context.LibraryCollectionSources.AnyAsync(link => link.CollectionId == id, ct))
+            // Unlinked bundles still own their references to a member.
+            var references = context.LibraryCollectionSources.Select(link => link.CollectionId)
+                .Concat(context.BundleCollections.Select(link => link.CollectionId));
+            int deleted = await context.Collections.Where(c => c.Id == id && !references.Contains(c.Id)).ExecuteDeleteAsync(ct);
+            if (deleted == 0 && await references.ContainsAsync(id, ct))
                 return CollectionErrors.UsedForSelection();
             return deleted == 0 ? CollectionErrors.NotFound() : Result.Deleted;
         }
         catch (Npgsql.PostgresException ex) when (ex.SqlState == Npgsql.PostgresErrorCodes.ForeignKeyViolation &&
-            ex.ConstraintName == "FK_LibraryCollectionSources_Collection")
+            ex.ConstraintName is "FK_LibraryCollectionSources_Collection" or "FK_BundleCollections_Collection")
         {
             return CollectionErrors.UsedForSelection();
         }

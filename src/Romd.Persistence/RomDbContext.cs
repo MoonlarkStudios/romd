@@ -103,6 +103,11 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
     public DbSet<DatGameLanguageEntity> DatGameLanguages => Set<DatGameLanguageEntity>();
     public DbSet<LibraryDependencyEntity> LibraryDependencies => Set<LibraryDependencyEntity>();
     public DbSet<LibraryCollectionSourceEntity> LibraryCollectionSources => Set<LibraryCollectionSourceEntity>();
+    public DbSet<SelectionReceiptEntity> SelectionReceipts => Set<SelectionReceiptEntity>();
+    public DbSet<BundleEntity> Bundles => Set<BundleEntity>();
+    public DbSet<BundleCollectionEntity> BundleCollections => Set<BundleCollectionEntity>();
+    public DbSet<LibraryBundleEntity> LibraryBundles => Set<LibraryBundleEntity>();
+    public DbSet<EffectiveLibraryCollectionSourceEntity> EffectiveLibraryCollectionSources => Set<EffectiveLibraryCollectionSourceEntity>();
     public DbSet<LibraryCollectionEntity> LibraryCollections => Set<LibraryCollectionEntity>();
     public DbSet<CollectionEntity> Collections => Set<CollectionEntity>();
     public DbSet<CollectionItemEntity> CollectionItems => Set<CollectionItemEntity>();
@@ -239,6 +244,11 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
         DatGameLanguageEntity.Configure(modelBuilder.Entity<DatGameLanguageEntity>());
         LibraryDependencyEntity.Configure(modelBuilder.Entity<LibraryDependencyEntity>());
         LibraryCollectionSourceEntity.Configure(modelBuilder.Entity<LibraryCollectionSourceEntity>());
+        SelectionReceiptEntity.Configure(modelBuilder.Entity<SelectionReceiptEntity>());
+        BundleEntity.Configure(modelBuilder.Entity<BundleEntity>());
+        BundleCollectionEntity.Configure(modelBuilder.Entity<BundleCollectionEntity>());
+        LibraryBundleEntity.Configure(modelBuilder.Entity<LibraryBundleEntity>());
+        EffectiveLibraryCollectionSourceEntity.Configure(modelBuilder.Entity<EffectiveLibraryCollectionSourceEntity>());
         LibraryCollectionEntity.Configure(modelBuilder.Entity<LibraryCollectionEntity>());
         CollectionEntity.Configure(modelBuilder.Entity<CollectionEntity>());
         CollectionItemEntity.Configure(modelBuilder.Entity<CollectionItemEntity>());

@@ -59,7 +59,7 @@ internal static class SmartCollectionState
                 ) edge ON edge.child_id = inputs.id
             )
             SELECT DISTINCT c."Id" AS "Value" FROM inputs i
-            JOIN romd."LibraryCollectionSources" s ON s."LibraryId" = i.id
+            JOIN romd."EffectiveLibraryCollectionSources" s ON s."LibraryId" = i.id
             JOIN romd."Collections" c ON c."Id" = s."CollectionId" WHERE c."Behavior" = 'Smart'
             """).ToArrayAsync(ct);
         if (ids.Length == 0)

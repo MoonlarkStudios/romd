@@ -10,6 +10,7 @@ using Romd.Contracts.Management.Libraries;
 using Romd.Domain.Libraries;
 using Romd.Persistence.Queries;
 using Library = Romd.Domain.Libraries.Library;
+using LibraryTitleSelectionMode = Romd.Domain.Libraries.LibraryTitleSelectionMode;
 using LibrarySourceMode = Romd.Domain.Libraries.LibrarySourceMode;
 
 namespace Romd.Persistence.Repositories;
@@ -24,15 +25,34 @@ public sealed partial class LibraryDraftEvaluator
     {
         // Capture before evaluating so a racing import can never mark an old set current.
         var smartVersion = input.IsCollection && input.Sync ? await SmartCollectionState.VersionAsync(context, ct) : null;
-        var result = await DestinationAsync(input.TargetId, input.IsCollection, ct);
+        ErrorOr<PickDestination> result = input.Catalog?.Create is { } create
+            ? new PickDestination(create.Name.Trim(), input.Revision, [], [], null, CatalogRuleSet.Empty, [], [], create.Behavior)
+            : await DestinationAsync(input.TargetId, input.IsCollection, ct);
         if (result.IsError)
             return result.Errors;
         var destination = result.Value;
-        if (destination.Revision != input.Revision)
+        if (input.Catalog is null && destination.Revision != input.Revision)
             return SelectionInput.Changed();
+        Library? sourceLibrary = null;
+        if (input.Catalog?.Handpicks is { } picks)
+        {
+            sourceLibrary = await libraries.GetByIdAsync(input.TargetId, ct);
+            if (sourceLibrary is null || !sourceLibrary.HasValidConfiguration ||
+                sourceLibrary.MaterializationRevision.ToString() != picks.Version)
+                return SelectionInput.Changed();
+            var config = sourceLibrary.Configuration;
+            if (picks.Replace && (config.TitleSelectionMode != LibraryTitleSelectionMode.Builder || config.CollectionInputs().Length >= 500))
+                return Error.Validation("Selection.CannotReplace", "Choose a library with room to link a collection.");
+            if (input.Add.Except(config.IncludeTitleIds).Any())
+                return SelectionInput.Changed();
+            if (input.Add.Length == 0)
+                input = input with { Add = config.IncludeTitleIds.ToArray() };
+        }
         var versions = await BrowseVersionsAsync(ct);
         var observation = KeysetCursor.Fingerprint(destination.Revision, versions);
-        var resolution = await ResolveChangesAsync(input, destination, observation, ct);
+        var resolution = input.Catalog is null
+            ? await ResolveChangesAsync(input, destination, observation, ct)
+            : await ResolveCatalogAsync(input, destination, ct);
         if (resolution.IsError)
             return resolution.Errors;
         var changes = resolution.Value;
@@ -72,20 +92,28 @@ public sealed partial class LibraryDraftEvaluator
         var signatures = new List<string>();
         Dictionary<int, string>? reasons = null;
         var targets = await AffectedAudiencesAsync(input, destination, ct);
+        var impacted = input.Catalog is null ? ordered : write.Add;
+        if (sourceLibrary is not null)
+            targets.Add((sourceLibrary, false, true));
         if (targets.Any(t => t.Source))
         {
             var dirty = (await catalog.GetPlatformIdsNeedingRebuildAsync(ct)).ToArray();
-            if (dirty.Length > 0 && await context.Titles.AnyAsync(t => selected.Contains(t.Id) && dirty.Contains(t.PlatformId), ct))
+            if (dirty.Length > 0 && await context.Titles.AnyAsync(t => impacted.Contains(t.Id) && dirty.Contains(t.PlatformId), ct))
                 return LibraryErrors.MaterializationInputsChanging();
         }
         foreach (var (library, shelf, source) in targets)
         {
-            var impact = await SelectionImpactAsync(library, input, ordered, write, shelf, source, sourcePlan, ct);
+            // A handpick is replaced by the same game through an unrated, unfiltered
+            // collection before the existing library limits run. Show the current outcomes.
+            var impact = sourceLibrary is null
+                ? await SelectionImpactAsync(library, input, impacted, write, shelf, source, sourcePlan, ct)
+                : await SelectionImpactAsync(library, input with { IsCollection = false }, impacted,
+                    write with { Add = [], Rules = library.Configuration.CatalogRules }, false, true, null, ct);
             if (impact.IsError)
                 return impact.Errors;
             audiences.Add(impact.Value.Audience);
             signatures.Add(impact.Value.Signature);
-            if (input.AudienceId == library.Id || input.AudienceId is null && !input.IsCollection)
+            if (input.AudienceId == library.Id || input.AudienceId is null && (!input.IsCollection || sourceLibrary is not null))
                 reasons = impact.Value.Reasons;
         }
         if (input.AudienceId.HasValue && reasons is null ||
@@ -97,8 +125,12 @@ public sealed partial class LibraryDraftEvaluator
             observation, destination.Name, destination.Picked, destination.Excluded, destination.Automatic,
             input.Filters, input.Add, input.Remove, input.Except, input.Skip, input.Pin, input.Restore,
             destination.Behavior, destination.Rules, input.ReplaceGroups, input.Behavior, input.StopKey, input.Sync,
-            write, ordered, signatures, input.Source, sourcePlan);
-        var fingerprint = KeysetCursor.Fingerprint(key, input.AudienceId, input.Outcome, input.Direction);
+            write, ordered, signatures, input.Source, sourcePlan, input.Catalog);
+        // The full Catalog review always lists the observed games, including omissions.
+        // A skip changes the write receipt but never moves the reader to another page.
+        var fingerprint = input.Catalog is { } batch && input.AudienceId is null
+            ? KeysetCursor.Fingerprint("catalog.page.v1", input.ActorId, batch with { Except = [] }, observation, ordered)
+            : KeysetCursor.Fingerprint(key, input.AudienceId, input.Outcome, input.Direction);
         var cursor = KeysetCursor.Decode<IntegerPosition>(input.Cursor, fingerprint, p => p.IsValid);
         if (cursor.IsError)
             return cursor.Errors;
@@ -106,7 +138,7 @@ public sealed partial class LibraryDraftEvaluator
         {
             "Arriving" => write.Add,
             "Leaving" => ordered.Where(changes.Removals.Contains).ToArray(),
-            _ => input.Outcome is null ? ordered : ordered.Where(id => reasons![id] == input.Outcome).ToArray()
+            _ => input.Outcome is null ? ordered : impacted.Where(id => reasons![id] == input.Outcome).ToArray()
         };
         int start = 0;
         if (cursor.Value is { } after)
@@ -133,19 +165,23 @@ public sealed partial class LibraryDraftEvaluator
             NextCursor = more ? KeysetCursor.Encode(new IntegerPosition(pageIds[^1]), fingerprint) : null
         };
         return new SelectionPlan(new(write.Add.Length, write.Remove.Length, input.Except.Length, visible, audiences,
-            page, key, changes.SavedSkips, input.Pin.Length, input.Restore.Length, changes.Preview, sourcePlan?.Preview), write, sourcePlan);
+            page, input.Catalog is not null && write.Add.Length == 0 ? null : key,
+            changes.SavedSkips, input.Pin.Length, input.Restore.Length, changes.Preview, sourcePlan?.Preview,
+            input.Catalog is null ? null : CatalogSummary(destination, changes)), write, sourcePlan);
     }
 
     private async Task<List<(Library Library, bool Shelf, bool Source)>> AffectedAudiencesAsync(
         SelectionInput input, PickDestination destination, CancellationToken ct)
     {
+        if (input.Catalog?.Create is not null)
+            return [];
         if (destination.Library is { } target)
             return [(target, false, true)];
 
         var shelves = (await context.LibraryCollections.Where(s => s.CollectionId == input.TargetId)
             .Select(s => s.LibraryId).ToArrayAsync(ct)).ToHashSet();
         var all = await libraries.GetAllAsync(ct);
-        var sources = (await context.LibraryCollectionSources.Where(s => s.CollectionId == input.TargetId)
+        var sources = (await context.EffectiveLibraryCollectionSources.Where(s => s.CollectionId == input.TargetId)
             .Select(s => s.LibraryId).ToArrayAsync(ct)).ToHashSet();
         // Published edges stop propagation until the parent is published.
         int previous;

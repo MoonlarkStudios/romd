@@ -37,15 +37,15 @@ export function CurationHelp({ concept }: { concept: 'Collections' | 'Libraries'
                 A library defines the titles and collections available to its audience.
               </Text>
               <Text size="sm">
-                Combine collections, libraries, individual games and matching rules. Review and
-                publish to change access.
+                Combine collections, bundles and handpicked games. Audience limits apply to the
+                combined selection. Review and publish to change access.
               </Text>
               <Text
                 size="sm"
                 c="dimmed"
               >
-                Attach collections to organize its titles into ordered groups. The library's access
-                rules still apply.
+                Each library chooses which collections to show as shelves and which to feature on
+                Home.
               </Text>
             </>
           ) : (

@@ -26,6 +26,10 @@ public interface ILibraryRepository
     /// </summary>
     Task UpdateStagedAsync(Library library, CancellationToken ct = default);
 
+    Task LockSelectionAudiencesAsync(int targetId, bool collection, CancellationToken ct);
+
+    Task LockBundlesAsync(IReadOnlyList<int> bundleIds, CancellationToken ct);
+
     Task LockSelectionSourcesAsync(IReadOnlyList<int> collectionIds, CancellationToken ct);
     Task LockLibraryGraphAsync(int? proposedSourceId, CancellationToken ct, int[]? otherSources = null);
     Task<bool> PreservesHandpicksAsync(LibraryConfiguration previous, LibraryConfiguration proposed, CancellationToken ct);
