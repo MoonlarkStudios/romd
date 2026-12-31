@@ -67,7 +67,7 @@ public sealed partial class LibraryDraftEvaluator
             Scope.Handpicked => handpicked,
             Scope.Exceptions => destination.Rules.Skipped.ToArray(),
             Scope.Excluded when !query.IsCollection => destination.Excluded,
-            Scope.Rule => destination.Matches.FirstOrDefault(p => PickDestination.RuleKey(p.Key) == query.RuleKey).Value,
+            Scope.Rule => destination.Matches.FirstOrDefault(p => destination.RuleKey(p.Key) == query.RuleKey).Value,
             Scope.Source when query.SourceId is int id && sources.Contains(id) =>
                 await context.CollectionItems.Where(i => i.CollectionId == id).Select(i => i.TitleId).ToArrayAsync(ct),
             Scope.Updates when query.IsCollection => PendingUpdates(destination),
@@ -93,7 +93,7 @@ public sealed partial class LibraryDraftEvaluator
     {
         var result = new Dictionary<int, GameProvenance>();
         var keys = ids.ToDictionary(id => id, id => destination.Matches
-            .Where(p => p.Value.Contains(id)).Select(p => PickDestination.RuleKey(p.Key)).ToArray());
+            .Where(p => p.Value.Contains(id)).Select(p => destination.RuleKey(p.Key)).ToArray());
         if (destination.Library is not { } library || plan is null)
         {
             var notes = await context.CollectionItems.Where(i => i.CollectionId == query.LibraryId &&

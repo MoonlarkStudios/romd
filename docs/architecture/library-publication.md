@@ -216,8 +216,25 @@ Library configuration stores these filters separately from handpicks.
 Draft evaluation and publication read current matches. Filter matching
 uses catalog presentation for genre, while audience policy still uses
 authoritative metadata. Libraries with ongoing filters require a reviewed
-revision to publish. Collections store reviewed membership. New matches and
-departures are pending until a curator reviews and applies an update.
+revision to publish.
+
+Editable collections default to **Curated**. New matches and departures
+remain suggestions until an administrator confirms a review. System lists
+stay read-only. The collection directory evaluates pending counts for the
+requested page, using the same catalog conditions as Selection. It exposes
+no audience details or private notes.
+
+For a collection, `rules.replaceGroups` proposes the full set of conditions.
+Within a group all conditions must match. Groups form a union before skips.
+A null key creates a group. Each existing key must belong to this collection
+and occur at most once. Omitted groups stop contributing. Older rules retain
+their original condition-derived key on first edit. Later changes retain the
+stored key. The observed membership revision is a separate precondition.
+Editing groups reviews the whole proposed membership, including any pending
+updates. Stopping a single rule separately leaves unrelated suggestions
+pending. Keep surviving rows and their notes in place. Review departures
+in shelf order and append arrivals by title then internal ID. A review can
+filter by direction without changing its approval or saving other changes.
 
 Admin `POST /api/game-selections/preview` resolves the union within one read
 snapshot. While browsing it returns counts and the intersection with the

@@ -9,6 +9,10 @@ public sealed record CollectionSummary
     public string? CoverUrl { get; init; }
     public int ItemCount { get; init; }
     public bool IsSystem { get; init; }
+    public string? Behavior { get; init; }
+    public int RuleCount { get; init; }
+    public int PendingAddCount { get; init; }
+    public int PendingRemoveCount { get; init; }
     public int SortOrder { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
 }

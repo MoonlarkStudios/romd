@@ -41,8 +41,44 @@ public sealed partial class CollectionRepository(
         if (decoded.Value is { } position)
             rows = rows.Where(c => c.SortOrder > position.Order || c.SortOrder == position.Order && (string.Compare(c.Name, position.Name) > 0 || c.Name == position.Name && c.Id > position.Id));
         var page = await rows.OrderBy(c => c.SortOrder).ThenBy(c => c.Name).ThenBy(c => c.Id)
-            .Select(c => new CollectionSummaryReadModel(c.Id, c.Name, c.Description, c.CoverMediaId, c.PlatformId, c.IsSystem, c.SortOrder, c.CreatedAt, c.Items.Count)).Take(limit + 1).ToListAsync(ct);
-        return new PagedList<CollectionSummaryReadModel>(page.Take(limit).ToArray(), page.Count > limit ? KeysetCursor.Encode(new CollectionPosition(page[limit - 1].SortOrder, page[limit - 1].Name, page[limit - 1].Id), fingerprint) : null, page.Count > limit);
+            .Select(c => new
+            {
+                Summary = new CollectionSummaryReadModel(c.Id, c.Name, c.Description, c.CoverMediaId, c.PlatformId,
+                    c.IsSystem, c.SortOrder, c.CreatedAt, c.Items.Count)
+                { Behavior = c.Behavior },
+                c.CatalogRulesJson
+            }).Take(limit + 1).ToListAsync(ct);
+        var summaries = page.Take(limit).Select(row => row.Summary).ToArray();
+        var groups = page.Take(limit).Where(row => !row.Summary.IsSystem && row.CatalogRulesJson is not null)
+            .ToDictionary(row => row.Summary.Id, row => CollectionEntity.ReadRules(row.CatalogRulesJson));
+        // Only aggregate the rule-bearing rows of this page. Keep membership,
+        // notes and audience details out of the directory.
+        foreach (var batch in groups.Where(g => g.Value.Filters.Count > 0).Chunk(8))
+        {
+            var counts = await batch.Select(group =>
+            {
+                var id = group.Key;
+                var skipped = group.Value.Skipped.ToArray();
+                var matches = group.Value.Filters.Select(f => context.MatchingTitles(f).Select(t => t.Id))
+                    .Aggregate((left, right) => left.Union(right)).Where(key => !skipped.Contains(key));
+                return context.Collections.Where(c => c.Id == id).Select(c => new
+                {
+                    c.Id,
+                    Arriving = matches.Count(key => !c.Items.Any(i => i.TitleId == key)),
+                    Leaving = c.Items.Count(i => i.FollowsRule && !matches.Contains(i.TitleId))
+                });
+            }).Aggregate((left, right) => left.Concat(right)).ToDictionaryAsync(row => row.Id, ct);
+            for (int i = 0; i < summaries.Length; i++)
+                if (counts.TryGetValue(summaries[i].Id, out var row))
+                    summaries[i] = summaries[i] with
+                    {
+                        RuleCount = groups[row.Id].Filters.Count,
+                        PendingAddCount = row.Arriving,
+                        PendingRemoveCount = row.Leaving
+                    };
+        }
+        return new PagedList<CollectionSummaryReadModel>(summaries, page.Count > limit ? KeysetCursor.Encode(
+            new CollectionPosition(summaries[^1].SortOrder, summaries[^1].Name, summaries[^1].Id), fingerprint) : null, page.Count > limit);
     }
 
     public async Task<ErrorOr<PagedList<CollectionItemReadModel>>> GetItemPageAsync(int collectionId, string? cursor, int limit, CancellationToken ct)

@@ -3,13 +3,15 @@ using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
 using Romd.Application.Common.Pagination;
 using Romd.Domain.Libraries;
+using CollectionRulePreview = Romd.Contracts.Management.Libraries.CollectionRulePreview;
 
 namespace Romd.Persistence.Repositories;
 
 public sealed partial class LibraryDraftEvaluator
 {
     private sealed record ResolvedChanges(SelectionWrite Write, HashSet<int> Matches, HashSet<int> Additions,
-        HashSet<int> Removals, int[] Selected, Dictionary<int, string> Actions, int SavedSkips);
+        HashSet<int> Removals, int[] Selected, Dictionary<int, string> Actions, int SavedSkips,
+        CollectionRulePreview? Preview);
 
     // The same resolution drives the tray, the audience comparison and the locked write.
     // Only filters are saved for libraries. Collection membership is an ordered, reviewed snapshot.
@@ -18,12 +20,25 @@ public sealed partial class LibraryDraftEvaluator
     {
         var prior = destination.Rules;
         var filters = prior.Filters;
+        var keys = filters.Select(destination.RuleKey).ToList();
+        // Allocate once per proposed creation. A repeated review and locked apply
+        // must yield the same keys, even for groups that have no matches.
+        string NewKey(CatalogFilter filter) =>
+            KeysetCursor.Fingerprint("collection-rule.v2", input.TargetId, input.Revision, filter);
+        if (input.ReplaceGroups is { } replacement)
+        {
+            if (replacement.Any(g => g.Key is not null && !keys.Contains(g.Key)))
+                return SelectionInput.Changed();
+            filters = [.. replacement.Select(g => g.Filter)];
+            keys = replacement.Select(g => g.Key ?? NewKey(g.Filter)).ToList();
+        }
         if (input.StopKey is not null)
         {
-            var stopped = filters.SingleOrDefault(f => PickDestination.RuleKey(f) == input.StopKey);
+            var stopped = filters.SingleOrDefault(f => destination.RuleKey(f) == input.StopKey);
             if (stopped is null)
                 return SelectionInput.Changed();
             filters = filters.Remove(stopped);
+            keys.Remove(input.StopKey);
         }
 
         var picked = destination.Picked;
@@ -34,7 +49,7 @@ public sealed partial class LibraryDraftEvaluator
             input.Pin.Except(automatic).Any() || input.Restore.Except(prior.Skipped).Any() ||
             input.Release.Except(picked).Any() || input.Release.Intersect(automatic).Any() ||
             input.Exclude.Intersect(destination.Excluded).Any() || input.ClearExclusion.Except(destination.Excluded).Any() ||
-            input.Sync && prior.Filters.Count == 0)
+            input.Sync && prior.Filters.Count == 0 && input.ReplaceGroups is null)
             return SelectionInput.Changed();
 
         if (input.IsCollection && input.Release.Length > 0 && await context.CollectionItems.AnyAsync(i =>
@@ -60,21 +75,26 @@ public sealed partial class LibraryDraftEvaluator
             if (filters.Contains(rule) || filters.Count >= CatalogRuleSet.Limit)
                 return Error.Validation("Selection.DuplicateRule", "Choose up to 32 distinct catalog rules.");
             filters = filters.Add(rule);
+            keys.Add(NewKey(rule));
             followed.UnionWith(ids);
         }
 
-        var current = destination.Matches.Where(pair => filters.Contains(pair.Key))
-            .SelectMany(pair => pair.Value).ToHashSet();
-        // A newly followed filter can retain an automatic item or match a restored exception.
-        if (input.Sync || input.StopKey is not null || input.Restore.Length != 0)
+        var reviewRules = input.IsCollection && (input.Sync || input.StopKey is not null);
+        var current = new HashSet<int>();
+        var counts = new List<int>();
+        foreach (var filter in filters)
         {
-            var candidates = destination.Automatic.Concat(input.Restore).ToArray();
-            foreach (var filter in filters.Except(prior.Filters))
+            if (!destination.Matches.TryGetValue(filter, out var ids))
             {
-                var retained = await FilteredTitles(null, filter.PlatformId, filter.Genre, filter.LocalFilesOnly)
-                    .Where(t => candidates.Contains(t.Id)).Select(t => t.Id).ToArrayAsync(ct);
-                current.UnionWith(retained);
+                // Picker captures already resolved their incoming titles. Only a rule
+                // review needs every match, including overlaps, pins and saved skips.
+                if (!reviewRules && input.Restore.Length == 0 && !input.Sync && input.StopKey is null)
+                    continue;
+                ids = await FilteredTitles(null, filter.PlatformId, filter.Genre, filter.LocalFilesOnly)
+                    .Select(t => t.Id).ToArrayAsync(ct);
             }
+            counts.Add(ids.Length);
+            current.UnionWith(ids);
         }
         if (input.Sync)
         {
@@ -86,7 +106,10 @@ public sealed partial class LibraryDraftEvaluator
             return SelectionInput.Changed();
 
         var skips = prior.Skipped.Except(input.Restore).Union(input.Skip).Union(input.Except.Where(followed.Contains));
-        var rules = new CatalogRuleSet(filters, skips);
+        var rules = new CatalogRuleSet(filters, skips)
+        {
+            RuleKeys = input.IsCollection && filters.Count > 0 ? [.. keys] : null
+        };
         var additions = matches.Union(input.Add).Except(input.Except).ToHashSet();
         var restored = input.Restore.Where(current.Contains).Except(picked).Except(destination.Excluded).ToArray();
         additions.UnionWith(restored);
@@ -98,7 +121,12 @@ public sealed partial class LibraryDraftEvaluator
         var removals = input.Remove.Union(input.Skip).ToHashSet();
         if (input.Sync || input.StopKey is not null)
         {
-            removals.UnionWith(automatic.Except(current).Except(input.Pin));
+            // Stopping one group must not silently accept pending departures
+            // from unrelated rules. Removing the last rule resolves every follower.
+            var departing = automatic.Except(current).Except(input.Pin);
+            if (input.IsCollection && !input.Sync && filters.Count > 0)
+                departing = departing.Intersect(destination.CurrentMatches());
+            removals.UnionWith(departing);
         }
         // An unpinned match stays at its current position. Other handpicks leave
         // the collection. A library can still include a released pick via a source.
@@ -128,6 +156,10 @@ public sealed partial class LibraryDraftEvaluator
             actions[id] = "ClearExclusion";
         var write = new SelectionWrite(additions.Order().ToArray(), removals.Order().ToArray(),
             followed.Order().ToArray(), input.Pin, rules, input.Release, input.Exclude, input.ClearExclusion);
-        return new ResolvedChanges(write, matches, additions, removals, selected, actions, skips.Except(prior.Skipped).Count);
+        var preview = reviewRules ? new CollectionRulePreview(picked.Length + additions.Count - removals.Count,
+            current.Count, counts.Sum() - current.Count, current.Count(skips.Contains), counts,
+            additions.Count, removals.Count) : null;
+        return new ResolvedChanges(write, matches, additions, removals, selected, actions,
+            skips.Except(prior.Skipped).Count, preview);
     }
 }

@@ -21456,6 +21456,83 @@
           }
         }
       },
+      "CollectionRuleGroup": {
+        "required": [
+          "key",
+          "systemKey",
+          "genre",
+          "localFilesOnly"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "systemKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "genre": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "localFilesOnly": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CollectionRulePreview": {
+        "required": [
+          "selected",
+          "uniqueMatches",
+          "overlap",
+          "skipped",
+          "groupCounts",
+          "arriving",
+          "leaving"
+        ],
+        "type": "object",
+        "properties": {
+          "selected": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "uniqueMatches": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "overlap": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "groupCounts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "arriving": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "leaving": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "CollectionSummary": {
         "required": [
           "id",
@@ -21493,6 +21570,24 @@
           },
           "isSystem": {
             "type": "boolean"
+          },
+          "behavior": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "ruleCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pendingAddCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pendingRemoveCount": {
+            "type": "integer",
+            "format": "int32"
           },
           "sortOrder": {
             "type": "integer",
@@ -23537,6 +23632,15 @@
             "items": {
               "type": "string"
             }
+          },
+          "replaceGroups": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CollectionRuleGroup"
+            }
           }
         }
       },
@@ -23830,6 +23934,16 @@
             "type": "integer",
             "format": "int32",
             "default": 0
+          },
+          "rulePreview": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CollectionRulePreview"
+              }
+            ]
           }
         }
       },
@@ -26648,6 +26762,12 @@
               {
                 "$ref": "#/components/schemas/SelectionSummary"
               }
+            ]
+          },
+          "collectionBehavior": {
+            "type": [
+              "null",
+              "string"
             ]
           }
         }
@@ -29593,6 +29713,12 @@
             ]
           },
           "cursor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "direction": {
             "type": [
               "null",
               "string"

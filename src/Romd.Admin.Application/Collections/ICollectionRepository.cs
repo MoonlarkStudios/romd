@@ -17,7 +17,13 @@ public sealed record CollectionSummaryReadModel(
     bool IsSystem,
     int SortOrder,
     DateTimeOffset CreatedAt,
-    int ItemCount);
+    int ItemCount)
+{
+    public CollectionBehavior Behavior { get; init; } = CollectionBehavior.Curated;
+    public int RuleCount { get; init; }
+    public int PendingAddCount { get; init; }
+    public int PendingRemoveCount { get; init; }
+}
 
 public interface ICollectionRepository
 {

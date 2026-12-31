@@ -14,9 +14,12 @@ namespace Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
 
 public sealed record SelectionFilter(string MatchKey, string? Query, int? SystemId, string? Genre, bool LocalFilesOnly, bool KeepUpdated);
 
+public sealed record RuleGroupInput(string? Key, CatalogFilter Filter);
+
 public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetId, string Revision, SelectionFilter[] Filters,
     int[] Add, int[] Remove, int[] Except, int[] Skip, int[] Restore, int[] Pin, bool Sync, string? StopKey,
-    int[] Release, int[] Exclude, int[] ClearExclusion, bool Review, int[] Visible, int? AudienceId, string? Outcome, string? Cursor)
+    int[] Release, int[] Exclude, int[] ClearExclusion, bool Review, int[] Visible, int? AudienceId, string? Outcome, string? Cursor,
+    RuleGroupInput[]? ReplaceGroups, string? Direction)
 {
     public static Error Changed() => Error.Conflict("Selection.Changed",
         "The selection or audience changed. Review again before saving.");
@@ -61,6 +64,38 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
                 (selection.Filters.Count > 0 || edit.Sync || edit.StopKey is not null || except.Length > 0)))
             return Error.Validation("Selection.ConflictingChoices", "Choose one action per game and review updates separately.");
 
+        if (request.Direction is not (null or "Arriving" or "Leaving") ||
+            request.Direction is not null && (!request.Review || request.AudienceId is not null ||
+                selection.Target != GameSelectionTarget.Collection))
+            return Error.Validation("Selection.InvalidDirection", "Choose arrivals or departures in this collection review.");
+
+        RuleGroupInput[]? groups = null;
+        if (edit.ReplaceGroups is { } replacement)
+        {
+            if (selection.Target != GameSelectionTarget.Collection || replacement.Count > CatalogRuleSet.Limit ||
+                edit.StopKey is not null || selection.Filters.Count != 0 ||
+                add.Length + release.Length + skip.Length + restore.Length != 0)
+                return Error.Validation("Selection.InvalidGroups", "Review up to 32 collection rules together, separately from other edits.");
+            groups = new RuleGroupInput[replacement.Count];
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            var conditions = new HashSet<CatalogFilter>();
+            for (int index = 0; index < replacement.Count; index++)
+            {
+                var group = replacement[index];
+                if (group is null || group.Key is not null && (group.Key.Length != 32 || !keys.Add(group.Key)) ||
+                    group.SystemKey is { Length: 0 or > 200 } ||
+                    group.Genre is not null && (group.Genre.Length > 200 || string.IsNullOrWhiteSpace(group.Genre)))
+                    return Error.Validation("Selection.InvalidGroup", "Check the system, genre and saved rule.");
+                int? system = group.SystemKey is null ? null : await catalog.ResolveSystemIdAsync(group.SystemKey, ct);
+                if (group.SystemKey is not null && system is null)
+                    return Error.Validation("Selection.InvalidSystem", "Choose a known system.");
+                var condition = new CatalogFilter(system, group.Genre, group.LocalFilesOnly);
+                if (!conditions.Add(condition))
+                    return Error.Validation("Selection.DuplicateRule", "Two rules have the same conditions. Change or remove one.");
+                groups[index] = new RuleGroupInput(group.Key, condition);
+            }
+        }
+
         int? audience = null;
         if (request.AudienceId is not null)
         {
@@ -83,8 +118,8 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
             filters.Add(new(f.MatchKey, f.Query, system, f.Genre, f.LocalFilesOnly, f.KeepUpdated));
         }
         return new SelectionInput(actorId, selection.Target == GameSelectionTarget.Collection, id, selection.Revision,
-            filters.ToArray(), add, remove, except, skip, restore, pin, edit.Sync, edit.StopKey,
-            release, exclude, clear, request.Review, visible, audience, request.Outcome, request.Cursor);
+            filters.ToArray(), add, remove, except, skip, restore, pin, edit.Sync || groups is not null, edit.StopKey,
+            release, exclude, clear, request.Review, visible, audience, request.Outcome, request.Cursor, groups, request.Direction);
     }
 }
 

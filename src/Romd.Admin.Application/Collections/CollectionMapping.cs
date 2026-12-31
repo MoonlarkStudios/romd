@@ -19,6 +19,10 @@ public static class CollectionMapping
         SystemKey = systemKeys.Optional(model.PlatformId),
         CoverUrl = model.CoverMediaId.HasValue ? $"/media/{IdCoder.Encode(model.CoverMediaId.Value)}" : null,
         ItemCount = model.ItemCount,
+        Behavior = model.IsSystem ? null : model.Behavior.ToString(),
+        RuleCount = model.RuleCount,
+        PendingAddCount = model.PendingAddCount,
+        PendingRemoveCount = model.PendingRemoveCount,
         IsSystem = model.IsSystem,
         SortOrder = model.SortOrder,
         CreatedAt = model.CreatedAt
@@ -32,6 +36,7 @@ public static class CollectionMapping
         SystemKey = systemKeys.Optional(entity.PlatformId),
         CoverUrl = entity.CoverMediaId.HasValue ? $"/media/{IdCoder.Encode(entity.CoverMediaId.Value)}" : null,
         ItemCount = itemCount,
+        Behavior = entity.IsSystem ? null : CollectionBehavior.Curated.ToString(),
         IsSystem = entity.IsSystem,
         SortOrder = entity.SortOrder,
         CreatedAt = entity.CreatedAt

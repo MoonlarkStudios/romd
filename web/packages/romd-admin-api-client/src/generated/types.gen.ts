@@ -399,6 +399,23 @@ export type CollectionLibraryPlacement = {
     isFeatured: boolean;
 };
 
+export type CollectionRuleGroup = {
+    key: null | string;
+    systemKey: null | string;
+    genre: null | string;
+    localFilesOnly: boolean;
+};
+
+export type CollectionRulePreview = {
+    selected: number;
+    uniqueMatches: number;
+    overlap: number;
+    skipped: number;
+    groupCounts: Array<number>;
+    arriving: number;
+    leaving: number;
+};
+
 export type CollectionSummary = {
     id: string;
     name: string;
@@ -407,6 +424,10 @@ export type CollectionSummary = {
     coverUrl?: null | string;
     itemCount?: number;
     isSystem?: boolean;
+    behavior?: null | string;
+    ruleCount?: number;
+    pendingAddCount?: number;
+    pendingRemoveCount?: number;
     sortOrder?: number;
     createdAt?: string;
 };
@@ -874,6 +895,7 @@ export type GameRuleEdit = {
     release?: null | Array<string>;
     exclude?: null | Array<string>;
     clearExclusion?: null | Array<string>;
+    replaceGroups?: null | Array<CollectionRuleGroup>;
 };
 
 export type GameSelection = {
@@ -938,6 +960,7 @@ export type GameSelectionPreview = {
     savedSkips?: number;
     pinCount?: number;
     restoreCount?: number;
+    rulePreview?: null | CollectionRulePreview;
 };
 
 export type GameSelectionTarget = 'Library' | 'Collection';
@@ -1574,6 +1597,7 @@ export type LibraryPickPage = {
     pendingAddCount: number;
     pendingRemoveCount: number;
     summary?: null | SelectionSummary;
+    collectionBehavior?: null | string;
 };
 
 export type LibraryPickScope = 'Available' | 'Picked' | 'All' | 'Automatic' | 'Skipped' | 'Selected' | 'Handpicked' | 'Exceptions' | 'Excluded' | 'Rule' | 'Source' | 'Updates' | 'Inspect';
@@ -2275,6 +2299,7 @@ export type PreviewGameSelectionRequest = {
     audienceId?: null | string;
     outcome?: null | string;
     cursor?: null | string;
+    direction?: null | string;
 };
 
 export type PreviewSystemNameAliasesRequest = {

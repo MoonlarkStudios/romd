@@ -9,16 +9,20 @@ public enum GameSelectionTarget { Library, Collection }
 public sealed record GameSelectionFilter(string MatchKey, string? Query, string? SystemKey, string? Genre, bool LocalFilesOnly,
     bool KeepUpdated = false);
 
+/// <summary>Each group matches all of its conditions. An absent key creates a new group.</summary>
+public sealed record CollectionRuleGroup(string? Key, string? SystemKey, string? Genre, bool LocalFilesOnly);
+
 public sealed record GameRuleEdit(IReadOnlyList<string> Skip, IReadOnlyList<string> Restore,
     IReadOnlyList<string> Pin, bool Sync = false, string? StopKey = null,
-    IReadOnlyList<string>? Release = null, IReadOnlyList<string>? Exclude = null, IReadOnlyList<string>? ClearExclusion = null);
+    IReadOnlyList<string>? Release = null, IReadOnlyList<string>? Exclude = null, IReadOnlyList<string>? ClearExclusion = null,
+    IReadOnlyList<CollectionRuleGroup>? ReplaceGroups = null);
 
 public sealed record GameSelection(GameSelectionTarget Target, string TargetId, string Revision,
     IReadOnlyList<GameSelectionFilter> Filters, IReadOnlyList<string> Add, IReadOnlyList<string> Remove,
     IReadOnlyList<string> Except, GameRuleEdit? Rules = null);
 
 public sealed record PreviewGameSelectionRequest(GameSelection Selection, bool Review,
-    IReadOnlyList<string>? VisibleIds = null, string? AudienceId = null, string? Outcome = null, string? Cursor = null);
+    IReadOnlyList<string>? VisibleIds = null, string? AudienceId = null, string? Outcome = null, string? Cursor = null, string? Direction = null);
 
 public sealed record ApplyGameSelectionRequest(GameSelection Selection, string ReviewKey);
 
@@ -31,6 +35,10 @@ public sealed record GameSelectionAudience(string Id, string Name, bool IsShelf,
 public sealed record GameSelectionItem(string Id, string Name, SystemSummary System, string? CoverUrl,
     bool Removing, bool Matched, string? Reason, string? RuleAction = null);
 
+public sealed record CollectionRulePreview(int Selected, int UniqueMatches, int Overlap, int Skipped,
+    IReadOnlyList<int> GroupCounts, int Arriving, int Leaving);
+
 public sealed record GameSelectionPreview(int AddCount, int RemoveCount, int ExceptionCount,
     IReadOnlyList<string> VisibleMatches, IReadOnlyList<GameSelectionAudience> Audiences,
-    Page<GameSelectionItem> Items, string? ReviewKey, int SavedSkips = 0, int PinCount = 0, int RestoreCount = 0);
+    Page<GameSelectionItem> Items, string? ReviewKey, int SavedSkips = 0, int PinCount = 0, int RestoreCount = 0,
+    CollectionRulePreview? RulePreview = null);

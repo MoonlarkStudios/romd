@@ -282,7 +282,9 @@ for the builder. Migration `20261230010000_LibraryBrowseVersions` adds
 transactional change tracking for the [Live game browser](../architecture/library-publication.md#live-game-browser).
 Migration `20261230190854_CatalogSelectionRules` stores saved collection filters
 and marks new automatic items. Existing members remain manual.
-Schema readiness is version 116.
+Migration `20261231004717_CuratedCollections` adds a Curated default to
+collections without rewriting rules, items or placements. System lists
+remain read-only. Schema readiness is version 117.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

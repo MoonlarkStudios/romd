@@ -9,6 +9,7 @@ namespace Romd.Persistence.Entities;
 
 public sealed class CollectionEntity : EntityBase, IEditableEntity
 {
+    public CollectionBehavior Behavior { get; set; } = CollectionBehavior.Curated;
     public string? CatalogRulesJson { get; set; }
     public Guid MembershipRevision { get; set; }
     public string Name { get; set; } = null!;
@@ -27,6 +28,7 @@ public sealed class CollectionEntity : EntityBase, IEditableEntity
     public static void Configure(EntityTypeBuilder<CollectionEntity> builder)
     {
         builder.ConfigureEntity("Collections");
+        builder.Property(c => c.Behavior).HasConversion<string>().HasDefaultValue(CollectionBehavior.Curated);
         builder.Property(c => c.MembershipRevision).HasDefaultValueSql("gen_random_uuid()");
 
         builder.Property(c => c.Name)

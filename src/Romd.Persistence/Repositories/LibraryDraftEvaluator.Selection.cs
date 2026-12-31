@@ -40,13 +40,19 @@ public sealed partial class LibraryDraftEvaluator
         if (!input.Review)
             return new SelectionPlan(new(write.Add.Length, write.Remove.Length, input.Except.Length, visible, [],
                 new Page<GameSelectionItem> { Items = [], HasNextPage = false }, null, changes.SavedSkips,
-                input.Pin.Length, input.Restore.Length), write);
+                input.Pin.Length, input.Restore.Length, changes.Preview), write);
 
         var ordered = await context.Titles.Where(t => selected.Contains(t.Id))
             .OrderBy(t => t.Name).ThenBy(t => t.Id).Select(t => t.Id).ToArrayAsync(ct);
         if (ordered.Length != selected.Length)
             return SelectionInput.Changed();
         write = write with { Add = ordered.Where(changes.Additions.Contains).ToArray() };
+        // Keep departures in shelf order. Arrivals follow them in their exact append order.
+        if (changes.Preview is not null)
+        {
+            var retained = ordered.Where(id => !changes.Additions.Contains(id) && !changes.Removals.Contains(id));
+            ordered = [.. destination.Picked.Where(changes.Removals.Contains), .. write.Add, .. retained];
+        }
         var audiences = new List<GameSelectionAudience>();
         var signatures = new List<string>();
         Dictionary<int, string>? reasons = null;
@@ -72,15 +78,21 @@ public sealed partial class LibraryDraftEvaluator
             return SelectionInput.Changed();
 
         // Recompute this receipt at apply, including per-game outcomes, not just aggregate counts.
-        var key = KeysetCursor.Fingerprint("review.v2", input.ActorId, input.TargetId, input.IsCollection,
+        var key = KeysetCursor.Fingerprint("review.v3", input.ActorId, input.TargetId, input.IsCollection,
             observation, destination.Name, destination.Picked, destination.Excluded, destination.Automatic,
             input.Filters, input.Add, input.Remove, input.Except, input.Skip, input.Pin, input.Restore,
-            input.StopKey, input.Sync, write, ordered, signatures);
-        var fingerprint = KeysetCursor.Fingerprint(key, input.AudienceId, input.Outcome);
+            destination.Behavior, destination.Rules, input.ReplaceGroups, input.StopKey, input.Sync,
+            write, ordered, signatures);
+        var fingerprint = KeysetCursor.Fingerprint(key, input.AudienceId, input.Outcome, input.Direction);
         var cursor = KeysetCursor.Decode<IntegerPosition>(input.Cursor, fingerprint, p => p.IsValid);
         if (cursor.IsError)
             return cursor.Errors;
-        var detail = input.Outcome is null ? ordered : ordered.Where(id => reasons![id] == input.Outcome).ToArray();
+        var detail = input.Direction switch
+        {
+            "Arriving" => write.Add,
+            "Leaving" => ordered.Where(changes.Removals.Contains).ToArray(),
+            _ => input.Outcome is null ? ordered : ordered.Where(id => reasons![id] == input.Outcome).ToArray()
+        };
         int start = 0;
         if (cursor.Value is { } after)
         {
@@ -106,7 +118,7 @@ public sealed partial class LibraryDraftEvaluator
             NextCursor = more ? KeysetCursor.Encode(new IntegerPosition(pageIds[^1]), fingerprint) : null
         };
         return new SelectionPlan(new(write.Add.Length, write.Remove.Length, input.Except.Length, visible, audiences,
-            page, key, changes.SavedSkips, input.Pin.Length, input.Restore.Length), write);
+            page, key, changes.SavedSkips, input.Pin.Length, input.Restore.Length, changes.Preview), write);
     }
 
     private async Task<List<(Library Library, bool Shelf, bool Source)>> AffectedAudiencesAsync(
@@ -158,7 +170,7 @@ public sealed partial class LibraryDraftEvaluator
             var summary = new GameSelectionAudience(IdCoder.Encode(library.Id), library.Name, true, shelfAdditions, false,
                 0, 0, 0, 0, OutcomeGroups(placement), null, shelfRemovals);
             return new SelectionImpact(summary, placement,
-                KeysetCursor.Fingerprint(summary, library.MaterializationGeneration, live.Order()));
+                KeysetCursor.Fingerprint(summary, library.MaterializationRevision, library.MaterializationGeneration, live.Order()));
         }
         var saved = library.Configuration;
         var proposed = input.IsCollection ? saved : write.Apply(saved);

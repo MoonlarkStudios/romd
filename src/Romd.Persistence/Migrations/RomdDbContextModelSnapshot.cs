@@ -1310,6 +1310,12 @@ namespace Romd.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("Behavior")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Curated");
+
                     b.Property<string>("CatalogRulesJson")
                         .HasColumnType("text");
 

@@ -22,10 +22,12 @@ namespace Romd.Persistence.Repositories;
 public sealed partial class LibraryDraftEvaluator
 {
     private sealed record PickDestination(string Name, string Revision, int[] Picked, int[] Excluded,
-        DomainLibrary? Library, CatalogRuleSet Rules, Dictionary<CatalogFilter, int[]> Matches, int[] Automatic)
+        DomainLibrary? Library, CatalogRuleSet Rules, Dictionary<CatalogFilter, int[]> Matches, int[] Automatic,
+        string? Behavior = null)
     {
         public int[] Blocked => [.. Excluded, .. Rules.Skipped, .. Automatic];
-        public static string RuleKey(CatalogFilter filter) => KeysetCursor.Fingerprint("catalog-rule.v1", filter);
+        public string RuleKey(CatalogFilter filter) =>
+            Rules.RuleKeys?[Rules.Filters.IndexOf(filter)] ?? KeysetCursor.Fingerprint("catalog-rule.v1", filter);
         public HashSet<int> CurrentMatches() => Matches.Values.SelectMany(ids => ids).Except(Rules.Skipped).ToHashSet();
     }
 
@@ -43,7 +45,7 @@ public sealed partial class LibraryDraftEvaluator
         if (collection)
         {
             var row = await context.Collections.Where(c => c.Id == id)
-                .Select(c => new { c.Name, c.IsSystem, c.MembershipRevision, c.CatalogRulesJson }).SingleOrDefaultAsync(ct);
+                .Select(c => new { c.Name, c.IsSystem, c.Behavior, c.MembershipRevision, c.CatalogRulesJson }).SingleOrDefaultAsync(ct);
             if (row is null)
                 return CollectionErrors.NotFound();
             if (row.IsSystem)
@@ -54,7 +56,7 @@ public sealed partial class LibraryDraftEvaluator
                 .Select(i => new { i.TitleId, i.FollowsRule }).ToArrayAsync(ct);
             return new PickDestination(row.Name, row.MembershipRevision.ToString(),
                 members.Select(i => i.TitleId).ToArray(), [], null, rules, await ResolveFiltersAsync(rules, ct),
-                members.Where(i => i.FollowsRule).Select(i => i.TitleId).ToArray());
+                members.Where(i => i.FollowsRule).Select(i => i.TitleId).ToArray(), row.Behavior.ToString());
         }
 
         var library = await libraries.GetByIdAsync(id, ct);
@@ -73,13 +75,9 @@ public sealed partial class LibraryDraftEvaluator
 
     private IQueryable<TitleEntity> FilteredTitles(string? query, int? systemId, string? genre, bool localFilesOnly)
     {
-        var titles = genre is null ? context.Titles.AsNoTracking() : context.PresentedTitles().Where(t => t.Genre == genre);
+        var titles = context.MatchingTitles(new CatalogFilter(systemId, genre, localFilesOnly));
         if (!string.IsNullOrWhiteSpace(query))
             titles = SearchQuery.MatchTitles(titles, context.TitleLookupNames, query, allowOmittedPossessive: true);
-        if (systemId is int platformId)
-            titles = titles.Where(t => t.PlatformId == platformId);
-        if (localFilesOnly)
-            titles = titles.Where(t => t.HasLocalPayload);
         return titles;
     }
 
@@ -188,7 +186,7 @@ public sealed partial class LibraryDraftEvaluator
             HasNextPage = more,
             NextCursor = more ? KeysetCursor.Encode(new BrowsePosition(ids[^1], observation), fingerprint) : null
         };
-        var rules = destination.Matches.Select(pair => new SavedGameRule(PickDestination.RuleKey(pair.Key),
+        var rules = destination.Matches.Select(pair => new SavedGameRule(destination.RuleKey(pair.Key),
             pair.Key.PlatformId is int platformId ? systems[platformId].ToContract() : null, pair.Key.Genre,
             pair.Key.LocalFilesOnly, index is not null ? pair.Value.Length :
             pair.Value.Count(id => !destination.Rules.Skipped.Contains(id) && !exclusions.Contains(id)))).ToArray();
@@ -198,6 +196,6 @@ public sealed partial class LibraryDraftEvaluator
             config?.IncludeUntrackedTitles ?? true, config?.ShowMissingGames ?? true,
             picked.Length, page, count, remaining, matchKey, rules, automatic.Length, skipped.Length,
             query.IsCollection ? current.Count(id => !picks.Contains(id)) : 0,
-            query.IsCollection ? following.Count(id => !current.Contains(id)) : 0, index?.Summary);
+            query.IsCollection ? following.Count(id => !current.Contains(id)) : 0, index?.Summary, destination.Behavior);
     }
 }
