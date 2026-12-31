@@ -1531,6 +1531,9 @@ export type LibraryEvaluation = {
     visibleOwnedCount?: null | number;
     playableCount?: null | number;
     setupRevision?: null | string;
+    eligibleByCollection?: null | {
+        [key: string]: number;
+    };
 };
 
 export type LibraryEvaluationReason = {

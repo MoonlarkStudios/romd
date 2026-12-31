@@ -130,12 +130,15 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
         // bounded release batch for both policies and each of their source levels.
         // Setup also needs distinct owned and playable counts across all pages.
         int owned = 0, playable = 0;
+        var eligibleByCollection = useSavedChoices
+            ? configuration.SourceCollectionIds.ToDictionary(id => id, _ => 0)
+            : null;
         bool deferOwnership = !useSavedChoices && saved.ShowMissingGames && configuration.ShowMissingGames &&
             savedSource is { UsesRules: false } && !draftSource.UsesRules;
         var projected = new Dictionary<int, MaterializedLibraryTitle>();
 
-        // Exact counts need both policies for every title. Only eligible rows on the
-        // requested page need a full projection for ownership and playability.
+        // Count each eligible game once in the library and once in each supplying
+        // collection. Keep full projections only for the requested page.
         await foreach (var batch in ReadPreviewBatchesAsync(saved, configuration, savedSource, draftSource, deferOwnership, change, ct))
         {
             // A draft source can still fail its ownership check before the child's
@@ -179,6 +182,9 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 if (useSavedChoices && isEligible)
                 {
                     result = MaterializedLibraryProjectionBuilder.Build(libraryId, [draftFacts], configuration).Titles.Single();
+                    foreach (int source in draftFacts.CollectionIds)
+                        if (eligibleByCollection!.TryGetValue(source, out int count))
+                            eligibleByCollection[source] = count + 1;
                     if (result.IsOwned)
                         owned++;
                     if (result.IsPlayable)
@@ -259,7 +265,8 @@ public sealed partial class LibraryDraftEvaluator : ILibraryDraftEvaluator
                 HasNextPage = hasNextPage,
                 NextCursor = hasNextPage ? KeysetCursor.Encode(new IntegerPosition(filtered[^1].Title.TitleId), fingerprint) : null
             }, !useSavedChoices ? null : owned, !useSavedChoices ? null : playable,
-            useSavedChoices ? library.MaterializationRevision.ToString() : null);
+            useSavedChoices ? library.MaterializationRevision.ToString() : null,
+            eligibleByCollection?.ToDictionary(entry => IdCoder.Encode(entry.Key), entry => entry.Value));
     }
 
     private async IAsyncEnumerable<PreviewTitle[]> ReadPreviewBatchesAsync(

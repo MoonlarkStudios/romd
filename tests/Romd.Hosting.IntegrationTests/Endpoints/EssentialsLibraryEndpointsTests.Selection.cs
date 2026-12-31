@@ -64,6 +64,8 @@ public sealed partial class EssentialsLibraryEndpointsTests
 
         var original = await Evaluate(config, revision);
         original.MatchingCount.ShouldBe(16);
+        original.EligibleByCollection.ShouldNotBeNull()[Shelves[0].PublicId].ShouldBe(8);
+        original.EligibleByCollection[Shelves[1].PublicId].ShouldBe(9);
         var picks = config with { SourceCollectionIds = [] };
         var alone = await Evaluate(picks, revision);
         alone.MatchingCount.ShouldBe(1);

@@ -28,4 +28,5 @@ public sealed record LibraryEvaluation(
     DateTimeOffset EvaluatedAt,
     int SavedCount, int MatchingCount, int AddedCount, int RemovedCount,
     IReadOnlyList<LibraryEvaluationReason> RemovalReasons,
-    Page<LibraryEvaluationTitle> Page, int? VisibleOwnedCount = null, int? PlayableCount = null, string? SetupRevision = null);
+    Page<LibraryEvaluationTitle> Page, int? VisibleOwnedCount = null, int? PlayableCount = null, string? SetupRevision = null,
+    IReadOnlyDictionary<string, int>? EligibleByCollection = null);

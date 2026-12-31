@@ -26663,6 +26663,16 @@
               "null",
               "string"
             ]
+          },
+          "eligibleByCollection": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32"
+            }
           }
         }
       },
