@@ -252,8 +252,26 @@ public sealed class S6WorkspaceResourceContractTests(IntegrationTestFixture fixt
             .ShouldBe(library.RootElement.GetProperty("configuration").GetRawText());
     }
 
+    // Only installations predating collection bundles can have these links.
+    private async Task<string> SeedLegacyLibraryAsync(string name, string parentId, LibrarySourceMode mode, bool inherit = false)
+    {
+        IdCoder.TryDecode(parentId, out int sourceId).ShouldBeTrue();
+        var entity = LibraryEntity.FromDomain(Library.CreateNew(name, new LibraryConfiguration
+        {
+            SourceLibraryId = sourceId,
+            SourceMode = mode,
+            InheritCollections = inherit
+        }, DateTimeOffset.UtcNow));
+        await InDatabaseAsync(async db =>
+        {
+            db.Libraries.Add(entity);
+            await db.SaveChangesAsync();
+        });
+        return IdCoder.Encode(entity.Id);
+    }
+
     [Fact]
-    public async Task LibrarySource_LiveRules_AcceptsUnpublishedSourcesAndExpiresDescendantsOnSave()
+    public async Task LibrarySource_LiveRules_RejectsNewLinksAndExpiresExistingDescendantsOnSave()
     {
         using var client = fixture.CreateAuthenticatedClient();
         string suffix = Guid.NewGuid().ToString("N");
@@ -268,17 +286,20 @@ public sealed class S6WorkspaceResourceContractTests(IntegrationTestFixture fixt
         string parentName = $"Rules {suffix}";
         string parent = await CreateAsync(parentName, new { });
         string childName = $"Child {suffix}";
-        string child = await CreateAsync(childName, new { sourceLibraryId = parent, sourceMode = "LiveRules" });
+        using var rejected = await client.PostAsJsonAsync("/api/libraries",
+            new { name = childName, configuration = new { sourceLibraryId = parent, sourceMode = "LiveRules" } });
+        rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        string child = await SeedLegacyLibraryAsync(childName, parent, LibrarySourceMode.LiveRules);
         string leafName = $"Leaf {suffix}";
-        string leaf = await CreateAsync(leafName, new { sourceLibraryId = child, sourceMode = "LiveRules" });
+        string leaf = await SeedLegacyLibraryAsync(leafName, child, LibrarySourceMode.LiveRules);
         using var saved = JsonDocument.Parse(await client.GetStringAsync($"/api/libraries/{leaf}"));
         saved.RootElement.GetProperty("configuration").GetProperty("sourceMode").GetString().ShouldBe("LiveRules");
         using var cycle = await client.PatchAsJsonAsync($"/api/libraries/{parent}",
             new { name = parentName, configuration = new { sourceLibraryId = leaf, sourceMode = "LiveRules" } });
-        cycle.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        cycle.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         using var unavailable = await client.PatchAsJsonAsync($"/api/libraries/{child}",
             new { name = childName, configuration = new { sourceLibraryId = parent } });
-        unavailable.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        unavailable.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         using var missing = await client.PatchAsJsonAsync($"/api/libraries/{child}",
             new { name = childName, configuration = new { sourceMode = "LiveRules" } });
         missing.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
@@ -299,7 +320,7 @@ public sealed class S6WorkspaceResourceContractTests(IntegrationTestFixture fixt
     }
 
     [Fact]
-    public async Task LibrarySource_PublishedOnly_InheritsShelvesAndProtectsParentUntilDetached()
+    public async Task LibrarySource_PublishedOnly_RejectsNewLinksAndProtectsExistingParentUntilDetached()
     {
         using var client = fixture.CreateAuthenticatedClient();
         string suffix = Guid.NewGuid().ToString("N");
@@ -316,25 +337,26 @@ public sealed class S6WorkspaceResourceContractTests(IntegrationTestFixture fixt
             configuration = new { sourceLibraryId = parentId, inheritCollections = true }
         };
         using var rejected = await client.PostAsJsonAsync("/api/libraries", request);
-        rejected.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
-        var collection = await SeedCollectionAsync(1);
-        using var attached = await client.PutAsJsonAsync($"/api/libraries/{parentId}/attachments",
-            new { collections = new[] { new { collection.CollectionId, isFeatured = true } } });
-        attached.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         await InDatabaseAsync(async db =>
         {
             var now = DateTimeOffset.UtcNow;
             await db.Libraries.Where(l => l.Id == source.Id).ExecuteUpdateAsync(u => u.SetProperty(l => l.LastMaterializedAt, now));
         });
 
-        using var created = await client.PostAsJsonAsync("/api/libraries", request);
-        created.StatusCode.ShouldBe(HttpStatusCode.Created);
-        using var child = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        using var published = await client.PostAsJsonAsync("/api/libraries", request);
+        published.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        string childId = await SeedLegacyLibraryAsync(request.name, parentId, LibrarySourceMode.Published, inherit: true);
+        using var child = JsonDocument.Parse(await client.GetStringAsync($"/api/libraries/{childId}"));
         child.RootElement.GetProperty("configuration").GetProperty("sourceLibraryId").GetString().ShouldBe(parentId);
         child.RootElement.GetProperty("configuration").GetProperty("sourceMode").GetString().ShouldBe("Published");
-        string childId = child.RootElement.GetProperty("id").GetString().ShouldNotBeNull();
+        child.RootElement.GetProperty("id").GetString().ShouldBe(childId);
         string childPath = $"/api/libraries/{childId}";
+        var collection = await SeedCollectionAsync(1);
+        using var attached = await client.PutAsJsonAsync($"/api/libraries/{parentId}/attachments",
+            new { collections = new[] { new { collection.CollectionId, isFeatured = true } } });
+        attached.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         using var shelves = JsonDocument.Parse(await client.GetStringAsync($"{childPath}/attachments"));
         var shelf = shelves.RootElement.EnumerateArray().Single();
         shelf.GetProperty("collectionId").GetString().ShouldBe(collection.CollectionId);
@@ -350,7 +372,7 @@ public sealed class S6WorkspaceResourceContractTests(IntegrationTestFixture fixt
         });
         using var cycle = await client.PatchAsJsonAsync($"/api/libraries/{parentId}",
             new { source.Name, configuration = new { sourceLibraryId = childId } });
-        cycle.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        cycle.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
         using var detached = await client.PatchAsJsonAsync(childPath, new { request.name, configuration = new { } });
         detached.StatusCode.ShouldBe(HttpStatusCode.OK);
