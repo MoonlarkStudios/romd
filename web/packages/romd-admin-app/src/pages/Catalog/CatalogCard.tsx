@@ -18,6 +18,7 @@ export const CatalogCard = memo(function CatalogCard({
   selected = false,
   selectionDisabled = false,
   onToggleSelected,
+  onAddTo,
   showPreview = false,
   previewed = false,
   systemName = 'systemKey' in title ? title.systemKey : title.platformName,
@@ -85,7 +86,19 @@ export const CatalogCard = memo(function CatalogCard({
             onChange={() => onToggleSelected?.(title.id)}
             aria-label={`Select ${title.name}`}
           />
-          <CatalogTrackingAction title={title} />
+          <CatalogTrackingAction
+            title={title}
+            onAddTo={
+              onAddTo
+                ? (trigger) =>
+                    onAddTo({
+                      trigger,
+                      ...title,
+                      systemLabel: systemName,
+                    })
+                : undefined
+            }
+          />
         </Group>
       )}
       {showPreview && (

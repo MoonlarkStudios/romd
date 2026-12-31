@@ -881,7 +881,7 @@ it('keeps Add once local and reviews a named collection with its exceptions befo
     }),
   );
   fireEvent.click(screen.getByText('Keep updated'));
-  await screen.findByText('1,841 selected · Smart');
+  await screen.findByText('1,841 selected · Dynamic');
   const name = screen.getByLabelText(/Collection name/);
   const reads = api.previewGameSelection.mock.calls.length;
   fireEvent.change(name, {
@@ -922,7 +922,7 @@ it('keeps Add once local and reviews a named collection with its exceptions befo
   );
   expect(api.applyGameSelection).not.toHaveBeenCalled();
   expect(screen.getByLabelText(/Collection name/)).toHaveValue('SNES favorites');
-  fireEvent.click(screen.getByText('Smart'));
+  fireEvent.click(screen.getByText('Dynamic'));
   fireEvent.click(
     screen.getByRole('button', {
       name: 'Review collection',
@@ -981,7 +981,7 @@ it('starts with a collection on the direct path and requires review of differenc
       name: 'Add all 1,842 matching',
     }),
   );
-  await screen.findByText('1,842 selected · Smart');
+  await screen.findByText('1,842 selected · Dynamic');
   fireEvent.click(screen.getByText('Use existing'));
   const picker = await screen.findByPlaceholderText('Find a collection');
   await waitFor(() => expect(picker).toBeEnabled());
@@ -1000,6 +1000,7 @@ it('starts with a collection on the direct path and requires review of differenc
   expect(
     await dialog.findByText(/1 extra · 1 missing · 0 pinned · 2 different skips/),
   ).toBeVisible();
+  expect(dialog.getByText(/Curated here, Dynamic requested/)).toBeVisible();
   const link = dialog.getByRole('button', {
     name: 'Link collection',
   });
@@ -1084,13 +1085,13 @@ it('counts the whole collection even when some matches are already handpicked or
       name: 'Add all 1,800 matching',
     }),
   );
-  await screen.findByText('1,842 selected · Smart');
+  await screen.findByText('1,842 selected · Dynamic');
   fireEvent.click(
     screen.getByRole('button', {
       name: /Undo Solar/,
     }),
   );
-  await screen.findByText('1,841 selected · Smart');
+  await screen.findByText('1,841 selected · Dynamic');
   expect(api.previewGameSelection).toHaveBeenCalledTimes(1);
   expect(api.previewGameSelection.mock.calls[0][0].body.selection.source).toBeDefined();
   expect(screen.getByText(/1,800 available here/)).toBeVisible();
@@ -1161,7 +1162,7 @@ it('captures a whole system, skips and restores games and saves only the reviewe
   );
   await screen.findByText('1,842 to add');
   expect(screen.queryByText('Keep updated')).toBeNull();
-  expect(screen.getByText(/Use a Smart collection to follow future matches/)).toBeVisible();
+  expect(screen.getByText(/Use a Dynamic collection to follow future matches/)).toBeVisible();
   fireEvent.click(
     screen.getByRole('button', {
       name: /Undo Solar/,

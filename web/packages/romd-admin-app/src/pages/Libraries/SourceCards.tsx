@@ -19,6 +19,7 @@ import {
   useLibraryAttachments,
   useSetLibraryAttachments,
 } from '../../hooks/api/useLibraryExperience';
+import { collectionBehaviorLabel } from '../Collections/collectionBehavior';
 import classes from './Libraries.module.css';
 
 const display = [
@@ -183,7 +184,7 @@ export function SourceCards({
                         variant="light"
                         color={c.behavior === 'Smart' ? 'violet' : 'teal'}
                       >
-                        {c.isSystem ? 'System' : c.behavior === 'Smart' ? 'Smart' : 'Curated'}
+                        {c.isSystem ? 'System' : collectionBehaviorLabel(c.behavior)}
                       </Badge>
                       <Text
                         size="xs"
@@ -311,7 +312,7 @@ export function SourceCards({
               </Alert>
             )}
             {change.collection.behavior === 'Smart' && change.next !== 'games' && (
-              <Text size="sm">This Smart shelf updates automatically as matches change.</Text>
+              <Text size="sm">This Dynamic shelf updates automatically as matches change.</Text>
             )}
             {change.next === 'featured' && (
               <Text size="sm">

@@ -8,7 +8,7 @@ Changes to library access take effect when you publish the library.
 
 Collections created in the directory start **Curated**. You can also
 [create a collection from a library](library-audience-workspace.md#create-a-collection-in-a-library)
-and choose **Smart** or **Curated** during setup. Existing Curated lists stay
+and choose **Dynamic** or **Curated** during setup. Existing Curated lists stay
 Curated until you choose to automate them. Start with handpicks,
 rules or both. Catalog changes become suggestions. The directory shows
 how many games are arriving and leaving, even when the total stays the
@@ -44,14 +44,14 @@ them to the shared collection. To hide a game for one audience only, use
 
 ## Choose automatic updates
 
-In **Selection**, choose **Make Smart** on a collection with saved rules. For
+In **Selection**, choose **Make Dynamic** on a collection with saved rules. For
 a handpicked list, choose **Add rule**, set the conditions and check **Make
-this a Smart collection**. Review the arrivals, departures and affected
+this a Dynamic collection**. Review the arrivals, departures and affected
 libraries. Pin or skip individual games before confirming. If the collection
 already appears on shelves, acknowledge the automatic changes even if the
 game count is unchanged. **Cancel** keeps the saved collection unchanged.
 
-Choose **Enable Smart** to apply the reviewed changes. The worker checks
+Choose **Enable Dynamic** to apply the reviewed changes. The worker checks
 for catalog changes in the background. Each successful refresh adds new
 matches and removes games that stop matching their last rule. Handpicks,
 pins, saved skips, notes and the relative order of surviving games stay in
@@ -67,7 +67,7 @@ access. A shelf alone does not block publication.
 
 Choose **Switch to Curated** and review **Save as Curated** to keep the
 last complete list. Rules remain and future changes wait for review. If
-you stop the last Smart rule instead, review the switch to Curated with
+you stop the last Dynamic rule instead, review the switch to Curated with
 all current games kept as handpicks. Saved skips remain available under
 **Exceptions**.
 
@@ -101,13 +101,38 @@ compare your edits with the latest saved rules. Check the pins and skips
 again before choosing **Save collection**. This updates the shared list
 and any affected shelves. Review library access separately before publishing.
 
+## Add one game from Catalog
+
+As an Admin, open the actions menu on a Catalog row, cover or title page
+and choose **Add to…**. The Catalog inspector offers the same action.
+It uses that one game, even if you checked other games for tracking.
+Search both destinations or select **Collections** or **Libraries**.
+Choose a destination to check current membership and review who will see
+the game. You can change destinations without losing the search.
+
+- **Add game** appends a handpick to a Curated collection.
+- **Pin game** keeps a game in a Dynamic collection even if its rules
+  change. **Pin to keep** preserves a rule match in its current position.
+- **Restore and add** clears the saved skip and adds a handpick together.
+  To let the rules decide instead, restore the game in **Selection**.
+- [**Handpick for Draft**](library-audience-workspace.md#add-games-to-a-draft)
+  saves a choice in one library.
+
+Check each affected library. A shared shelf can show a game immediately
+to people who already have access. A change to draft access waits for
+publication. Adding a game leaves its tracking status alone. If a save
+is interrupted, choose **Review again** to check membership before retrying.
+An existing handpick keeps its order and notes.
+
 ## Add games from the catalog
 
 Admins can choose **Add games** on an editable collection in the directory or
 its workspace. The directory shortcut opens the [same paged picker as a
 library](library-audience-workspace.md#add-games-to-a-draft) without loading
 the full ordered collection. Filter by search, system, genre and file
-availability. Add a page, choose **Add all … matching**, combine filters,
+availability. Selecting one new game and choosing **Review changes** opens
+the same review with this collection already chosen. For a larger selection,
+add a page, choose **Add all … matching**, combine filters,
 or skip and restore individual games. **In collection** shows existing games.
 Use **Build** to remove or reorder them.
 

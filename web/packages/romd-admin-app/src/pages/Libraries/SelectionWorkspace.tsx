@@ -39,6 +39,7 @@ import { useManagedSystems } from '../../hooks/api/useManagedSystems';
 import { rememberCatalogPosition, useRestoreCatalogPosition } from '../Catalog/catalogNavigation';
 import { GameSearch, GameSystemFilter } from '../Catalog/GameBrowserControls';
 import { CollectionRuleEditor } from '../Collections/CollectionRuleEditor';
+import { collectionBehaviorLabel } from '../Collections/collectionBehavior';
 import { collectionDirectory } from '../Collections/collectionNavigation';
 import { ChangeTray } from './GameSelectionReview';
 import rail from './LibraryBrowser.module.css';
@@ -321,7 +322,7 @@ function SelectionHeader({ browser, targetId }: { browser: LibraryPicksState; ta
       color="teal"
       variant="light"
     >
-      {collection ? (browser.smart ? 'Smart' : 'Curated') : 'Draft'}
+      {collection ? (browser.smart ? 'Dynamic' : 'Curated') : 'Draft'}
     </Badge>
   );
   return (
@@ -610,7 +611,7 @@ export function SelectionWorkspace({
                       }
                       disabled={locked}
                     >
-                      {browser.smart ? 'Switch to Curated' : 'Make Smart'}
+                      {browser.smart ? 'Switch to Curated' : 'Make Dynamic'}
                     </Button>
                   )}
                   {rule && (
@@ -797,7 +798,7 @@ export function SelectionWorkspace({
                 role="status"
               >
                 {browser.behavior
-                  ? `Switch to ${browser.behavior}`
+                  ? `Switch to ${collectionBehaviorLabel(browser.behavior)}`
                   : browser.stop
                     ? `Stop following ${ruleLabel(browser.stop)}`
                     : 'Update from rules'}{' '}

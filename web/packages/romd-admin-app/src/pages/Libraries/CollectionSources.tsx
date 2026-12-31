@@ -3,6 +3,7 @@ import { IconPlus, IconSearch, IconStack2, IconX } from '@tabler/icons-react';
 import { useId, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useCollections } from '../../hooks/api/useCollectionManagement';
+import { collectionBehaviorLabel } from '../Collections/collectionBehavior';
 import classes from './Libraries.module.css';
 import { SourceCards } from './SourceCards';
 
@@ -202,8 +203,8 @@ export function CollectionSources({
                   size="xs"
                   c="dimmed"
                 >
-                  {c.isSystem ? 'System' : c.behavior === 'Smart' ? 'Smart' : 'Curated'} ·{' '}
-                  {c.itemCount ?? 0} {c.itemCount === 1 ? 'game' : 'games'}
+                  {c.isSystem ? 'System' : collectionBehaviorLabel(c.behavior)} · {c.itemCount ?? 0}{' '}
+                  {c.itemCount === 1 ? 'game' : 'games'}
                 </Text>
               </label>
             ))}

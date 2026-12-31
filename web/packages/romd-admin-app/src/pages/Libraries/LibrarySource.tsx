@@ -192,7 +192,7 @@ export function LibrarySource({
           <Switch
             label="Inherit shelves"
             checked={value.inheritCollections}
-            description="Bring in shared shelves when you save. Smart shelves update automatically for games people can already access. You can hide, reorder or feature shelves here."
+            description="Bring in shared shelves when you save. Dynamic shelves update automatically for games people can already access. You can hide, reorder or feature shelves here."
             onChange={(event) =>
               onChange({
                 ...value,

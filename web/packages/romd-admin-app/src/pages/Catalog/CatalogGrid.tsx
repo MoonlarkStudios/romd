@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { EmptyState } from '../../components/EmptyState';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
+import type { AddToGame } from '../Libraries/AddTo';
 import classes from './Catalog.module.css';
 import { CatalogCard } from './CatalogCard';
 import { type CatalogPreview, CatalogRow } from './CatalogRow';
@@ -14,6 +15,7 @@ export type CatalogView = 'list' | 'grid';
 
 interface CatalogGridProps {
   titles: CatalogTitle[];
+  onAddTo?: (title: AddToGame) => void;
   selectAll?: ReactNode;
   selectionDisabled?: boolean;
   onResetFilters?: () => void;
@@ -104,6 +106,7 @@ type GameResultsProps =
       onLoadMore?: never;
       isLoadingMore?: never;
       selectable?: never;
+      onAddTo?: never;
       selectedIds?: never;
       onToggleSelected?: never;
     });
@@ -124,6 +127,7 @@ export function GameResults({
   selectable = false,
   selectedIds,
   onToggleSelected,
+  onAddTo,
   preview,
 }: GameResultsProps) {
   const { pathname, search, state } = useLocation();
@@ -243,6 +247,7 @@ export function GameResults({
                 selectionDisabled={selectionDisabled}
                 selected={selectedIds?.has(title.id) ?? false}
                 onToggleSelected={onToggleSelected}
+                onAddTo={onAddTo}
                 showPreview={!!preview}
                 previewed={preview?.selectedId === title.id}
                 systemName={
@@ -267,6 +272,7 @@ export function GameResults({
               selectionDisabled={selectionDisabled}
               selected={selectedIds?.has(title.id) ?? false}
               onToggleSelected={onToggleSelected}
+              onAddTo={onAddTo}
               showPreview={!!preview}
               previewed={preview?.selectedId === title.id}
               systemName={

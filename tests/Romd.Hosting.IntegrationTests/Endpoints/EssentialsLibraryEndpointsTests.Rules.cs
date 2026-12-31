@@ -24,6 +24,99 @@ namespace Romd.Hosting.IntegrationTests.Endpoints;
 public sealed partial class EssentialsLibraryEndpointsTests
 {
     [Theory]
+    [InlineData(GameSelectionTarget.Collection)]
+    [InlineData(GameSelectionTarget.Library)]
+    public async Task GameSelection_RestoreAndAdd_RequiresEveryBlockAndKeepsTheHandpickAfterRuleRemoval(GameSelectionTarget target)
+    {
+        await using var fixture = await DeliveryFixture.CreateAsync();
+        await using var host = fixture.CreateAdminHost();
+        var actor = Guid.NewGuid();
+        await SeedAsync(fixture, actor);
+        using var admin = host.CreateClient().WithTestUser(actor, "curator@localhost", [RomdRoleType.Admin]);
+        var json = host.Services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+        var collection = target == GameSelectionTarget.Collection;
+        var shelf = Shelves[1];
+        using var created = await admin.PostAsJsonAsync("/api/libraries", new CreateLibraryRequest("Restore picks",
+            new LibraryConfiguration
+            {
+                TitleSelectionMode = LibraryTitleSelectionMode.Builder,
+                SourceCollectionIds = collection ? [shelf.PublicId] : []
+            }), json);
+        var library = (await created.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
+        var id = collection ? shelf.PublicId : library.Id;
+        var path = collection ? $"/api/collections/{id}/picks" : $"/api/libraries/{id}/picks";
+        var game = IdCoder.Encode(1);
+        var other = IdCoder.Encode(2);
+        var excludedOnly = IdCoder.Encode(35);
+        async Task<LibraryPickPage> Page(string query = "") =>
+            (await admin.GetFromJsonAsync<LibraryPickPage>(path + query, json)).ShouldNotBeNull();
+        async Task<ApplyGameSelectionRequest> Review(GameSelection selection)
+        {
+            using var preview = await admin.PostAsJsonAsync(PreviewSelection, new PreviewGameSelectionRequest(selection, true), json);
+            preview.StatusCode.ShouldBe(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
+            var review = (await preview.Content.ReadFromJsonAsync<GameSelectionPreview>(json)).ShouldNotBeNull();
+            if (selection.Add.Count == 1)
+            {
+                review.Items.Items.Single().Id.ShouldBe(selection.Add.Single());
+                review.AddCount.ShouldBe(1);
+                review.Audiences.Single().DraftGains.ShouldBe(1);
+            }
+            return new(selection, review.ReviewKey.ShouldNotBeNull());
+        }
+        async Task Apply(ApplyGameSelectionRequest request, HttpStatusCode status = HttpStatusCode.OK)
+        {
+            using var response = await admin.PostAsJsonAsync(ApplySelection, request, json);
+            response.StatusCode.ShouldBe(status, await response.Content.ReadAsStringAsync());
+        }
+        async Task Reject(GameSelection selection, HttpStatusCode status)
+        {
+            using var response = await admin.PostAsJsonAsync(PreviewSelection, new PreviewGameSelectionRequest(selection, true), json);
+            response.StatusCode.ShouldBe(status, await response.Content.ReadAsStringAsync());
+        }
+
+        var initial = await Page("?systemKey=snes");
+        await Apply(await Review(new(target, id, initial.Revision,
+            [new(initial.MatchKey, null, "snes", null, false, true)], [], [], [game, other])));
+        if (!collection)
+        {
+            await Apply(await Review(new(target, id, (await Page()).Revision, [], [], [], [],
+                new([], [], [], Exclude: [game, excludedOnly]))));
+            await Apply(await Review(new(target, id, (await Page()).Revision, [], [excludedOnly], [], [],
+                new([], [], [], ClearExclusion: [excludedOnly]))));
+        }
+
+        var before = await Page($"?scope=Inspect&titleId={game}");
+        before.Titles.Items.Single().IsSkipped.ShouldBeTrue();
+        before.Titles.Items.Single().IsExcluded.ShouldBe(!collection);
+        var edit = new GameRuleEdit([], [game], [], ClearExclusion: collection ? [] : [game]);
+        var pick = new GameSelection(target, id, before.Revision, [], [game], [], [], edit);
+        await Reject(pick with { Rules = edit with { Restore = [] } }, HttpStatusCode.Conflict);
+        if (!collection)
+            await Reject(pick with { Rules = edit with { ClearExclusion = [] } }, HttpStatusCode.Conflict);
+        await Reject(pick with { Rules = edit with { Pin = [game] } }, HttpStatusCode.BadRequest);
+        await Reject(pick with { Add = [game, other] }, HttpStatusCode.BadRequest);
+
+        var request = await Review(pick);
+        await Apply(request with { Selection = pick with { Add = [] } },
+            collection ? HttpStatusCode.Conflict : HttpStatusCode.BadRequest);
+        await Apply(request);
+        await Apply(request, HttpStatusCode.Conflict);
+        var after = await Page($"?scope=Inspect&titleId={game}");
+        var picked = after.Titles.Items.Single();
+        picked.IsPicked.ShouldBeTrue();
+        picked.IsAutomatic.ShouldBeFalse();
+        picked.IsSkipped.ShouldBeFalse();
+        picked.IsExcluded.ShouldBeFalse();
+        await Apply(await Review(new(target, id, after.Revision, [], [], [], [],
+            new([], [], [], StopKey: after.Rules.Single().Key))));
+        var remaining = await Page("?scope=Handpicked");
+        remaining.Titles.Items.ShouldContain(t => t.Id == game);
+        if (!collection)
+            remaining.Titles.Items.ShouldContain(t => t.Id == excludedOnly);
+        (await Page("?scope=Exceptions")).Titles.Items.Single().Id.ShouldBe(other);
+    }
+
+    [Theory]
     [InlineData(GameSelectionTarget.Library)]
     [InlineData(GameSelectionTarget.Collection)]
     public async Task OngoingRules_MatchesChange_PersistExceptionsAndReviewBothDirections(GameSelectionTarget target)

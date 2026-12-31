@@ -231,6 +231,12 @@ public sealed partial class EssentialsLibraryEndpointsTests
         using var contributor = host.CreateClient().WithTestUser(Guid.NewGuid(), "editor@localhost", [RomdRoleType.Contributor]);
         using var denied = await contributor.PostAsJsonAsync(PreviewSelection, body, json);
         denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var deniedApply = await contributor.PostAsJsonAsync(ApplySelection, save, json);
+        deniedApply.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var deniedInspect = await contributor.GetAsync($"{path}?scope=Inspect&titleId={IdCoder.Encode(1)}&limit=1");
+        deniedInspect.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var deniedLibraries = await contributor.GetAsync("/api/libraries?setupOnly=true&limit=6");
+        deniedLibraries.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         using var accepted = await admin.PostAsJsonAsync(ApplySelection, save, json);
         accepted.StatusCode.ShouldBe(HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
         using var replay = await admin.PostAsJsonAsync(ApplySelection, save, json);

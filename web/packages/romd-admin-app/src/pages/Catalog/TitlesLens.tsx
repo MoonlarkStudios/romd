@@ -24,6 +24,7 @@ import { workspaceActionProps } from '../../components/Workspace/workspaceAction
 import { useCatalogCount, useCatalogSearch } from '../../hooks/api/useCatalogSearch';
 import { useSetTitlesTracking } from '../../hooks/api/useTitleActions';
 import { usePermissions } from '../../hooks/usePermissions';
+import { AddTo, type AddToGame } from '../Libraries/AddTo';
 import classes from './Catalog.module.css';
 import { ActiveCatalogFilters, CatalogFilters } from './CatalogFilters';
 import { CatalogGrid, type CatalogView } from './CatalogGrid';
@@ -57,13 +58,15 @@ export function TitlesLens({
   const filters = useCatalogFilters({
     lockedFilters,
   });
-  const { canManageTitles } = usePermissions();
+  const { canManageTitles, canManageUsers } = usePermissions();
+  const { state, pathname, search } = useLocation();
+  const [adding, setAdding] = useState<AddToGame>();
+  const addTo = canManageUsers && pathname === '/catalog' ? setAdding : undefined;
   const [launching, setLaunching] = useState(false);
   const [confirmUntrack, setConfirmUntrack] = useState(false);
   const mutation = useSetTitlesTracking();
   const { reset: resetTracking } = mutation;
   const [searchParams] = useSearchParams();
-  const { state, pathname, search } = useLocation();
   const navigate = useNavigate();
   const linkedTitle = searchParams.get('title');
   const artworkJobId = searchParams.get('artworkJob');
@@ -130,6 +133,7 @@ export function TitlesLens({
     <CatalogInspector
       key={preview.selectedId}
       titleId={preview.selectedId}
+      onAddTo={addTo}
       returnPath={returnPath}
       close={preview.close}
       onUnknown={preview.close}
@@ -441,6 +445,7 @@ export function TitlesLens({
               isLoadingMore={query.isFetchingNextPage}
               hasFilters={hasFilters}
               selectable={canManageTitles}
+              onAddTo={addTo}
               selectedIds={selectedIds}
               onToggleSelected={toggle}
               preview={size.wide && pathname === '/catalog' ? preview : undefined}
@@ -454,6 +459,12 @@ export function TitlesLens({
               titleIds={selected.map((item) => item.id)}
               filters={hasFilters || lockedFilters?.tracked ? catalogParams : undefined}
               initialScope={selected.length ? 'Selected' : 'Automatic'}
+            />
+          )}
+          {adding && addTo && (
+            <AddTo
+              game={adding}
+              onClose={() => setAdding(undefined)}
             />
           )}
           <UntrackConfirmation

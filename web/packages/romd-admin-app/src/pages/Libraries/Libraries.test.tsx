@@ -650,7 +650,7 @@ describe('Library sources and audience limits', () => {
     expect(updateLibrary).not.toHaveBeenCalled();
     expect(materializeLibrary).not.toHaveBeenCalled();
   });
-  it('confirms a Smart shelf separately, preserves order and highlights and leaves access alone', async () => {
+  it('confirms a Dynamic shelf separately, preserves order and highlights and leaves access alone', async () => {
     setup(0, {
       ...defaultLibraryConfiguration,
       titleSelectionMode: 'Builder',
@@ -667,7 +667,7 @@ describe('Library sources and audience limits', () => {
     await waitFor(() => expect(select).toHaveValue('games'));
     await user.selectOptions(select, 'shelf');
     const dialog = within(await screen.findByRole('dialog'));
-    expect(dialog.getByText(/Smart shelf updates automatically/)).toBeVisible();
+    expect(dialog.getByText(/Dynamic shelf updates automatically/)).toBeVisible();
     expect(dialog.getByText(/sets the shelf order locally/)).toBeVisible();
     expect(replaceLibraryAttachments).not.toHaveBeenCalled();
     await user.click(
@@ -2346,7 +2346,7 @@ describe('shared collection placement', () => {
     );
     expect(dialog.getByText('Racers')).toBeVisible();
     expect(dialog.getByText('Puzzles')).toBeVisible();
-    expect(dialog.getByText(/Smart shelves update automatically/)).toBeVisible();
+    expect(dialog.getByText(/Dynamic shelves update automatically/)).toBeVisible();
     expect(replaceLibraryAttachments).not.toHaveBeenCalled();
     await userEvent.click(
       dialog.getByRole('button', {

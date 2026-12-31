@@ -62,7 +62,12 @@ public sealed record SelectionInput(Guid ActorId, bool IsCollection, int TargetI
             return Error.Validation("Selection.InvalidRules", "Check the changes to saved rules.");
 
         var choices = new[] { skip, pin, restore, release, exclude, clear, remove, add };
-        if (choices.SelectMany(ids => ids).Distinct().Count() != choices.Sum(ids => ids.Length) ||
+        int distinctTitles = choices.SelectMany(ids => ids).Distinct().Count();
+        // A single handpick can explicitly undo the skip and/or exclusion that blocked it.
+        bool restoreAndAdd = distinctTitles == 1 && add.Length == 1 && restore.Length + clear.Length > 0 &&
+            skip.Length + pin.Length + release.Length + exclude.Length + remove.Length == 0 &&
+            selection.Filters.Count == 0 && except.Length == 0 && !edit.Sync && edit.StopKey is null;
+        if ((!restoreAndAdd && distinctTitles != choices.Sum(ids => ids.Length)) ||
             (release.Length + exclude.Length + clear.Length > 0 &&
                 (selection.Filters.Count > 0 || edit.Sync || edit.StopKey is not null || except.Length > 0)))
             return Error.Validation("Selection.ConflictingChoices", "Choose one action per game and review updates separately.");

@@ -673,10 +673,10 @@ describe('Collections', () => {
       } as never);
     }
 
-    it('opts into Smart from the rule editor and saves both exceptions during a pending swap', async () => {
+    it('opts into Dynamic from the rule editor and saves both exceptions during a pending swap', async () => {
       const editor = await edit();
       const smart = editor.getByRole('checkbox', {
-        name: 'Make this a Smart collection',
+        name: 'Make this a Dynamic collection',
       });
       expect(smart).not.toBeChecked();
       fireEvent.click(smart);
@@ -697,7 +697,7 @@ describe('Collections', () => {
       fireEvent.click(skip);
       await screen.findByText('1 skipped in this review');
       const save = screen.getByRole('button', {
-        name: 'Enable Smart',
+        name: 'Enable Dynamic',
       });
       await waitFor(() => expect(save).toBeEnabled());
       fireEvent.click(save);
@@ -725,7 +725,7 @@ describe('Collections', () => {
       });
     });
 
-    it('reviews Smart shelf updates even with zero changes, cancels cleanly and requires fresh consent', async () => {
+    it('reviews Dynamic shelf updates even with zero changes, cancels cleanly and requires fresh consent', async () => {
       smartPreview();
       renderCollection('/collections/rpgs?tab=selection');
       for (const cancel of [
@@ -733,7 +733,7 @@ describe('Collections', () => {
         false,
       ]) {
         const start = await screen.findByRole('button', {
-          name: 'Make Smart',
+          name: 'Make Dynamic',
         });
         await waitFor(() => expect(start).toBeEnabled());
         fireEvent.click(start);
@@ -742,7 +742,7 @@ describe('Collections', () => {
           name: /understand these shelves/,
         });
         const enable = dialog.getByRole('button', {
-          name: 'Enable Smart',
+          name: 'Enable Dynamic',
         });
         expect(enable).toBeDisabled();
         expect(dialog.getByText(/appear immediately in Kids/)).toBeVisible();
@@ -771,7 +771,7 @@ describe('Collections', () => {
       });
     });
 
-    it('offers retry on a failed Smart refresh and freezes the last complete list without replacing rules', async () => {
+    it('offers retry on a failed Dynamic refresh and freezes the last complete list without replacing rules', async () => {
       smartPreview();
       vi.mocked(listCollectionPicks).mockResolvedValue({
         data: {
@@ -782,6 +782,9 @@ describe('Collections', () => {
       } as never);
       renderCollection('/collections/rpgs?tab=selection');
       expect(await screen.findByText('Refresh failed')).toBeVisible();
+      expect(screen.getAllByText('Dynamic')).toHaveLength(2);
+      expect(screen.queryByText('Smart')).toBeNull();
+      expect(applyGameSelection).not.toHaveBeenCalled();
       expect(
         screen.getByRole('button', {
           name: 'Review and retry',
@@ -808,7 +811,7 @@ describe('Collections', () => {
       expect(rules?.replaceGroups).toBeUndefined();
     });
 
-    it('stopping the last Smart rule reviews a Curated snapshot and converts all games to picks', async () => {
+    it('stopping the last Dynamic rule reviews a Curated snapshot and converts all games to picks', async () => {
       smartPreview();
       vi.mocked(listCollectionPicks).mockResolvedValue({
         data: {
@@ -824,7 +827,7 @@ describe('Collections', () => {
           name: 'Stop following',
         }),
       );
-      expect(await editor.findByText(/Smart collections need a rule/)).toBeVisible();
+      expect(await editor.findByText(/Dynamic collections need a rule/)).toBeVisible();
       expect(await editor.findByText('1 saved skip kept')).toBeVisible();
       const review = editor.getByRole('button', {
         name: 'Review changes',

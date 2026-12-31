@@ -20,7 +20,7 @@ export function LocalChoices({ library }: { library: Library }) {
           {library.configuration?.includeMatchingGames &&
             'Matching games are included automatically. '}
           {!!library.catalogRuleCount && `${library.catalogRuleCount} saved filters. `}
-          Manage existing rules in Advanced setup. Create new rules in a Smart collection.
+          Manage existing rules in Advanced setup. Create new rules in a Dynamic collection.
         </Alert>
       )}
       <Stack gap="xs">

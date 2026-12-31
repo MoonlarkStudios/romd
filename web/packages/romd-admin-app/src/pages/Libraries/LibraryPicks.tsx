@@ -798,7 +798,7 @@ export function LibraryPicks({
             Live stays the same until you publish.{' '}
             {fromManagement &&
               !browser.inline &&
-              'These are one-time picks. Use a Smart collection to follow future matches.'}
+              'These are one-time picks. Use a Dynamic collection to follow future matches.'}
           </>
         )}
       </Text>

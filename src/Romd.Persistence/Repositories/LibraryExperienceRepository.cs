@@ -79,7 +79,7 @@ public sealed partial class LibraryExperienceRepository(RomdDbContext context) :
         var uncheckedIds = ids.Except(confirmedSmart ?? []).ToArray();
         if (await context.Collections.AnyAsync(c => uncheckedIds.Contains(c.Id) && c.Behavior == CollectionBehavior.Smart &&
             !context.LibraryCollections.Any(s => s.LibraryId == libraryId && s.CollectionId == c.Id), ct))
-            return Error.Validation("Libraries.ConfirmSmartShelf", "Review the automatic shelf updates before attaching a Smart collection.");
+            return Error.Validation("Libraries.ConfirmSmartShelf", "Review the automatic shelf updates before attaching a Dynamic collection.");
         if (await context.Collections.CountAsync(c => ids.Contains(c.Id), ct) != ids.Count)
             return Error.Validation("Libraries.CollectionNotFound", "One or more collections no longer exist.");
         return await new LibraryShelfInheritance(context).ReconcileAsync(libraryId, items, ct);

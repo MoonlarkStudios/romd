@@ -76,6 +76,21 @@ export async function previewSelection(body: PreviewGameSelectionRequest, signal
   return response.data;
 }
 
+export async function applySelection(selection: GameSelection, reviewKey: string) {
+  const response = await applyGameSelection({
+    body: {
+      selection,
+      reviewKey,
+    },
+  });
+  if (response.error || !response.data)
+    throw new ApiClientError(
+      response.error?.detail ?? 'Could not save. Your changes are still here.',
+      response.response?.status,
+    );
+  return response.data;
+}
+
 export function useLibraryPicks(
   targetId: string,
   origin: URLSearchParams,
@@ -311,18 +326,7 @@ export function useLibraryPicks(
     retry: false,
     mutationFn: async (reviewKey: string) => {
       if (!selection || !sourceReady) throw new Error('Missing selection');
-      const response = await applyGameSelection({
-        body: {
-          selection,
-          reviewKey,
-        },
-      });
-      if (response.error || !response.data)
-        throw new ApiClientError(
-          response.error?.detail ?? 'Could not save. Your changes are still here.',
-          response.response?.status,
-        );
-      return response.data;
+      return applySelection(selection, reviewKey);
     },
     onSuccess: (data) => {
       resetSource();
@@ -343,13 +347,13 @@ export function useLibraryPicks(
         data.sourceCollectionId
           ? undefined
           : behavior === 'Smart'
-            ? 'Saved as Smart · Live access unchanged'
+            ? 'Saved as Dynamic · Live access unchanged'
             : behavior === 'Curated'
               ? groups?.length === 0
                 ? 'Saved as Curated · All games are now handpicked'
                 : 'Saved as Curated · New matches wait for review'
               : smart && updating
-                ? 'Smart collection updated · Automatic updates are on'
+                ? 'Dynamic collection updated · Automatic updates are on'
                 : groups
                   ? groups.length
                     ? 'Rules saved · Future changes wait for review'
@@ -622,6 +626,11 @@ export function useLibraryPicks(
   };
   return {
     inline,
+    completeSinglePick: () => {
+      reset();
+      setPages([]);
+      setSaved('Collection saved');
+    },
     checkingSources,
     checkSources: () => {
       reset();

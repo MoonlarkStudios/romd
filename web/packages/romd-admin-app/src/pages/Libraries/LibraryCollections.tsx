@@ -411,7 +411,7 @@ export function LibraryCollections({
                         variant="light"
                         color="teal"
                       >
-                        Smart
+                        Dynamic
                       </Badge>
                     )}
                     {sourceIds.includes(row.collectionId) && (
@@ -582,8 +582,8 @@ export function LibraryCollections({
       >
         <Stack>
           <Text size="sm">
-            Smart shelves update automatically for games people can already access. Featured shelves
-            can change Home immediately. Attaching a shelf does not grant access.
+            Dynamic shelves update automatically for games people can already access. Featured
+            shelves can change Home immediately. Attaching a shelf does not grant access.
           </Text>
           <Stack
             gap="xs"
@@ -608,7 +608,7 @@ export function LibraryCollections({
                     variant="light"
                     color="teal"
                   >
-                    Smart
+                    Dynamic
                   </Badge>
                 )}
               </Group>

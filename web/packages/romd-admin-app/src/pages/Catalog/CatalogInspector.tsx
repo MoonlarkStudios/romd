@@ -15,6 +15,7 @@ import {
   IconCopy,
   IconFile,
   IconPhoto,
+  IconPlus,
   IconShieldCheck,
   IconStack,
 } from '@tabler/icons-react';
@@ -30,6 +31,7 @@ import { useEnrichmentAssessment } from '../../hooks/api/useEnrichmentWorkspace'
 import { usePlatform } from '../../hooks/api/usePlatforms';
 import { TitleNotFoundError, useTitleDetail } from '../../hooks/api/useTitleDetail';
 import { usePermissions } from '../../hooks/usePermissions';
+import type { AddToGame } from '../Libraries/AddTo';
 import { CatalogTrackingAction } from './CatalogTrackingAction';
 import { rememberCatalogPosition } from './catalogNavigation';
 
@@ -44,8 +46,10 @@ export function CatalogInspector({
   next,
   fallbackAssessment,
   renderRequirements,
+  onAddTo,
 }: {
   titleId: string;
+  onAddTo?: (game: AddToGame) => void;
   returnPath: string;
   close: () => void;
   onUnknown?: () => void;
@@ -106,6 +110,23 @@ export function CatalogInspector({
             >
               Open title
             </Button>
+            {onAddTo && (
+              <Button
+                {...workspaceActionProps}
+                variant="light"
+                size="compact-sm"
+                leftSection={<IconPlus size={15} />}
+                onClick={(event) =>
+                  onAddTo({
+                    trigger: event.currentTarget,
+                    ...title,
+                    systemLabel: platform.data?.compactLabel,
+                  })
+                }
+              >
+                Add to…
+              </Button>
+            )}
             {canManageTitles && (
               <CatalogTrackingAction
                 title={title}

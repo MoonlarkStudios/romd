@@ -20,6 +20,7 @@ import { CollectionFormModal } from './CollectionFormModal';
 import { affectedDrafts, collectionRole } from './CollectionImpact';
 import { CollectionPreview } from './CollectionPreview';
 import classes from './Collections.module.css';
+import { collectionBehaviorLabel } from './collectionBehavior';
 import { collectionDirectory, collectionTab, libraryPlacementReturn } from './collectionNavigation';
 
 export function CollectionWorkspace() {
@@ -198,7 +199,7 @@ function CollectionEditor() {
                     variant="light"
                     color="teal"
                   >
-                    {detail.behavior === 'Smart' ? 'Smart' : 'Curated'}
+                    {collectionBehaviorLabel(detail.behavior)}
                   </Badge>
                 )}
               </Group>

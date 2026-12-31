@@ -6,8 +6,8 @@ library, wherever the person plays. Choose collections as game sources,
 display them as shelves, or use them for both purposes. Start with [Your first library](first-library.md) for a
 complete walkthrough.
 
-A [Smart collection](collection-workspace.md#choose-automatic-updates) updates
-its membership automatically. Confirm automatic updates when adding a Smart
+A [Dynamic collection](collection-workspace.md#choose-automatic-updates) updates
+its membership automatically. Confirm automatic updates when adding a Dynamic
 shelf. Shelves and Home can change immediately for games people already have
 access to. If the collection also supplies or filters games, review the draft
 and publish to change access. While a required refresh is pending, the last
@@ -59,7 +59,7 @@ filters intact. Use **Refresh games** if the results change again.
 
 ## Manage sources
 
-Use **Sources** to combine Curated and Smart collections. Edit their games
+Use **Sources** to combine Curated and Dynamic collections. Edit their games
 and rules in Collections. Each card shows how many games qualify under the
 current settings. A game can count toward multiple collections and still
 appear only once in the library. Open a collection by name to see its shared
@@ -117,7 +117,7 @@ collection**. Filter by system, genre or local files. **Add all … matching**
 starts a collection with **Keep updated** selected. Select a highlighted
 game to skip it. You can combine multiple filters in one collection.
 
-- **New collection** suggests a name from the filters. Choose **Smart** for
+- **New collection** suggests a name from the filters. Choose **Dynamic** for
   automatic additions and removals, or **Curated** to review future changes.
   The collection uses the full catalog. A game hidden here by an audience
   limit or a local exclusion can still belong to it.
@@ -134,6 +134,20 @@ game to skip it. You can combine multiple filters in one collection.
   is interrupted, check **Sources** before starting another collection.
 
 ## Add games to a draft
+
+From a game in Catalog or on a title page, an Admin can choose
+[**Add to…**](collection-workspace.md#add-one-game-from-catalog),
+select **Libraries** and search by name. Choose **Handpick for Draft**
+to save that game locally. **Keep as a handpick** retains a game supplied
+by another source even if that source later drops it. **Restore and add**
+clears a saved skip or exclusion for this game and saves the handpick
+in one step.
+
+Review the result before saving. A rating limit or missing release can
+keep a handpick hidden. Saving leaves tracking, collection membership,
+shelf placement and Live access unchanged. Libraries following this
+library's Live rules can also have pending changes. Review each affected
+draft before publishing.
 
 Under **Sources → Only in this library**, choose **Add individual games**
 for one-time additions. Save edits to sources or limits first.
@@ -185,7 +199,7 @@ lets you restore exceptions, including after you stop following a filter.
 Review the changes before saving. Publish separately to update Live.
 
 **Advanced setup → Add games** keeps the earlier filter editor available
-for compatible libraries. Use a Smart collection to share a rule across
+for compatible libraries. Use a Dynamic collection to share a rule across
 libraries. Each library applies its own limits.
 
 ## Combine collections

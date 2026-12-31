@@ -24,10 +24,12 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { GameCover } from '../../components/GameCover';
+import { collectionBehaviorLabel } from '../Collections/collectionBehavior';
+import { AddTo } from './AddTo';
 import { hasDifferences, SourceReview } from './InlineSource';
 import classes from './LibraryPicks.module.css';
-import { exclusionReasons } from './libraryEvaluation';
 import { ruleLabel } from './SelectionRules';
+import { labels } from './selectionLabels';
 import { type LibraryPicksState, pickLimit, previewSelection } from './useLibraryPicks';
 
 const choiceLabel: Record<string, string> = {
@@ -41,23 +43,6 @@ const choiceLabel: Record<string, string> = {
   RemovePick: 'Remove pick',
 };
 
-export const labels: Record<string, string> = {
-  ...exclusionReasons,
-  OnShelf: 'Will appear on shelf',
-  LeavingShelf: 'Will leave shelf',
-  UnchangedShelf: 'Already on shelf',
-  OutsideLive: 'Hidden from this shelf',
-  NewlyIncluded: 'New in draft',
-  AlreadyIncluded: 'Already in draft',
-  ContentRating: 'Above rating limit',
-  UnknownRatingNeedsReview: 'Unrated · needs review',
-  UnknownRatingHidden: 'Unrated · hidden',
-  Untracked: 'Not tracked',
-  MissingRom: 'No eligible local files',
-  NoLinkedRelease: 'No linked release',
-  NotInIncludeList: 'Outside handpicked games',
-};
-
 function summary(
   browser: LibraryPicksState,
   addCount = browser.addCount,
@@ -66,7 +51,7 @@ function summary(
   if (browser.source && addCount !== undefined)
     return browser.localAddCount
       ? `${addCount.toLocaleString()} in filters · ${browser.localAddCount.toLocaleString()} local`
-      : `${addCount.toLocaleString()} selected · ${browser.reuse ? 'Compare' : browser.source.behavior}`;
+      : `${addCount.toLocaleString()} selected · ${browser.reuse ? 'Compare' : collectionBehaviorLabel(browser.source.behavior)}`;
   if (browser.choices.size) {
     const count = browser.choices.size + browser.pins.length + browser.changes.length;
     return count === 1 ? '1 change' : `${count.toLocaleString()} changes`;
@@ -919,7 +904,7 @@ function Review({
                 ? 'Link collection'
                 : 'Create and link'
               : activating
-                ? 'Enable Smart'
+                ? 'Enable Dynamic'
                 : holding
                   ? 'Save as Curated'
                   : collection
@@ -949,6 +934,14 @@ export function ChangeTray({
   const [skipPage, setSkipPage] = useState(0);
   const start = Math.min(Math.max(0, Math.ceil(exceptions.length / 8) - 1), skipPage) * 8;
   const covers = browser.bulk ? browser.games.filter(browser.staged) : changes;
+  const single =
+    browser.collection &&
+    !browser.managing &&
+    !browser.bulk &&
+    changes.length === 1 &&
+    browser.selection?.add.length === 1
+      ? changes[0]
+      : undefined;
   const close = () => {
     if (save.isPending) return;
     if (browser.behavior) browser.reset();
@@ -1056,21 +1049,43 @@ export function ChangeTray({
           )}
         </Group>
       </div>
-      <Modal
-        opened={review}
-        onClose={close}
-        title={`${browser.source ? 'Review collection' : browser.behavior ? `Switch to ${browser.behavior}` : browser.managing ? 'Review changes' : 'Review picks'} · ${libraryName}`}
-        size="lg"
-        centered
-      >
-        {review && (
-          <Review
-            browser={browser}
-            close={close}
-            editRules={editRules}
+      {single && browser.selection ? (
+        review && (
+          <AddTo
+            game={{
+              id: single.id,
+              name: single.name,
+              systemKey: single.system.compactLabel || single.system.name,
+              coverUrl: single.coverUrl,
+              releaseDate: single.releaseDate,
+            }}
+            preset={{
+              id: browser.selection.targetId,
+              target: 'Collection',
+              name: libraryName,
+              detail: '',
+            }}
+            onClose={close}
+            onSaved={browser.completeSinglePick}
           />
-        )}
-      </Modal>
+        )
+      ) : (
+        <Modal
+          opened={review}
+          onClose={close}
+          title={`${browser.source ? 'Review collection' : browser.behavior ? `Switch to ${collectionBehaviorLabel(browser.behavior)}` : browser.managing ? 'Review changes' : 'Review picks'} · ${libraryName}`}
+          size="lg"
+          centered
+        >
+          {review && (
+            <Review
+              browser={browser}
+              close={close}
+              editRules={editRules}
+            />
+          )}
+        </Modal>
+      )}
       <Modal
         opened={showExcept}
         title="Skipped games"

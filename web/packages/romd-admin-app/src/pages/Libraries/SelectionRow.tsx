@@ -15,8 +15,8 @@ import { titleSectionPath } from '../../components/Title/titleSections';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { rememberCatalogPosition } from '../Catalog/catalogNavigation';
 import { GameExplanation } from './GameExplanation';
-import { labels } from './GameSelectionReview';
 import classes from './SelectionWorkspace.module.css';
+import { labels } from './selectionLabels';
 import { type LibraryPicksState, pickLimit } from './useLibraryPicks';
 
 function status(game: LibraryPickGame, browser: LibraryPicksState) {

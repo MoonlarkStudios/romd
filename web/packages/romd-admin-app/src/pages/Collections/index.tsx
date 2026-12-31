@@ -21,6 +21,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { CollectionFormModal } from './CollectionFormModal';
 import { collectionRole } from './CollectionImpact';
 import classes from './Collections.module.css';
+import { collectionBehaviorLabel } from './collectionBehavior';
 import { collectionDirectory, collectionTab } from './collectionNavigation';
 
 export function Collections() {
@@ -245,7 +246,7 @@ export function Collections() {
                           size="xs"
                           variant="light"
                         >
-                          {collection.behavior === 'Smart' ? 'Smart' : 'Curated'}
+                          {collectionBehaviorLabel(collection.behavior)}
                         </Badge>
                       )}
                       {collection.isSystem && (

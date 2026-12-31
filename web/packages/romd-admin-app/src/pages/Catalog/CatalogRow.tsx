@@ -6,6 +6,7 @@ import { ArtworkFrame } from '../../components/ArtworkFrame';
 import { artworkRoleLabel, artworkRoles } from '../../components/artworkPresentation';
 import { titleSectionPath } from '../../components/Title/titleSections';
 import type { useInspectorSelection } from '../../components/Workspace/useInspectorSelection';
+import type { AddToGame } from '../Libraries/AddTo';
 import classes from './Catalog.module.css';
 import { CatalogEnrichmentStatus } from './CatalogEnrichmentStatus';
 import { catalogInspectorId } from './CatalogInspector';
@@ -19,6 +20,7 @@ export type CatalogPreview = Pick<
 export interface CatalogRowProps {
   title: CatalogTitle | LibraryPreviewTitle;
   selectionDisabled?: boolean;
+  onAddTo?: (title: AddToGame) => void;
   selectable?: boolean;
   selected?: boolean;
   onToggleSelected?: (id: string) => void;
@@ -105,6 +107,7 @@ export const CatalogRow = memo(function CatalogRow({
   selected = false,
   selectionDisabled = false,
   onToggleSelected,
+  onAddTo,
   showPreview = false,
   previewed = false,
   systemName = 'systemKey' in title ? title.systemKey : title.platformName,
@@ -225,7 +228,19 @@ export const CatalogRow = memo(function CatalogRow({
           </td>
           {selectable && (
             <td className={classes.actions}>
-              <CatalogTrackingAction title={title} />
+              <CatalogTrackingAction
+                title={title}
+                onAddTo={
+                  onAddTo
+                    ? (trigger) =>
+                        onAddTo({
+                          trigger,
+                          ...title,
+                          systemLabel: systemName,
+                        })
+                    : undefined
+                }
+              />
             </td>
           )}
         </>

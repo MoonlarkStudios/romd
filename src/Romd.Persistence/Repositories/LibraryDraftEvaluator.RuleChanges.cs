@@ -52,7 +52,10 @@ public sealed partial class LibraryDraftEvaluator
         var picked = destination.Picked;
         var blocked = destination.Blocked;
         var automatic = destination.Automatic.ToHashSet();
-        if (input.Add.Intersect(picked).Any() || input.Add.Intersect(blocked).Any() ||
+        // A title can have both a rule skip and a library exclusion. Check both independently.
+        if (input.Add.Intersect(picked).Any() || input.Add.Any(automatic.Contains) ||
+            input.Add.Except(input.Restore).Any(prior.Skipped.Contains) ||
+            input.Add.Except(input.ClearExclusion).Intersect(destination.Excluded).Any() ||
             input.Remove.Except(picked).Any() || input.Skip.Except(automatic).Any() ||
             input.Pin.Except(automatic).Any() || input.Restore.Except(prior.Skipped).Any() ||
             input.Release.Except(picked).Any() || input.Release.Intersect(automatic).Any() ||

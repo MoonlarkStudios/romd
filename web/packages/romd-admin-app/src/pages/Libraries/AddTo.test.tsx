@@ -1,0 +1,515 @@
+import { MantineProvider } from '@mantine/core';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { render } from '../../test/utils/render';
+import { finalPage } from '../../test/workspacePages';
+import { Catalog } from '../Catalog';
+import { AddTo } from './AddTo';
+import { LibraryPicks } from './LibraryPicks';
+
+const api = vi.hoisted(() => ({
+  listCollections: vi.fn(),
+  listLibraries: vi.fn(),
+  listCollectionPicks: vi.fn(),
+  listLibraryPicks: vi.fn(),
+  previewGameSelection: vi.fn(),
+  applyGameSelection: vi.fn(),
+  listCatalogTitles: vi.fn(),
+  getCatalogStats: vi.fn(),
+  listAdminSystems: vi.fn(),
+  replaceTitleTracking: vi.fn(),
+}));
+const permissions = vi.hoisted(() => ({
+  canManageUsers: true,
+  canManageTitles: true,
+  hasRole: () => true,
+}));
+vi.mock('../../hooks/usePermissions', () => ({
+  usePermissions: () => permissions,
+}));
+vi.mock('../../hooks/api/useManagedSystems', () => ({
+  useManagedSystems: () => ({
+    data: [],
+  }),
+}));
+vi.mock('@romd/admin-api-client', async () => ({
+  ...(await vi.importActual('@romd/admin-api-client')),
+  ...api,
+}));
+
+const game = {
+  name: 'Midnight Racer',
+  id: 'racer',
+  systemKey: 'snes',
+  isTracked: false,
+};
+const night = {
+  id: 'night',
+  name: 'Family Night',
+  behavior: 'Curated',
+  itemCount: 5,
+};
+const draft = {
+  id: 'family',
+  name: 'Family',
+  configurationState: 'Valid',
+  publishedGameCount: 48,
+};
+const audience = {
+  name: 'Family',
+  id: 'family',
+  isSource: true,
+  isShelf: true,
+  shelfAdditions: 1,
+  draftGains: 0,
+  draftLosses: 0,
+  gainsVsLive: 0,
+  lossesVsLive: 0,
+  outcomes: [
+    {
+      reason: 'AlreadyIncluded',
+      count: 1,
+    },
+  ],
+};
+function picks(
+  flags: Partial<{
+    isSkipped: boolean;
+    isAutomatic: boolean;
+    isPicked: boolean;
+    isExcluded: boolean;
+  }> = {},
+  behavior = 'Curated',
+) {
+  return {
+    data: {
+      revision: 'membership',
+      name: night.name,
+      collectionBehavior: behavior,
+      matchCount: 1,
+      availableCount: 1,
+      rules: [],
+      pickedCount: 5,
+      titles: finalPage([
+        {
+          ...game,
+          system: {
+            name: 'SNES',
+            compactLabel: 'SNES',
+          },
+          ...flags,
+        },
+      ]),
+    },
+  };
+}
+function preview(key = 'approved') {
+  return {
+    data: {
+      reviewKey: key,
+      addCount: 1,
+      items: finalPage([
+        {
+          ...game,
+          system: {
+            key: 'snes',
+            name: 'Super Nintendo',
+            compactLabel: 'SNES',
+          },
+        },
+      ]),
+      audiences: [
+        audience,
+      ],
+    },
+  };
+}
+function open() {
+  const close = vi.fn();
+  render(
+    <MantineProvider env="test">
+      <AddTo
+        game={game}
+        onClose={close}
+      />
+    </MantineProvider>,
+  );
+  return close;
+}
+function button(name: RegExp | string) {
+  return screen.getByRole('button', {
+    name,
+  });
+}
+beforeEach(() => {
+  vi.resetAllMocks();
+  localStorage.clear();
+  permissions.canManageUsers = true;
+  api.listAdminSystems.mockResolvedValue({
+    data: finalPage([]),
+  });
+  api.listCatalogTitles.mockResolvedValue({
+    data: finalPage([
+      game,
+    ]),
+  });
+  api.getCatalogStats.mockResolvedValue({
+    data: {
+      totalCount: 1,
+    },
+  });
+  api.listCollections.mockResolvedValue({
+    data: finalPage([
+      night,
+      {
+        id: 'system',
+        name: 'All systems',
+        isSystem: true,
+      },
+    ]),
+  });
+  api.listLibraries.mockResolvedValue({
+    data: finalPage([
+      draft,
+    ]),
+  });
+  api.listCollectionPicks.mockResolvedValue(picks());
+  api.listLibraryPicks.mockResolvedValue({
+    data: {
+      ...picks().data,
+      name: 'Family',
+    },
+  });
+  api.previewGameSelection.mockResolvedValue(preview());
+  api.applyGameSelection.mockResolvedValue({
+    data: {
+      pickedCount: 6,
+    },
+  });
+});
+
+it.each([
+  'list',
+  'grid',
+])('adds one untracked game from Catalog %s without changing tracking selection', async (view) => {
+  localStorage.setItem('romd-catalog-view', JSON.stringify(view));
+  render(
+    <MantineProvider env="test">
+      <Catalog />
+    </MantineProvider>,
+    {
+      routerOptions: {
+        initialEntries: [
+          '/catalog?view=all',
+        ],
+      },
+    },
+  );
+  const checkbox = await screen.findByLabelText('Select Midnight Racer');
+  fireEvent.click(checkbox);
+  fireEvent.click(button('Actions for Midnight Racer'));
+  fireEvent.click(await screen.findByText('Add to…'));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(await dialog.findByText('Family Night')).toBeVisible();
+  expect(button(/All systems/)).toBeDisabled();
+  expect(api.listLibraryPicks).not.toHaveBeenCalled();
+  expect(api.listCollectionPicks).not.toHaveBeenCalled();
+  expect(api.listLibraries.mock.calls[0][0].query).toMatchObject({
+    setupOnly: true,
+    limit: 6,
+  });
+  fireEvent.click(button(/Family Night/));
+  expect(await dialog.findByText('Appears on the shelf now')).toBeVisible();
+  expect(dialog.getByText('Already in draft')).toBeVisible();
+  fireEvent.click(button('Add game'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(checkbox).toBeChecked();
+  expect(button('Actions for Midnight Racer')).toHaveFocus();
+  expect(api.replaceTitleTracking).not.toHaveBeenCalled();
+  expect(api.listCollectionPicks.mock.calls[0][0].query).toEqual({
+    scope: 'Inspect',
+    titleId: 'racer',
+    limit: 1,
+  });
+  expect(api.applyGameSelection).toHaveBeenCalledTimes(1);
+  expect(api.applyGameSelection.mock.calls[0][0].body).toEqual({
+    selection: api.previewGameSelection.mock.calls[0][0].body.selection,
+    reviewKey: 'approved',
+  });
+});
+
+it('paginates collections, searches both kinds and can cancel without writing', async () => {
+  api.listCollections.mockResolvedValueOnce({
+    data: finalPage({
+      items: [
+        night,
+      ],
+      nextCursor: 'more',
+    }),
+  });
+  const close = open();
+  fireEvent.click(await screen.findByText('More collections'));
+  await waitFor(() => expect(api.listCollections.mock.calls[1][0].query.cursor).toBe('more'));
+  fireEvent.change(screen.getByLabelText('Search collections and libraries'), {
+    target: {
+      value: 'Night',
+    },
+  });
+  await waitFor(() => expect(api.listLibraries.mock.calls.at(-1)?.[0].query.query).toBe('Night'));
+  expect(api.listCollections.mock.calls.at(-1)?.[0].query.cursor).toBeUndefined();
+  fireEvent.click(await screen.findByText('Family Night'));
+  await screen.findByText('Add game');
+  fireEvent.click(button('Change destination'));
+  expect(screen.getByLabelText('Search collections and libraries')).toHaveValue('Night');
+  fireEvent.click(button('Cancel'));
+  expect(close).toHaveBeenCalled();
+  expect(api.applyGameSelection).not.toHaveBeenCalled();
+});
+
+it('pins a Dynamic match and requires fresh inspection after a stale review', async () => {
+  api.listCollectionPicks.mockResolvedValue(
+    picks(
+      {
+        isAutomatic: true,
+        isPicked: true,
+      },
+      'Smart',
+    ),
+  );
+  api.applyGameSelection.mockResolvedValueOnce({
+    error: {
+      detail: 'Changed',
+    },
+    response: {
+      status: 409,
+    },
+  });
+  open();
+  fireEvent.click(await screen.findByText('Family Night'));
+  await screen.findByText('Dynamic');
+  fireEvent.click(button('Pin to keep'));
+  await screen.findByText('Review required');
+  expect(api.applyGameSelection.mock.calls[0][0].body.selection).toMatchObject({
+    add: [],
+    rules: {
+      pin: [
+        'racer',
+      ],
+      skip: [],
+    },
+  });
+  api.listCollectionPicks.mockResolvedValue(
+    picks(
+      {
+        isPicked: true,
+      },
+      'Smart',
+    ),
+  );
+  fireEvent.click(button('Review again'));
+  await screen.findByText('Already handpicked');
+  expect(screen.queryByText('Pin to keep')).toBeNull();
+  expect(api.applyGameSelection).toHaveBeenCalledTimes(1);
+  expect(api.previewGameSelection).toHaveBeenCalledTimes(1);
+});
+
+it('ignores delayed review after switching to an excluded library handpick and shows rating impact', async () => {
+  let finish: (value: ReturnType<typeof preview>) => void = () => {};
+  api.previewGameSelection
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue({
+      data: {
+        ...preview('library').data,
+        audiences: [
+          {
+            ...audience,
+            isShelf: false,
+            outcomes: [
+              {
+                reason: 'ContentRating',
+                count: 1,
+              },
+            ],
+          },
+        ],
+      },
+    });
+  api.listLibraryPicks.mockResolvedValue({
+    data: {
+      ...picks({
+        isExcluded: true,
+        isSkipped: true,
+      }).data,
+      name: 'Family',
+    },
+  });
+  const close = open();
+  fireEvent.click(await screen.findByText('Family Night'));
+  await waitFor(() => expect(api.previewGameSelection).toHaveBeenCalledTimes(1));
+  fireEvent.click(button('Change destination'));
+  fireEvent.click(button(/FamilyLibrary|Family Library/));
+  await screen.findByText(/Hidden in draft · Above rating limit/);
+  finish(preview('stale'));
+  fireEvent.click(button('Restore and add'));
+  await waitFor(() => expect(close).toHaveBeenCalled());
+  expect(api.applyGameSelection.mock.calls[0][0].body).toMatchObject({
+    reviewKey: 'library',
+    selection: {
+      target: 'Library',
+      targetId: 'family',
+      add: [
+        'racer',
+      ],
+      rules: {
+        restore: [
+          'racer',
+        ],
+        clearExclusion: [
+          'racer',
+        ],
+      },
+    },
+  });
+});
+
+it('does not blindly replay an unacknowledged save', async () => {
+  api.applyGameSelection.mockRejectedValueOnce(new Error('Disconnected'));
+  api.listCollectionPicks
+    .mockResolvedValueOnce(
+      picks({
+        isSkipped: true,
+      }),
+    )
+    .mockResolvedValue(
+      picks({
+        isPicked: true,
+      }),
+    );
+  open();
+  fireEvent.click(await screen.findByText('Family Night'));
+  fireEvent.click(await screen.findByText('Restore and add'));
+  fireEvent.click(await screen.findByText('Review again'));
+  await screen.findByText('Already handpicked');
+  expect(api.applyGameSelection.mock.calls[0][0].body.selection).toMatchObject({
+    add: [
+      'racer',
+    ],
+    rules: {
+      restore: [
+        'racer',
+      ],
+    },
+  });
+  expect(api.applyGameSelection).toHaveBeenCalledTimes(1);
+});
+
+it('reviews one addition inside Collections without requesting a destination list', async () => {
+  render(
+    <MantineProvider env="test">
+      <LibraryPicks
+        libraryId="night"
+        collection
+      />
+    </MantineProvider>,
+  );
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: /Add Midnight Racer/,
+    }),
+  );
+  fireEvent.click(button('Review changes'));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(await dialog.findByText('Family Night')).toBeVisible();
+  expect(api.listCollections).not.toHaveBeenCalled();
+  expect(api.listLibraries).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByText('Add game'));
+  await waitFor(() => expect(api.applyGameSelection).toHaveBeenCalledTimes(1));
+});
+
+it('clears the staged pick and expired cursor after a lost response on page two', async () => {
+  const first = picks();
+  api.listCollectionPicks.mockImplementation(async ({ query }) => {
+    if (query.scope === 'Inspect')
+      return picks({
+        isPicked: api.applyGameSelection.mock.calls.length > 0,
+      });
+    if (query.cursor) return picks();
+    return {
+      data: {
+        ...first.data,
+        matchCount: 25,
+        titles: {
+          ...first.data.titles,
+          hasNextPage: true,
+          nextCursor: 'second',
+          items: [
+            {
+              ...first.data.titles.items[0],
+              id: 'first',
+              name: 'First game',
+            },
+          ],
+        },
+      },
+    };
+  });
+  api.applyGameSelection.mockRejectedValueOnce(new Error('Disconnected'));
+  render(
+    <MantineProvider env="test">
+      <LibraryPicks
+        libraryId="night"
+        collection
+      />
+    </MantineProvider>,
+  );
+  await screen.findByRole('button', {
+    name: /Add First game/,
+  });
+  const buttons = screen.getAllByRole('button', {
+    name: 'Next page',
+  });
+  fireEvent.click(buttons[0]);
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: /Add Midnight Racer/,
+    }),
+  );
+  fireEvent.click(button('Review changes'));
+  fireEvent.click(await screen.findByText('Add game'));
+  fireEvent.click(await screen.findByText('Review again'));
+  await screen.findByText('Already handpicked');
+  fireEvent.click(button('Done'));
+  await screen.findByRole('button', {
+    name: /Add First game/,
+  });
+  expect(screen.queryByText('Review changes')).toBeNull();
+  expect(api.applyGameSelection).toHaveBeenCalledTimes(1);
+});
+
+it('reports the actual audience blocking a review and offers no save', async () => {
+  api.previewGameSelection.mockResolvedValue({
+    error: {
+      detail: 'Repair the settings for Family before saving.',
+    },
+    response: {
+      status: 409,
+    },
+  });
+  open();
+  fireEvent.click(await screen.findByText('Family Night'));
+  await screen.findByText('Repair the settings for Family before saving.');
+  expect(screen.queryByText('Add game')).toBeNull();
+});
+
+it('keeps audience and destination reads out of non-admin sessions', () => {
+  permissions.canManageUsers = false;
+  open();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(api.listLibraries).not.toHaveBeenCalled();
+  expect(api.listCollections).not.toHaveBeenCalled();
+});

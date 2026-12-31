@@ -35,7 +35,7 @@ public sealed partial class LibraryDraftEvaluator
         if (draft)
         {
             if (!await SmartCollectionState.ReadyAsync(context, libraryId, false, ct))
-                return Error.Conflict("Libraries.SmartRefreshPending", "Draft is waiting for a Smart collection to refresh. Check its Selection before publishing.");
+                return Error.Conflict("Libraries.SmartRefreshPending", "Draft is waiting for a Dynamic collection to refresh. Check its Selection before publishing.");
             var config = library.Configuration;
             source = await LibrarySourcePlan.ResolveAsync(context, libraryId, config, ct);
             if (source is null)

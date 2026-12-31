@@ -13,6 +13,7 @@ import {
 import type { LibrarySourcePreview } from '@romd/admin-api-client';
 import { useCollections } from '../../hooks/api/useCollectionManagement';
 import { useLibrarySetup } from '../../hooks/api/useLibraryManagement';
+import { collectionBehaviorLabel } from '../Collections/collectionBehavior';
 import type { LibraryPicksState } from './useLibraryPicks';
 
 function ExistingSource({ browser, libraryId }: { browser: LibraryPicksState; libraryId: string }) {
@@ -55,7 +56,7 @@ function ExistingSource({ browser, libraryId }: { browser: LibraryPicksState; li
         value: c.id,
         label: [
           c.name,
-          c.isSystem ? 'System' : (c.behavior ?? 'Curated'),
+          c.isSystem ? 'System' : collectionBehaviorLabel(c.behavior),
           (c.itemCount ?? 0).toLocaleString(),
           inUse.has(c.id) && 'Already in use',
         ]
@@ -112,7 +113,10 @@ export function InlineSource({ browser }: { browser: LibraryPicksState }) {
             onChange={(v) => browser.setSourceBehavior(v === 'Smart' ? 'Smart' : 'Curated')}
             disabled={disabled}
             data={[
-              'Smart',
+              {
+                value: 'Smart',
+                label: 'Dynamic',
+              },
               'Curated',
             ]}
           />
@@ -138,9 +142,9 @@ export function InlineSource({ browser }: { browser: LibraryPicksState }) {
           c="dimmed"
         >
           {reuse
-            ? `Compare this collection with your ${source.behavior} selection before linking. The existing collection stays as it is.`
+            ? `Compare this collection with your ${collectionBehaviorLabel(source.behavior)} selection before linking. The existing collection stays as it is.`
             : source.behavior === 'Smart'
-              ? 'Smart adds and removes matches automatically. Skips stay out.'
+              ? 'Dynamic adds and removes matches automatically. Skips stay out.'
               : 'Curated starts with these matches. Future changes wait for your review.'}{' '}
           Individual picks and library limits stay here.
         </Text>
@@ -194,7 +198,7 @@ export function SourceReview({
           variant="light"
           color={source.behavior === 'Smart' ? 'teal' : 'blue'}
         >
-          {source.behavior}
+          {collectionBehaviorLabel(source.behavior)}
         </Badge>
       </Group>
       <Text size="sm">
@@ -252,7 +256,7 @@ export function SourceReview({
                 {source.sameFilters ? 'Same filters' : 'Different filters'} ·{' '}
                 {source.sameBehavior
                   ? 'Same behavior'
-                  : `${source.behavior} here, ${browser.source?.behavior} requested`}
+                  : `${collectionBehaviorLabel(source.behavior)} here, ${collectionBehaviorLabel(browser.source?.behavior)} requested`}
               </Text>
             </>
           ) : (

@@ -285,7 +285,7 @@ export function CollectionRuleEditor({
             variant="light"
             color="teal"
           >
-            {browser.smart ? 'Smart' : 'Curated'}
+            {browser.smart ? 'Dynamic' : 'Curated'}
           </Badge>
           <Text
             fw={600}
@@ -526,7 +526,7 @@ export function CollectionRuleEditor({
         {proposed.length > 32 && <Alert color="orange">Keep up to 32 rules.</Alert>}
         {!browser.smart && proposed.length > 0 && (
           <Checkbox
-            label="Make this a Smart collection"
+            label="Make this a Dynamic collection"
             checked={activate}
             description={
               activate
@@ -539,7 +539,7 @@ export function CollectionRuleEditor({
         {!proposed.length && (
           <Alert color="orange">
             {freeze
-              ? 'Smart collections need a rule. Switch to Curated and keep every current game as a handpick, in the same order. Your saved skips stay.'
+              ? 'Dynamic collections need a rule. Switch to Curated and keep every current game as a handpick, in the same order. Your saved skips stay.'
               : 'No rules will remain. Handpicks and saved exceptions stay. Pin any departing games you want to keep in review.'}
           </Alert>
         )}

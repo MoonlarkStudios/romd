@@ -6,8 +6,9 @@ import {
   IconArrowsMoveVertical,
   IconArrowsSplit,
   IconDotsVertical,
+  IconPlus,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { TitleConflictError } from '../../hooks/api/titleConflict';
 import { useMergeTitles, useMoveGame } from '../../hooks/api/useTitleActions';
@@ -17,6 +18,7 @@ import type {
 } from '../../hooks/api/useTitleDetail';
 import { useTitleDetail } from '../../hooks/api/useTitleDetail';
 import { usePermissions } from '../../hooks/usePermissions';
+import { AddTo } from '../../pages/Libraries/AddTo';
 import { TitleSearchSelect } from '../TitleSearchSelect';
 import { DatTitleGroupingForm } from './DatTitleGroupingForm';
 import { TitleLookupNamesForm } from './TitleLookupNamesForm';
@@ -27,7 +29,9 @@ interface TitleActionMenuProps {
 }
 
 export function TitleActionMenu({ title, titleId }: TitleActionMenuProps) {
-  const { canManageTitles } = usePermissions();
+  const { canManageTitles, canManageUsers } = usePermissions();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [adding, addTo] = useDisclosure(false);
   const [mergeOpened, mergeDisclosure] = useDisclosure(false);
   const [moveOpened, moveDisclosure] = useDisclosure(false);
   const [groupOpened, groupDisclosure] = useDisclosure(false);
@@ -51,6 +55,7 @@ export function TitleActionMenu({ title, titleId }: TitleActionMenuProps) {
             variant="subtle"
             color="gray"
             size="lg"
+            ref={trigger}
             aria-label="Title actions"
           >
             <IconDotsVertical size={18} />
@@ -58,6 +63,14 @@ export function TitleActionMenu({ title, titleId }: TitleActionMenuProps) {
         </Menu.Target>
         <Menu.Dropdown>
           <Menu.Label>Curation</Menu.Label>
+          {canManageUsers && (
+            <Menu.Item
+              leftSection={<IconPlus size={15} />}
+              onClick={addTo.open}
+            >
+              Add to…
+            </Menu.Item>
+          )}
           <Menu.Item onClick={lookupDisclosure.open}>Edit lookup names…</Menu.Item>
           <Menu.Item
             leftSection={<IconArrowsMoveVertical size={14} />}
@@ -78,6 +91,18 @@ export function TitleActionMenu({ title, titleId }: TitleActionMenuProps) {
         </Menu.Dropdown>
       </Menu>
 
+      {canManageUsers && adding && (
+        <AddTo
+          key={title.id}
+          game={title}
+          onClose={() => {
+            addTo.close();
+            trigger.current?.focus({
+              preventScroll: true,
+            });
+          }}
+        />
+      )}
       <Modal
         opened={mergeOpened}
         onClose={mergeDisclosure.close}

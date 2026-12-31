@@ -11,9 +11,9 @@ import { Link, useLocation } from 'react-router';
 import { GameCover } from '../../components/GameCover';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { rememberCatalogPosition } from '../Catalog/catalogNavigation';
-import { labels } from './GameSelectionReview';
 import { ruleLabel } from './SelectionRules';
 import classes from './SelectionWorkspace.module.css';
+import { labels } from './selectionLabels';
 
 type Target = {
   targetId: string;
