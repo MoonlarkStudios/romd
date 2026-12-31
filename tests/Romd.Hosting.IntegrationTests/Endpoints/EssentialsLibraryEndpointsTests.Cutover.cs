@@ -178,15 +178,18 @@ public sealed partial class EssentialsLibraryEndpointsTests
             IncludeTitleIds = [IdCoder.Encode(35)],
             ExcludeTitleIds = [IdCoder.Encode(8)]
         };
-        async Task Rebuild(string path, string name, LibraryConfiguration settings, int[] expected)
+        // Leave T68 in the valid library and return its other named games to collection rules.
+        await SaveExceptionsAsync(admin, main.Library.Id, [], [], json, shared.Select(IdCoder.Encode).ToArray());
+
+        // Only the interrupted Family policy needs repair. Apply its individual choices
+        // through the reviewed path before linking either library to the shared bundle.
+        using var repair = await admin.PatchAsJsonAsync(family.Path, new UpdateLibraryRequest(family.Library.Name,
+            local with { Bundles = [], IncludeTitleIds = [], ExcludeTitleIds = [] }), json);
+        repair.StatusCode.ShouldBe(HttpStatusCode.OK, await repair.Content.ReadAsStringAsync());
+        await SaveExceptionsAsync(admin, family.Library.Id, local.IncludeTitleIds, local.ExcludeTitleIds, json);
+
+        async Task Rebuild(string path, LibraryConfiguration settings, int[] expected)
         {
-            // First repair the local configuration, including the broken parent reference.
-            // Link the bundle against that saved revision without resending individual picks.
-            using var repair = await admin.PatchAsJsonAsync(path,
-                new UpdateLibraryRequest(name, settings with { Bundles = [], IncludeTitleIds = [] }), json);
-            repair.StatusCode.ShouldBe(HttpStatusCode.OK, await repair.Content.ReadAsStringAsync());
-            var repaired = (await repair.Content.ReadFromJsonAsync<Library>(json)).ShouldNotBeNull();
-            await SaveExceptionsAsync(admin, repaired.Id, settings.IncludeTitleIds, [], json);
             var setup = (await admin.GetFromJsonAsync<Library>($"{path}/setup", json)).ShouldNotBeNull();
             using var request = new HttpRequestMessage(HttpMethod.Put, $"{path}/setup")
             {
@@ -206,8 +209,8 @@ public sealed partial class EssentialsLibraryEndpointsTests
             draft.ShouldAllBe(t => t.IsPlayable);
         }
 
-        await Rebuild(main.Path, main.Library.Name, common, mainGames);
-        await Rebuild(family.Path, family.Library.Name, local, familyGames);
+        await Rebuild(main.Path, common, mainGames);
+        await Rebuild(family.Path, local, familyGames);
         await Run(main.Path, oldJob, "InputsChanged");
         (await ReadStateAsync(fixture, family.Id, child.User.Id)).Generation.ShouldBe(original.Generation);
         await Run(main.Path, await Queue(main.Path));

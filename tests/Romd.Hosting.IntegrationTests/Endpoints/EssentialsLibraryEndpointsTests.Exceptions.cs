@@ -26,10 +26,10 @@ namespace Romd.Hosting.IntegrationTests.Endpoints;
 public sealed partial class EssentialsLibraryEndpointsTests
 {
     private static async Task SaveExceptionsAsync(HttpClient admin, string libraryId, IReadOnlyList<string> allowed,
-        IReadOnlyList<string> excluded, JsonSerializerOptions json)
+        IReadOnlyList<string> excluded, JsonSerializerOptions json, IReadOnlyList<string>? remove = null)
     {
         var page = (await admin.GetFromJsonAsync<LibraryPickPage>($"/api/libraries/{libraryId}/picks", json)).ShouldNotBeNull();
-        var edit = new GameSelection(GameSelectionTarget.Library, libraryId, page.Revision, [], allowed, [], [],
+        var edit = new GameSelection(GameSelectionTarget.Library, libraryId, page.Revision, [], allowed, remove ?? [], [],
             new GameRuleEdit([], [], [], Exclude: excluded));
         using var response = await admin.PostAsJsonAsync(PreviewSelection, new PreviewGameSelectionRequest(edit, true), json);
         var review = (await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<GameSelectionPreview>(json)).ShouldNotBeNull();
