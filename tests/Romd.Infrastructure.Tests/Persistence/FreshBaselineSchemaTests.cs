@@ -6,6 +6,7 @@ using Romd.Domain.Hashing;
 using Romd.Domain.Jobs;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
+using Romd.Persistence.Identity;
 using Romd.Persistence.Repositories;
 using Romd.PostgreSql.TestSupport;
 using Shouldly;
@@ -178,6 +179,45 @@ public sealed class FreshBaselineSchemaTests
         system.BaseControllerArtworkHash.ShouldBeNull();
         system.ControllerArtworkOverrideHash.ShouldBeNull();
         (await db.Database.SqlQueryRaw<int>("SELECT version AS \"Value\" FROM romd.romd_schema").SingleAsync()).ShouldBe(126);
+    }
+
+    [Fact]
+    public async Task Provision_PreMembershipAccounts_PinsOnlyAssignedConnectionsAndKeepsExistingAccess()
+    {
+        await using var database = PostgreSqlTestDatabase.CreateEmpty();
+        await using var db = database.CreateContext();
+        await db.Database.GetService<IMigrator>().MigrateAsync("20261231222700_BatchCollectionMembershipChanges");
+        var library = new LibraryEntity { Name = "Family" };
+        db.Libraries.Add(library);
+        await db.SaveChangesAsync();
+        var member = RomdUser.Create("member", "member@example.com");
+        member.LibraryId = library.Id;
+        var waiting = RomdUser.Create("waiting", "waiting@example.com");
+        db.Users.AddRange(member, waiting);
+        await db.SaveChangesAsync();
+        foreach (var user in new[] { member, waiting })
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO romd."VfsConnections"
+                    ("Id", "UserId", "Name", "Format", "PasswordVerifier", "AccountStamp", "CreatedAt", "CredentialUpdatedAt")
+                VALUES ({Guid.NewGuid()}, {user.Id}, 'Existing mount', 'stored', {new byte[32]}, 'original', 0, 0)
+                """);
+        }
+
+        await database.ProvisionAsync();
+        await database.ProvisionAsync();
+
+        await using var upgraded = database.CreateContext();
+        var users = await upgraded.Users.AsNoTracking().ToDictionaryAsync(row => row.Id);
+        users[member.Id].LibraryId.ShouldBe(library.Id);
+        users[waiting.Id].LibraryId.ShouldBeNull();
+        (await upgraded.AdditionalLibraryMemberships.AnyAsync()).ShouldBeFalse();
+        var mounts = await upgraded.VfsConnections.AsNoTracking().ToDictionaryAsync(row => row.UserId);
+        mounts[member.Id].LibraryId.ShouldBe(library.Id);
+        mounts[waiting.Id].LibraryId.ShouldBeNull();
+        mounts[member.Id].AccountStamp.ShouldBe("original");
+        mounts[member.Id].RevokedAt.ShouldBeNull();
+        (await upgraded.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
     }
 
     [Fact]
