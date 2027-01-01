@@ -191,7 +191,7 @@ export function Users() {
           clearable
         />
         <Select
-          label="Consumer library"
+          label="Library"
           placeholder="All libraries"
           data={[
             {
@@ -272,7 +272,7 @@ export function Users() {
                     <Table.Th>Account</Table.Th>
                     <Table.Th>Status</Table.Th>
                     <Table.Th>Role</Table.Th>
-                    <Table.Th>Consumer library</Table.Th>
+                    <Table.Th>Libraries</Table.Th>
                     <Table.Th>Last sign-in</Table.Th>
                   </Table.Tr>
                 </Table.Thead>
@@ -310,9 +310,22 @@ export function Users() {
                       </Table.Td>
                       <Table.Td>{highestRole(user)}</Table.Td>
                       <Table.Td>
-                        {user.libraryId
-                          ? (libraryNames.get(user.libraryId) ?? 'Unavailable library')
-                          : 'No consumer access'}
+                        {user.libraryId ? (
+                          <Anchor
+                            component={Link}
+                            to={`/users/${user.id}?tab=access`}
+                            size="sm"
+                          >
+                            {[
+                              user.libraryId,
+                              ...(user.additionalLibraryIds ?? []),
+                            ]
+                              .map((id) => libraryNames.get(id) ?? 'Unavailable library')
+                              .join(', ')}
+                          </Anchor>
+                        ) : (
+                          'No consumer access'
+                        )}
                       </Table.Td>
                       <Table.Td>
                         {user.lastSignedInAt

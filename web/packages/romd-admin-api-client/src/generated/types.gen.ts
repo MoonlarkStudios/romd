@@ -246,10 +246,6 @@ export type AssignDefaultLibraryResponse = {
     updatedCount: number;
 };
 
-export type AssignLibraryRequest = {
-    libraryId: null | string;
-};
-
 export type AssignPlatform = {
     systemKey: string;
 };
@@ -449,6 +445,12 @@ export type CdStorageRecipe = {
     hunkBytes: number;
     codecs: Array<string>;
     qualifiedRid: string;
+};
+
+export type ChangeLibraryAccessRequest = {
+    action: LibraryAccessAction;
+    libraryId: string;
+    replacementLibraryId?: null | string;
 };
 
 export type ChangePasswordRequest = {
@@ -1500,6 +1502,8 @@ export type Library = {
     createdAt: string;
     updatedAt?: null | string;
 };
+
+export type LibraryAccessAction = 'Add' | 'Remove' | 'SetStarting';
 
 export type LibraryAccountAccess = {
     state: string;
@@ -3533,6 +3537,21 @@ export type User = {
     requiresActivation?: boolean;
     lastSignedInAt?: null | string;
     assignmentRevision?: null | string;
+    additionalLibraryIds?: null | Array<string>;
+};
+
+export type UserLibraryAccess = {
+    userId: string;
+    email: string;
+    memberships: Array<UserLibraryMembership>;
+    revision: string;
+};
+
+export type UserLibraryMembership = {
+    libraryId: string;
+    name: string;
+    isStarting: boolean;
+    state: string;
 };
 
 export type WedgedReplaceDatJob = {
@@ -3907,8 +3926,39 @@ export type AssignUserRoleResponses = {
 
 export type AssignUserRoleResponse = AssignUserRoleResponses[keyof AssignUserRoleResponses];
 
-export type AssignUserLibraryData = {
-    body: AssignLibraryRequest;
+export type GetUserLibraryAccessData = {
+    body?: never;
+    path: {
+        userId: string;
+    };
+    query?: never;
+    url: '/api/users/{userId}/library-access';
+};
+
+export type GetUserLibraryAccessErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type GetUserLibraryAccessError = GetUserLibraryAccessErrors[keyof GetUserLibraryAccessErrors];
+
+export type GetUserLibraryAccessResponses = {
+    /**
+     * OK
+     */
+    200: UserLibraryAccess;
+};
+
+export type GetUserLibraryAccessResponse = GetUserLibraryAccessResponses[keyof GetUserLibraryAccessResponses];
+
+export type ChangeLibraryAccessData = {
+    body: ChangeLibraryAccessRequest;
     headers: {
         /**
          * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
@@ -3919,10 +3969,10 @@ export type AssignUserLibraryData = {
         userId: string;
     };
     query?: never;
-    url: '/api/users/{userId}/library';
+    url: '/api/users/{userId}/library-access';
 };
 
-export type AssignUserLibraryErrors = {
+export type ChangeLibraryAccessErrors = {
     /**
      * Bad Request
      */
@@ -3945,16 +3995,16 @@ export type AssignUserLibraryErrors = {
     428: ProblemDetails;
 };
 
-export type AssignUserLibraryError = AssignUserLibraryErrors[keyof AssignUserLibraryErrors];
+export type ChangeLibraryAccessError = ChangeLibraryAccessErrors[keyof ChangeLibraryAccessErrors];
 
-export type AssignUserLibraryResponses = {
+export type ChangeLibraryAccessResponses = {
     /**
      * OK
      */
-    200: User;
+    200: UserLibraryAccess;
 };
 
-export type AssignUserLibraryResponse = AssignUserLibraryResponses[keyof AssignUserLibraryResponses];
+export type ChangeLibraryAccessResponse = ChangeLibraryAccessResponses[keyof ChangeLibraryAccessResponses];
 
 export type AssignDefaultLibraryToUsersData = {
     body: AssignDefaultLibraryRequest;
@@ -3992,6 +4042,7 @@ export type GetLibraryAccountAccessData = {
     };
     query?: {
         titleId?: string;
+        libraryId?: string;
     };
     url: '/api/users/{userId}/library/access';
 };

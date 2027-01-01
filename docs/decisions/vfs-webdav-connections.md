@@ -149,8 +149,10 @@ server access is revoked. A partial mount cache is not an offline game install.
   security change, and the setup screen says so.
 - **Live authorization.** Every metadata request and every new content request
   is authenticated and authorized against current account and library access.
-  A credential identifies the user and connection; it does not freeze the
-  library permissions from registration time. No hash route exposes CAS
+  A credential identifies the user, connection and library. Creation pins
+  the current starting library. A starting-library change leaves existing
+  pins in place. Losing the membership revokes its connections. The pin
+  grants no access by itself. No hash route exposes CAS
   objects around authorization.
 - **Revocation affects new requests.** An already-authorized response may
   finish, and bytes a client cached cannot be recalled. ROMD promises neither

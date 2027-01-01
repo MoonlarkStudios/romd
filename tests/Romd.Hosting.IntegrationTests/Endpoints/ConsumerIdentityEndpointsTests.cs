@@ -952,7 +952,7 @@ public sealed partial class ConsumerIdentityEndpointsTests
             await seeder.StartAsync(CancellationToken.None);
         }
 
-        private RomdDbContext CreateSetupDbContext()
+        public RomdDbContext CreateSetupDbContext()
         {
             var options = new DbContextOptionsBuilder<RomdDbContext>()
                 .UseNpgsql(_database.ConnectionString)

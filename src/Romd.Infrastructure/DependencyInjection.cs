@@ -1229,6 +1229,7 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped<IReadSnapshotTransactionFactory, EfReadSnapshotTransactionFactory>();
         services.AddScoped<IUserAdministration, UserAdministration>();
+        services.AddScoped<IUserLibraryAccessStore, UserLibraryAccessStore>();
         services.AddScoped<IAccountLifecycle, Romd.Persistence.Identity.AccountLifecycle>();
         services.AddScoped<Romd.Admin.Application.Users.Queries.GetUserDirectory.IUserDirectoryReader, Romd.Persistence.Queries.UserDirectoryReader>();
         services.AddScoped<Romd.Admin.Application.Users.Queries.GetLibraryAccountAccess.ILibraryAccountAccessReader, Romd.Persistence.Queries.LibraryAccountAccessReader>();

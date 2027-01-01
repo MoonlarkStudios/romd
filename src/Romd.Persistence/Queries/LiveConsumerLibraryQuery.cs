@@ -8,9 +8,11 @@ namespace Romd.Persistence.Queries;
 
 public sealed class LiveConsumerLibraryQuery(RomdDbContext context)
 {
-    internal async Task<LiveLibraryAssignment?> ReadAssignmentAsync(Guid userId, CancellationToken ct)
+    internal async Task<LiveLibraryAssignment?> ReadAssignmentAsync(Guid userId, CancellationToken ct, int? libraryId = null)
     {
-        var requested = context.LibrarySelection?.RequestedId;
+        if (context.LibrarySelection?.UnassignedConnection == true)
+            return null;
+        var requested = libraryId ?? context.LibrarySelection?.RequestedId;
         var accounts = requested is { } id ? context.UsersWithLibrary(id) : context.Users.AsQueryable();
         var row = await (from user in accounts.AsNoTracking()
                          where user.Id == userId && user.LibraryId != null

@@ -5,6 +5,17 @@ public sealed class ConsumerLibrarySelection
 {
     public int? RequestedId { get; private set; }
 
+    // A connection issued before the first grant must never fall through to a future default.
+    public bool UnassignedConnection { get; private set; }
+
+    public void PinConnection(int? libraryId)
+    {
+        if (libraryId is null)
+            UnassignedConnection = true;
+        else if (RequestedId != libraryId)
+            Select(libraryId.Value);
+    }
+
     public void Select(int id)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(id);

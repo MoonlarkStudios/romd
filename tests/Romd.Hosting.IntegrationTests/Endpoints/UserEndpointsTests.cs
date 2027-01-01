@@ -17,7 +17,8 @@ using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Romd.Admin.Application.Users;
 using Romd.Admin.Application.Users.Commands.AssignDefaultLibraryToUsers;
-using Romd.Admin.Application.Users.Commands.AssignUserLibrary;
+using Romd.Admin.Application.Users.Commands.ChangeLibraryAccess;
+using Romd.Admin.Application.Users.Queries.GetUserLibraryAccess;
 using Romd.Admin.Application.Users.Commands.AssignUserRole;
 using Romd.Admin.Application.Users.Commands.CreateUser;
 using Romd.Admin.Application.Users.Commands.DeleteUser;
@@ -118,23 +119,23 @@ public sealed class UserEndpointsTests
     [Theory]
     [InlineData("Update")]
     [InlineData("AssignRole")]
-    [InlineData("AssignLibrary")]
+    [InlineData("ChangeLibraryAccess")]
     public async Task UserMutation_NotFound_ReturnsContextFreeProblem404(string endpoint)
     {
         IResult result = endpoint switch
         {
-            "Update" => await InvokeWithNotFoundAsync<UpdateUserCommand>(
+            "Update" => await InvokeWithNotFoundAsync<UpdateUserCommand, ManagedUser>(
                 endpoint,
                 User.Id,
                 new UpdateUserRequest("new@example.com", null)),
-            "AssignRole" => await InvokeWithNotFoundAsync<AssignUserRoleCommand>(
+            "AssignRole" => await InvokeWithNotFoundAsync<AssignUserRoleCommand, ManagedUser>(
                 endpoint,
                 User.Id,
                 new AssignRoleRequest("Manager")),
-            _ => await InvokeWithNotFoundAsync<AssignUserLibraryCommand>(
+            _ => await InvokeWithNotFoundAsync<ChangeLibraryAccessCommand, UserLibraryAccess>(
                 endpoint,
                 User.Id,
-                new AssignLibraryRequest(null))
+                new ChangeLibraryAccessRequest(LibraryAccessAction.Add, "test"))
         };
 
         AssertNotFoundProblem(result);
@@ -165,27 +166,27 @@ public sealed class UserEndpointsTests
     }
 
     [Fact]
-    public async Task AssignLibrary_MissingIfMatch_Returns428WithoutAssignment()
+    public async Task ChangeLibraryAccess_MissingIfMatch_Returns428WithoutAssignment()
     {
-        var handler = Substitute.For<ICommandHandler<AssignUserLibraryCommand, ManagedUser>>();
-        var result = await InvokeAsync("AssignLibrary", User.Id, new AssignLibraryRequest(null), new DefaultHttpContext(),
+        var handler = Substitute.For<ICommandHandler<ChangeLibraryAccessCommand, UserLibraryAccess>>();
+        var result = await InvokeAsync("ChangeLibraryAccess", User.Id, new ChangeLibraryAccessRequest(LibraryAccessAction.Add, "test"), new DefaultHttpContext(),
             handler, CancellationToken.None);
 
         result.ShouldBeAssignableTo<IStatusCodeHttpResult>().StatusCode.ShouldBe(StatusCodes.Status428PreconditionRequired);
-        await handler.DidNotReceive().HandleAsync(Arg.Any<AssignUserLibraryCommand>(), Arg.Any<CancellationToken>());
+        await handler.DidNotReceive().HandleAsync(Arg.Any<ChangeLibraryAccessCommand>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task AssignLibrary_InvalidId_PreservesLibraryFieldKey()
+    public async Task ChangeLibraryAccess_InvalidId_PreservesLibraryFieldKey()
     {
-        var handler = Substitute.For<ICommandHandler<AssignUserLibraryCommand, ManagedUser>>();
-        handler.HandleAsync(Arg.Any<AssignUserLibraryCommand>(), Arg.Any<CancellationToken>())
+        var handler = Substitute.For<ICommandHandler<ChangeLibraryAccessCommand, UserLibraryAccess>>();
+        handler.HandleAsync(Arg.Any<ChangeLibraryAccessCommand>(), Arg.Any<CancellationToken>())
             .Returns(UserErrors.InvalidLibraryId("bad"));
 
         var result = await InvokeAsync(
-            "AssignLibrary",
+            "ChangeLibraryAccess",
             User.Id,
-            new AssignLibraryRequest("bad"),
+            new ChangeLibraryAccessRequest(LibraryAccessAction.Add, "bad"),
             AssignmentContext(),
             handler,
             CancellationToken.None);
@@ -198,16 +199,16 @@ public sealed class UserEndpointsTests
     }
 
     [Fact]
-    public async Task AssignLibrary_UnknownLibrary_Returns400KeyedByLibraryField()
+    public async Task ChangeLibraryAccess_UnknownLibrary_Returns400KeyedByLibraryField()
     {
-        var handler = Substitute.For<ICommandHandler<AssignUserLibraryCommand, ManagedUser>>();
-        handler.HandleAsync(Arg.Any<AssignUserLibraryCommand>(), Arg.Any<CancellationToken>())
+        var handler = Substitute.For<ICommandHandler<ChangeLibraryAccessCommand, UserLibraryAccess>>();
+        handler.HandleAsync(Arg.Any<ChangeLibraryAccessCommand>(), Arg.Any<CancellationToken>())
             .Returns(UserErrors.LibraryNotFound());
 
         var result = await InvokeAsync(
-            "AssignLibrary",
+            "ChangeLibraryAccess",
             User.Id,
-            new AssignLibraryRequest("unknown"),
+            new ChangeLibraryAccessRequest(LibraryAccessAction.Add, "unknown"),
             AssignmentContext(),
             handler,
             CancellationToken.None);
@@ -262,7 +263,8 @@ public sealed class UserEndpointsTests
             new("{userId}", "PUT", "UpdateUser", [200, 400, 404]),
             new("{userId}", "DELETE", "DeleteUser", [204, 404, 409]),
             new("{userId}/role", "PUT", "AssignUserRole", [200, 400, 404]),
-            new("{userId}/library", "PUT", "AssignUserLibrary", [200, 400, 404, 409, 412, 428]),
+            new("{userId}/library-access", "GET", "GetUserLibraryAccess", [200, 404]),
+            new("{userId}/library-access", "PATCH", "ChangeLibraryAccess", [200, 400, 404, 409, 412, 428]),
             new("{userId}/library/access", "GET", "GetLibraryAccountAccess", [200, 404]),
             new("assign-default-library", "POST", "AssignDefaultLibraryToUsers", [200, 400, 409])
         ];
@@ -312,20 +314,21 @@ public sealed class UserEndpointsTests
         AssertParameters("Update", typeof(Guid), typeof(UpdateUserRequest), typeof(ICommandHandler<UpdateUserCommand, ManagedUser>), typeof(CancellationToken));
         AssertParameters("Delete", typeof(Guid), typeof(ICommandHandler<DeleteUserCommand, Deleted>), typeof(CancellationToken));
         AssertParameters("AssignRole", typeof(Guid), typeof(AssignRoleRequest), typeof(ICommandHandler<AssignUserRoleCommand, ManagedUser>), typeof(CancellationToken));
-        AssertParameters("AssignLibrary", typeof(Guid), typeof(AssignLibraryRequest), typeof(HttpContext), typeof(ICommandHandler<AssignUserLibraryCommand, ManagedUser>), typeof(CancellationToken));
+        AssertParameters("GetLibraryAccess", typeof(Guid), typeof(HttpContext), typeof(IQueryHandler<GetUserLibraryAccessQuery, UserLibraryAccess>), typeof(CancellationToken));
+        AssertParameters("ChangeLibraryAccess", typeof(Guid), typeof(ChangeLibraryAccessRequest), typeof(HttpContext), typeof(ICommandHandler<ChangeLibraryAccessCommand, UserLibraryAccess>), typeof(CancellationToken));
         AssertParameters("AssignDefaultLibrary", typeof(AssignDefaultLibraryRequest), typeof(ICommandHandler<AssignDefaultLibraryToUsersCommand, int>), typeof(CancellationToken));
     }
 
-    private static async Task<IResult> InvokeWithNotFoundAsync<TCommand>(
+    private static async Task<IResult> InvokeWithNotFoundAsync<TCommand, TResult>(
         string method,
         Guid userId,
         object request)
-        where TCommand : ICommand<ManagedUser>
+        where TCommand : ICommand<TResult>
     {
-        var handler = Substitute.For<ICommandHandler<TCommand, ManagedUser>>();
+        var handler = Substitute.For<ICommandHandler<TCommand, TResult>>();
         handler.HandleAsync(Arg.Any<TCommand>(), Arg.Any<CancellationToken>())
             .Returns(UserErrors.NotFound());
-        return method == "AssignLibrary"
+        return method == "ChangeLibraryAccess"
             ? await InvokeAsync(method, userId, request, AssignmentContext(), handler, CancellationToken.None)
             : await InvokeAsync(method, userId, request, handler, CancellationToken.None);
     }
@@ -382,12 +385,13 @@ public sealed class UserEndpointsTests
         services.AddScoped(_ => Substitute.For<ICommandHandler<SetAccountSuspensionCommand, Success>>());
         services.AddScoped(_ => Substitute.For<IQueryHandler<ListUsersQuery, IReadOnlyList<ManagedUser>>>());
         services.AddScoped(_ => Substitute.For<IQueryHandler<GetUserByIdQuery, ManagedUser>>());
+        services.AddScoped(_ => Substitute.For<IQueryHandler<GetUserLibraryAccessQuery, UserLibraryAccess>>());
         services.AddScoped(_ => Substitute.For<IQueryHandler<GetLibraryAccountAccessQuery, LibraryAccountAccess>>());
         services.AddScoped(_ => Substitute.For<ICommandHandler<CreateUserCommand, ManagedUser>>());
         services.AddScoped(_ => Substitute.For<ICommandHandler<UpdateUserCommand, ManagedUser>>());
         services.AddScoped(_ => Substitute.For<ICommandHandler<DeleteUserCommand, Deleted>>());
         services.AddScoped(_ => Substitute.For<ICommandHandler<AssignUserRoleCommand, ManagedUser>>());
-        services.AddScoped(_ => Substitute.For<ICommandHandler<AssignUserLibraryCommand, ManagedUser>>());
+        services.AddScoped(_ => Substitute.For<ICommandHandler<ChangeLibraryAccessCommand, UserLibraryAccess>>());
         services.AddScoped(_ => Substitute.For<ICommandHandler<AssignDefaultLibraryToUsersCommand, int>>());
     }
 

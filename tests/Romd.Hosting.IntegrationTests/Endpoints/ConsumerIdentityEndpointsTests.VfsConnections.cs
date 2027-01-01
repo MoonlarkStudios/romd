@@ -4,7 +4,11 @@ using System.Net.Http.Json;
 using System.Text;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Romd.Application.Common.Ids;
 using Romd.Contracts.Consumer.Account;
+using Romd.Hosting.IntegrationTests.Vfs;
+using Romd.Persistence.Identity;
 using Romd.Contracts.Common.Models;
 using Romd.Domain.Identity;
 using Romd.Hosting.IntegrationTests.Infrastructure;
@@ -15,6 +19,54 @@ namespace Romd.Hosting.IntegrationTests.Endpoints;
 
 public sealed partial class ConsumerIdentityEndpointsTests
 {
+    [Fact]
+    public async Task VfsConnections_StartingLibraryChangeAndBrowserHeaderCannotRedirectAnExistingMount()
+    {
+        await using var fixture = await ConsumerHostFixture.CreateAsync(configureHost: builder =>
+        {
+            builder.UseSetting("Romd:Vfs:Enabled", "true");
+            builder.UseSetting("Romd:ConsumerHost:PublicUrl", "https://library.example.test");
+        });
+        int original = await fixture.CreateLibraryAsync("Original");
+        int next = await fixture.CreateLibraryAsync("Next");
+        var user = await fixture.CreateConsumerUserAsync("pin", "pin@localhost", "Password123",
+            account => account.LibraryId = original);
+        await using var source = await VfsProbeContent.CreateAsync();
+        await fixture.SeedVfsProbeAsync(original, source);
+        using var owner = fixture.Factory.CreateClient().WithTestUser(user.Id, roles: [RomdRoleType.User]);
+        using var created = await owner.PostAsJsonAsync("/api/me/connections", new SaveVfsConnectionRequest("Original library"));
+        created.EnsureSuccessStatusCode();
+        var issued = (await created.Content.ReadFromJsonAsync<VfsConnectionCredential>()).ShouldNotBeNull();
+        using var mount = fixture.Factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        mount.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic",
+            Convert.ToBase64String(Encoding.UTF8.GetBytes($"{issued.Connection.Username}:{issued.Password}")));
+
+        await using var db = fixture.CreateSetupDbContext();
+        await db.Users.Where(row => row.Id == user.Id).ExecuteUpdateAsync(update => update.SetProperty(row => row.LibraryId, next));
+        db.AdditionalLibraryMemberships.Add(new AdditionalLibraryMembership { UserId = user.Id, LibraryId = original });
+        await db.SaveChangesAsync();
+
+        async Task<HttpResponseMessage> ListAsync()
+        {
+            using var request = new HttpRequestMessage(new HttpMethod("PROPFIND"), "/vfs/library/");
+            request.Headers.Add("Depth", "1");
+            request.Headers.Add("Romd-Library-Id", IdCoder.Encode(next));
+            return await mount.SendAsync(request);
+        }
+
+        using var retained = await ListAsync();
+        retained.StatusCode.ShouldBe(HttpStatusCode.MultiStatus);
+        (await retained.Content.ReadAsStringAsync()).ShouldContain("Probe");
+        await db.MaterializedLibraryReleases.Where(row => row.LibraryId == original)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.IsExposed, false));
+        using var hidden = await ListAsync();
+        hidden.StatusCode.ShouldBe(HttpStatusCode.MultiStatus);
+        (await hidden.Content.ReadAsStringAsync()).ShouldNotContain("Probe");
+        await db.AdditionalLibraryMemberships.Where(row => row.UserId == user.Id).ExecuteDeleteAsync();
+        using var denied = await ListAsync();
+        denied.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
     [Fact]
     public async Task VfsConnections_OwnerLifecycle_UsesScopedHttpsBasicCredentials()
     {

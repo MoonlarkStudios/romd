@@ -307,7 +307,8 @@ Migration `20261231222700_BatchCollectionMembershipChanges` collects the affecte
 collections from PostgreSQL transition tables before invalidating dependent
 drafts. Migration `20270101044404_AdditionalLibraryMemberships` adds secondary
 grants with indexes in both directions. The user row retains the starting
-assignment. Schema readiness is version 125.
+assignment. Migration `20270101135050_PinVfsConnections` pins existing WebDAV
+connections to their current starting library. Schema readiness is version 126.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

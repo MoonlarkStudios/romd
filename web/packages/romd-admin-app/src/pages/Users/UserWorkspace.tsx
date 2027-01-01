@@ -17,12 +17,9 @@ import { IconArrowLeft } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { UnsavedChanges } from '../../components/Administration/UnsavedChanges';
+import { AccountAccess } from '../../components/Users/AccountAccess';
 import { AccountSecurityPanel } from '../../components/Users/AccountSecurityPanel';
-import {
-  AccountAccess,
-  LibraryAssignmentDialog,
-  type LibraryChange,
-} from '../../components/Users/LibraryAssignment';
+import { UserLibraries } from '../../components/Users/LibraryMemberships';
 import {
   accountStatus,
   highestRole,
@@ -59,14 +56,7 @@ function AccountWorkspace({ user }: { user: User }) {
   const [email, setEmail] = useState(user.email);
   const [role, setRole] = useState<UserRole>(highestRole(user));
   const [checking, setChecking] = useState(false);
-  // Retain the reviewed assignment and revision through background account refreshes.
-  const [draft, setDraft] = useState<{
-    account: User;
-    libraryId: string | null;
-  }>();
-  const [change, setChange] = useState<LibraryChange>();
-  const libraryId = draft ? draft.libraryId : user.libraryId;
-  const dirty = email !== baseline.email || role !== baseline.role || !!draft;
+  const dirty = email !== baseline.email || role !== baseline.role;
   const libraries = useLibraries();
   const update = useUpdateUser();
   const assignRole = useAssignUserRole();
@@ -75,8 +65,7 @@ function AccountWorkspace({ user }: { user: User }) {
   const { user: current } = useAuth();
   const protectedAccount = isSystemUser(user);
   const library = libraries.data?.find((library) => library.id === user.libraryId);
-  const destination = libraries.data?.find((item) => item.id === libraryId);
-  const pending = update.isPending || assignRole.isPending || !!change || remove.isPending;
+  const pending = update.isPending || assignRole.isPending || remove.isPending;
   const [notice, setNotice] = useState<string | null>(null);
   return (
     <Stack
@@ -237,10 +226,10 @@ function AccountWorkspace({ user }: { user: User }) {
                           : 'Account is activated and not administratively suspended.'}
                     </Text>
                     <Text size="sm">
-                      Consumer library:{' '}
+                      Starting library:{' '}
                       {user.libraryId
                         ? (library?.name ?? 'Library details unavailable')
-                        : 'None assigned — no consumer catalog access.'}
+                        : 'No library access.'}
                     </Text>
                     <Group gap="xs">
                       <Button
@@ -249,7 +238,7 @@ function AccountWorkspace({ user }: { user: User }) {
                         {...workspaceActionProps}
                         onClick={() => setChecking(true)}
                       >
-                        Check access
+                        {user.libraryId ? 'Check starting library' : 'Check access'}
                       </Button>
                       {library && (
                         <Anchor
@@ -257,7 +246,7 @@ function AccountWorkspace({ user }: { user: User }) {
                           to={`/libraries/${library.id}`}
                           size="sm"
                         >
-                          Inspect library configuration
+                          Inspect starting library
                         </Anchor>
                       )}
                     </Group>
@@ -318,6 +307,11 @@ function AccountWorkspace({ user }: { user: User }) {
               pt="lg"
             >
               <Stack gap="lg">
+                <UserLibraries
+                  account={user}
+                  disabled={pending}
+                  onSaved={setNotice}
+                />
                 <section className={classes.panel}>
                   <Title
                     order={2}
@@ -386,107 +380,6 @@ function AccountWorkspace({ user }: { user: User }) {
                     </Group>
                   </Stack>
                 </section>
-                <section className={classes.panel}>
-                  <Title
-                    order={2}
-                    className={classes.sectionHeading}
-                    mb="md"
-                  >
-                    Consumer library
-                  </Title>
-                  <Stack>
-                    {libraries.isError && (
-                      <Alert color="red">
-                        Library details could not be loaded.
-                        <Button
-                          variant="subtle"
-                          onClick={() => void libraries.refetch()}
-                        >
-                          Retry
-                        </Button>
-                      </Alert>
-                    )}
-                    <Select
-                      label="Assigned library"
-                      placeholder="No consumer access"
-                      clearable
-                      clearButtonProps={{
-                        'aria-label': 'Unassign library',
-                        'aria-hidden': false,
-                        tabIndex: 0,
-                      }}
-                      data={(libraries.data ?? []).map((library) => ({
-                        value: library.id,
-                        label: library.name,
-                        disabled: library.configurationState !== 'Valid',
-                      }))}
-                      value={libraryId}
-                      onChange={(value) => {
-                        setNotice(null);
-                        setDraft(
-                          value === user.libraryId
-                            ? undefined
-                            : {
-                                account: user,
-                                libraryId: value,
-                              },
-                        );
-                      }}
-                      disabled={pending || libraries.isPending || libraries.isError}
-                    />
-                    <Text
-                      size="sm"
-                      c="dimmed"
-                    >
-                      This limits the catalog available in the consumer app and console. It does not
-                      change the account’s admin role.
-                    </Text>
-                    {!user.assignmentRevision && (
-                      <Alert color="yellow">
-                        Refresh this account before changing its library.
-                      </Alert>
-                    )}
-                    {draft?.libraryId &&
-                      !libraries.isError &&
-                      !libraries.isPending &&
-                      destination?.configurationState !== 'Valid' && (
-                        <Alert color="yellow">
-                          This library is unavailable. Select another library.
-                        </Alert>
-                      )}
-                    <Group justify="flex-end">
-                      <Button
-                        variant="default"
-                        disabled={pending || !draft}
-                        onClick={() => setDraft(undefined)}
-                      >
-                        Discard library change
-                      </Button>
-                      <Button
-                        {...workspaceActionProps}
-                        disabled={
-                          pending ||
-                          !draft?.account.assignmentRevision ||
-                          libraries.isError ||
-                          libraries.isPending ||
-                          (!!libraryId && destination?.configurationState !== 'Valid')
-                        }
-                        onClick={() => {
-                          if (draft)
-                            setChange({
-                              account: draft.account,
-                              currentLibrary: libraries.data?.find(
-                                (item) => item.id === draft.account.libraryId,
-                              )?.name,
-                              destination: destination ?? null,
-                            });
-                        }}
-                      >
-                        Save library
-                      </Button>
-                    </Group>
-                  </Stack>
-                </section>
               </Stack>
             </Tabs.Panel>
             <Tabs.Panel
@@ -509,21 +402,6 @@ function AccountWorkspace({ user }: { user: User }) {
             <AccountAccess
               account={user}
               close={() => setChecking(false)}
-            />
-          )}
-          {change && (
-            <LibraryAssignmentDialog
-              change={change}
-              close={() => setChange(undefined)}
-              reviewCurrent={() => {
-                setDraft(undefined);
-                setChange(undefined);
-              }}
-              saved={() => {
-                setDraft(undefined);
-                setChange(undefined);
-                setNotice('Consumer library saved. Existing sessions revoked.');
-              }}
             />
           )}
         </>

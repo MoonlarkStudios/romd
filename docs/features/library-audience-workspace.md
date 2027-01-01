@@ -1,7 +1,7 @@
 # Audience libraries
 
 A library defines what one audience can play and how they find it.
-An account starts in its assigned library. People with additional memberships
+The first library you add becomes the starting library. People with more than one membership
 can [switch published libraries on the web](browsing-and-playing.md#switch-libraries).
 [Collections](collection-workspace.md) hold the games and ongoing rules.
 Bundles group collections you want to reuse together. Each library has its
@@ -22,7 +22,7 @@ the draft already includes those collections.
 **Games** opens the published game list. Before the first publication,
 it searches the draft and shows which games qualify. Use **Edit library**
 to choose collections, arrange shelves and set limits. Open **People** for
-assignments, **Settings** for draft health and **Preview** to see what this
+memberships, **Settings** for draft health and **Preview** to see what this
 audience can browse. In **Settings**, open **Library actions** to edit the details or export
 a ZIP of the published library. The library list and Settings count distinct owned games and
 published releases separately. Regional versions can give a game several
@@ -284,33 +284,41 @@ order, featured status, name, description and cover reference until then.
 A shared edit or Dynamic refresh can change several drafts. Publish each
 audience separately.
 
-## Assign or move an account
+## Manage library memberships
 
-These controls manage a single assignment. They cannot replace access for
-an account with multiple memberships. Administrators can change a single
-assignment from either workspace.
+Administrators can start from a library or a person.
 
-- In a library's **People** tab, use **Assign a person** to search by email.
-  Select the account and choose **Assign**, or choose **Unassign** beside a
-  current member. **Manage people and roles** opens the user directory.
-- In **Users**, open the account and choose **Access → Consumer library**.
-  Select or clear **Assigned library**, then choose **Save library**.
+- In **Libraries → People**, choose **Add person**. Search by email, select
+  a person and review their libraries. Existing members appear as **Member**.
+- In **Users → Access → Libraries**, choose **Add library**. Search by name
+  and choose a library. Each row shows publication status. A **Starting**
+  badge marks the library that opens on a new device.
 
-Check the account and libraries in the confirmation. Changing the assignment
-ends active sessions and requires the person to sign in again. Assigning a
-draft leaves them waiting for its first publication. Unassigning removes
-consumer catalog access. The account's admin role stays the same.
+Choose **Add access** to keep existing memberships and add the new one.
+A draft becomes available after its first publication. To give selected
+accounts their first library in bulk, use **Selection → Assign default
+library** in Users. ROMD skips suspended accounts and existing members.
 
-If someone else changes the assignment, choose **Review current assignment**.
-Check the refreshed account or search again in **People** before making a new
-selection. Admin API clients send the account ETag in `If-Match` on assignment
-writes.
+Open the **…** menu on a row to **Make starting library** or **Remove from
+this library**. When removing the starting library, choose its replacement
+in the same review. ROMD selects the only remaining library automatically.
+Removing the final membership ends access to every library.
+
+Saving a change ends the person's active sessions. They must sign in again.
+Their admin role stays the same. WebDAV connections stay with the original
+library. Removing a membership revokes its connections, even if you later
+add that library back. A player can [switch libraries](browsing-and-playing.md#switch-libraries)
+without changing their memberships or ending sessions.
+
+If someone else changes the account during review, choose **Review current
+access**. Review the updated list and confirm again to save.
 
 ## Check what a person can see
 
-Choose **Check access** beside a member in **People** or under **Overview →
-Effective access** on the user's account. The check explains if the account is
-suspended, awaits activation or has no assigned library. It also flags invalid
+Choose **Check access** beside the person in **People** or beside the library
+in **Users → Access → Libraries**. This checks only the chosen membership.
+The same game can be hidden in Family and visible in Essentials.
+The check explains if the account is suspended or awaits activation. It also flags invalid
 rules and libraries awaiting their first publication. For an available library,
 it shows when the library was published and how many owned games are visible.
 Use **Check a game** to verify a specific title, then

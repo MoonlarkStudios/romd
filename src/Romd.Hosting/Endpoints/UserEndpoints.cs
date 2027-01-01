@@ -11,7 +11,8 @@ using Romd.Admin.Application.Users.Queries.GetAccountSecurity;
 using Microsoft.AspNetCore.Mvc;
 using Romd.Admin.Application.Users;
 using Romd.Admin.Application.Users.Commands.AssignDefaultLibraryToUsers;
-using Romd.Admin.Application.Users.Commands.AssignUserLibrary;
+using Romd.Admin.Application.Users.Commands.ChangeLibraryAccess;
+using Romd.Admin.Application.Users.Queries.GetUserLibraryAccess;
 using Romd.Admin.Application.Users.Queries.GetLibraryAccountAccess;
 using Romd.Admin.Application.Users.Commands.AssignUserRole;
 using Romd.Admin.Application.Users.Commands.CreateUser;
@@ -74,11 +75,11 @@ public static class UserEndpoints
             .ProducesProblems(StatusCodes.Status404NotFound)
             .ProducesProblems(StatusCodes.Status400BadRequest);
 
-        group.MapPut("{userId}/library", AssignLibrary)
-            .WithName("AssignUserLibrary")
-            .Produces<User>()
-            .ProducesProblems(StatusCodes.Status404NotFound)
-            .ProducesProblems(StatusCodes.Status409Conflict)
+        group.MapGet("{userId}/library-access", GetLibraryAccess)
+            .WithName("GetUserLibraryAccess").Produces<UserLibraryAccess>().ProducesProblems(404).ETagOnlyRead();
+
+        group.MapPatch("{userId}/library-access", ChangeLibraryAccess)
+            .WithName("ChangeLibraryAccess").Produces<UserLibraryAccess>().ProducesProblems(404, 409)
             .ConditionalWrite();
 
         group.MapPost("assign-default-library", AssignDefaultLibrary)
@@ -86,9 +87,9 @@ public static class UserEndpoints
             .Produces<AssignDefaultLibraryResponse>()
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status409Conflict);
 
-        group.MapGet("{userId}/library/access", async (Guid userId, Sqid? titleId,
+        group.MapGet("{userId}/library/access", async (Guid userId, Sqid? titleId, Sqid? libraryId,
             IQueryHandler<GetLibraryAccountAccessQuery, LibraryAccountAccess> handler, CancellationToken ct) =>
-            ToResult(await handler.HandleAsync(new(userId, titleId?.Value), ct), value => Results.Ok(value)))
+            ToResult(await handler.HandleAsync(new(userId, titleId?.Value, libraryId?.Value), ct), value => Results.Ok(value)))
             .WithName("GetLibraryAccountAccess").Produces<LibraryAccountAccess>().ProducesProblems(404);
 
         group.MapGet("{userId}/security", GetSecurity).WithName("GetAccountSecurity").Produces<AccountSecurity>().ProducesProblems(404);
@@ -233,21 +234,19 @@ public static class UserEndpoints
         return ToResult(result, user => Results.Ok(ToDto(user)));
     }
 
-    private static async Task<IResult> AssignLibrary(
-        Guid userId,
-        [FromBody] AssignLibraryRequest request,
-        HttpContext context,
-        ICommandHandler<AssignUserLibraryCommand, ManagedUser> handler,
-        CancellationToken cancellationToken)
+    private static async Task<IResult> GetLibraryAccess(Guid userId, HttpContext context,
+        IQueryHandler<GetUserLibraryAccessQuery, UserLibraryAccess> handler, CancellationToken ct) =>
+        ToResult(await handler.HandleAsync(new(userId), ct), access => Results.Ok(access).WithETag(context, access.Revision));
+
+    private static async Task<IResult> ChangeLibraryAccess(Guid userId, [FromBody] ChangeLibraryAccessRequest request,
+        HttpContext context, ICommandHandler<ChangeLibraryAccessCommand, UserLibraryAccess> handler, CancellationToken ct)
     {
         var condition = Preconditions.IfMatch(context, "Users");
         if (condition.IsError)
             return condition.Errors.ToProblem();
 
-        var result = await handler.HandleAsync(
-            new AssignUserLibraryCommand(userId, request.LibraryId, condition.Value),
-            cancellationToken);
-        return ToResult(result, user => WithAssignmentETag(user, context));
+        return ToResult(await handler.HandleAsync(new(userId, request, condition.Value), ct),
+            access => Results.Ok(access).WithETag(context, access.Revision));
     }
 
     private static IResult WithAssignmentETag(ManagedUser user, HttpContext context) =>

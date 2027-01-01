@@ -120,8 +120,11 @@ and shelves until the new publication succeeds.
 The library list and **Settings** show both games and releases. One game can have
 several releases, such as regional versions or revisions.
 
-In **People**, use **Assign a person**. Create accounts through **Manage people
-and roles** when needed. This sets the person's starting library. Use **Preview → Live** to inspect the audience's published experience.
+In **People**, choose **Add person**, select an account and confirm **Add
+access**. Use **Manage people and roles** to create accounts. The first
+membership sets the starting library. Adding another [keeps the person's
+other memberships](library-audience-workspace.md#manage-library-memberships).
+Use **Preview → Live** to inspect the audience's published experience.
 
 To offer a library as the default when creating accounts, turn on **Default
 library** in its **Library details**. You can choose **All Titles** or a library

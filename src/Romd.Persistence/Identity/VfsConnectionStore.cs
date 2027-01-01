@@ -76,7 +76,7 @@ public sealed class VfsConnectionStore : IVfsConnections
         if (await AtLimitAsync(user, ct))
             return VfsConnectionErrors.LimitReached();
         var now = clock.GetUtcNow();
-        var item = new VfsConnectionEntity { UserId = userId, Name = name.Trim(), Format = VfsFormats.ToWire(format), CreatedAt = now };
+        var item = new VfsConnectionEntity { UserId = userId, LibraryId = user.LibraryId, Name = name.Trim(), Format = VfsFormats.ToWire(format), CreatedAt = now };
         string password = Issue(item, user, now);
         db.VfsConnections.Add(item);
         return new IssuedVfsCredential(Describe(item, true), password);
@@ -114,7 +114,8 @@ public sealed class VfsConnectionStore : IVfsConnections
         await db.Entry(item).ReloadAsync(ct);
         if (db.Entry(item).State == EntityState.Detached || item.UserId != userId)
             return VfsConnectionErrors.NotFound();
-        if (item.RevokedAt is not null)
+        if (item.RevokedAt is not null || (item.LibraryId != user.LibraryId &&
+            (item.LibraryId is not { } pin || !await db.UsersWithLibrary(pin).AnyAsync(member => member.Id == userId, ct))))
             return VfsConnectionErrors.Revoked();
         if (item.AccountStamp != user.SecurityStamp && await AtLimitAsync(user, ct))
             return VfsConnectionErrors.LimitReached();
@@ -150,7 +151,7 @@ public sealed class VfsConnectionStore : IVfsConnections
         if (match.LastUsedAt is null || match.LastUsedAt < before)
             await db.VfsConnections.Where(item => item.Id == id && (item.LastUsedAt == null || item.LastUsedAt < before))
                 .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.LastUsedAt, now), ct);
-        return new(match.UserId, match.Id, format.Value);
+        return new(match.UserId, match.Id, format.Value, match.LibraryId);
     }
 
     private void RequireTransaction()
@@ -162,7 +163,9 @@ public sealed class VfsConnectionStore : IVfsConnections
     }
 
     // Serialize lifecycle changes and the active-connection limit across all host instances.
-    private Task LockUserAsync(Guid userId, CancellationToken ct) =>
+    private Task LockUserAsync(Guid userId, CancellationToken ct) => LockUserAsync(db, userId, ct);
+
+    public static Task LockUserAsync(RomdDbContext db, Guid userId, CancellationToken ct) =>
         db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({"vfs:" + userId}, 0))", ct);
 
     private Task<RomdUser?> EnabledUserAsync(Guid userId, CancellationToken ct) =>
@@ -175,7 +178,9 @@ public sealed class VfsConnectionStore : IVfsConnections
         from item in db.VfsConnections
         join user in db.Users on item.UserId equals user.Id
         where item.RevokedAt == null && item.AccountStamp == user.SecurityStamp &&
-              !user.IsSuspended && !user.RequiresActivation
+              !user.IsSuspended && !user.RequiresActivation &&
+              (item.LibraryId == user.LibraryId || db.AdditionalLibraryMemberships.Any(
+                  row => row.UserId == user.Id && row.LibraryId == item.LibraryId))
         select item;
 
     private static string Issue(VfsConnectionEntity item, RomdUser user, DateTimeOffset now)

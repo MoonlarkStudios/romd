@@ -1,9 +1,10 @@
 import { MantineProvider } from '@mantine/core';
 import {
-  assignUserLibrary,
   assignUserRole,
+  changeLibraryAccess,
   getLibraryAccountAccess,
   getUser,
+  getUserLibraryAccess,
   type Library,
   listLibraries,
   type User,
@@ -34,7 +35,8 @@ vi.mock('@romd/admin-api-client', async () => ({
   listLibraries: vi.fn(),
   updateUser: vi.fn(),
   assignUserRole: vi.fn(),
-  assignUserLibrary: vi.fn(),
+  changeLibraryAccess: vi.fn(),
+  getUserLibraryAccess: vi.fn(),
 }));
 const account: User = {
   id: 'member',
@@ -167,7 +169,7 @@ it('saves email independently and preserves the draft on failure', async () => {
   expect(await screen.findByText('Email is already in use.')).toBeInTheDocument();
   expect(email).toHaveValue('draft@example.com');
   expect(assignUserRole).not.toHaveBeenCalled();
-  expect(assignUserLibrary).not.toHaveBeenCalled();
+  expect(changeLibraryAccess).not.toHaveBeenCalled();
 });
 
 const currentLibrary: Library = {
@@ -182,7 +184,42 @@ const currentLibrary: Library = {
   exportFormats: [],
 };
 
-async function openAssignment() {
+const family = {
+  libraryId: 'family',
+  name: 'Family',
+  state: 'Available',
+  isStarting: true,
+};
+const guests = {
+  libraryId: 'guests',
+  name: 'Guests',
+  state: 'Available',
+  isStarting: false,
+};
+const kids = {
+  libraryId: 'kids',
+  name: 'Kids',
+  state: 'NeedsPublication',
+  isStarting: false,
+};
+const grants = (memberships: (typeof family)[], revision = 'membership-revision') => ({
+  userId: account.id,
+  email: account.email,
+  memberships,
+  revision,
+});
+
+async function openAccess(
+  memberships = [
+    family,
+  ],
+) {
+  vi.mocked(getUserLibraryAccess).mockResolvedValue({
+    data: grants(memberships),
+  } as Awaited<ReturnType<typeof getUserLibraryAccess>>);
+  vi.mocked(changeLibraryAccess).mockResolvedValue({
+    data: grants(memberships, 'updated'),
+  } as Awaited<ReturnType<typeof changeLibraryAccess>>);
   vi.mocked(getUser).mockResolvedValue({
     data: {
       ...account,
@@ -212,14 +249,10 @@ async function openAssignment() {
       name: 'Access',
     }),
   );
-  const input = await screen.findByLabelText('Assigned library', {
-    selector: 'input',
+  await screen.findByRole('button', {
+    name: 'Manage Family',
   });
-  await waitFor(() => expect(input).toHaveValue('Family'));
-  return {
-    input,
-    cache,
-  };
+  return cache;
 }
 
 it('checks the current assignment from effective access without changing the account', async () => {
@@ -252,157 +285,186 @@ it('checks the current assignment from effective access without changing the acc
       name: 'Open account',
     }),
   ).toBeNull();
-  expect(assignUserLibrary).not.toHaveBeenCalled();
+  expect(changeLibraryAccess).not.toHaveBeenCalled();
 });
 
-it('requires review of the affected account, draft and sessions before a move', async () => {
-  const { input } = await openAssignment();
-  await userEvent.click(input);
-  await userEvent.click(
-    await screen.findByRole('option', {
-      name: 'Kids',
-      hidden: true,
-    }),
-  );
+it('reviews a draft addition and leaves the starting library intact', async () => {
+  await openAccess();
   await userEvent.click(
     screen.getByRole('button', {
-      name: 'Save library',
+      name: 'Add library',
     }),
   );
-  expect(await screen.findByText('Move member@example.com from Family to Kids.')).toBeVisible();
-  expect(screen.getByText(/access after the library is published/)).toBeVisible();
-  expect(screen.getByText(/active sessions for this account will end/)).toBeVisible();
-  expect(assignUserLibrary).not.toHaveBeenCalled();
-  const response = {
-    data: {
-      ...account,
-      libraryId: 'kids',
-      assignmentRevision: 'updated',
-    },
-  };
-  vi.mocked(getUser).mockResolvedValue(response as Awaited<ReturnType<typeof getUser>>);
-  vi.mocked(assignUserLibrary).mockResolvedValue(
-    response as Awaited<ReturnType<typeof assignUserLibrary>>,
+  expect(
+    screen.queryByRole('button', {
+      name: /Family Published/,
+    }),
+  ).toBeNull();
+  await userEvent.click(
+    await screen.findByRole('button', {
+      name: /Kids Awaiting publication/,
+    }),
   );
+  expect(await screen.findByText(/available after its first publication/)).toBeVisible();
+  expect(screen.getByText(/need to sign in again/)).toBeVisible();
+  expect(changeLibraryAccess).not.toHaveBeenCalled();
   await userEvent.click(
     screen.getByRole('button', {
-      name: 'Move account',
+      name: 'Add access',
     }),
   );
-  expect(await screen.findByText(/Consumer library saved/)).toBeVisible();
-  expect(assignUserLibrary).toHaveBeenCalledWith({
+  expect(await screen.findByText('member@example.com added to Kids.')).toBeVisible();
+  expect(changeLibraryAccess).toHaveBeenCalledWith({
     path: {
       userId: 'member',
     },
     headers: {
-      'If-Match': '"reviewed"',
+      'If-Match': '"membership-revision"',
     },
     body: {
+      action: 'Add',
       libraryId: 'kids',
     },
   });
-  expect(input).toHaveValue('Kids');
-  expect(
-    screen.getByRole('button', {
-      name: 'Save library',
-    }),
-  ).toBeDisabled();
 });
 
-it('keeps a cancelled unassignment as an unsaved change', async () => {
-  const { input } = await openAssignment();
+async function removeFamily() {
   await userEvent.click(
     screen.getByRole('button', {
-      name: 'Unassign library',
+      name: 'Manage Family',
     }),
   );
   await userEvent.click(
-    screen.getByRole('button', {
-      name: 'Save library',
+    await screen.findByRole('menuitem', {
+      name: 'Remove from this library',
     }),
   );
-  expect(
-    await screen.findByText(
-      /Remove member@example.com from Family. They will have no library access/,
-    ),
-  ).toBeVisible();
+  return screen.findByRole('radio', {
+    name: 'Guests',
+  });
+}
+
+it('preselects a sole remaining library and cancels without a write', async () => {
+  await openAccess([
+    family,
+    guests,
+  ]);
+  expect(await removeFamily()).toBeChecked();
   await userEvent.click(
     screen.getByRole('button', {
       name: 'Cancel',
     }),
   );
-  expect(assignUserLibrary).not.toHaveBeenCalled();
-  await userEvent.click(
-    screen.getByRole('button', {
-      name: 'Discard library change',
-    }),
-  );
-  expect(input).toHaveValue('Family');
+  expect(changeLibraryAccess).not.toHaveBeenCalled();
+  expect(screen.queryByText('Unsaved changes')).toBeNull();
 });
 
-it('submits the reviewed revision after a refresh and recovers from a concurrent move', async () => {
-  const { input, cache } = await openAssignment();
+it('requires a replacement when several libraries remain and sends it with removal', async () => {
+  await openAccess([
+    family,
+    guests,
+    kids,
+  ]);
+  const input = await removeFamily();
+  const confirm = screen.getByRole('button', {
+    name: 'Remove access',
+  });
+  expect(confirm).toBeDisabled();
   await userEvent.click(input);
+  await userEvent.click(confirm);
+  expect(changeLibraryAccess).toHaveBeenCalledWith({
+    path: {
+      userId: 'member',
+    },
+    headers: {
+      'If-Match': '"membership-revision"',
+    },
+    body: {
+      action: 'Remove',
+      libraryId: 'family',
+      replacementLibraryId: 'guests',
+    },
+  });
+});
+
+it('retains the reviewed revision and asks for a fresh review after a competing edit', async () => {
+  const cache = await openAccess([
+    family,
+    guests,
+  ]);
   await userEvent.click(
-    await screen.findByRole('option', {
-      name: 'Kids',
-      hidden: true,
+    screen.getByRole('button', {
+      name: 'Manage Guests',
     }),
   );
-  const external = {
-    ...account,
-    libraryId: 'guests',
-    assignmentRevision: 'external',
-  };
+  await userEvent.click(
+    await screen.findByRole('menuitem', {
+      name: 'Make starting library',
+    }),
+  );
+  const confirm = await screen.findByRole('button', {
+    name: 'Make starting',
+  });
+  const changed = grants(
+    [
+      family,
+      guests,
+      kids,
+    ],
+    'external',
+  );
   act(() =>
     cache.setQueryData(
       [
         'users',
-        'detail',
+        'memberships',
         'member',
       ],
-      external,
+      changed,
     ),
   );
-  vi.mocked(getUser).mockResolvedValue({
-    data: external,
-  } as Awaited<ReturnType<typeof getUser>>);
-  vi.mocked(assignUserLibrary).mockResolvedValue({
+  vi.mocked(getUserLibraryAccess).mockResolvedValue({
+    data: changed,
+  } as Awaited<ReturnType<typeof getUserLibraryAccess>>);
+  vi.mocked(changeLibraryAccess).mockResolvedValueOnce({
     error: {
-      detail: 'Stale revision.',
+      detail: 'Conflict',
     },
-    response: new Response(null, {
+    response: {
       status: 412,
-    }),
-  } as Awaited<ReturnType<typeof assignUserLibrary>>);
+    },
+  } as Awaited<ReturnType<typeof changeLibraryAccess>>);
+  await userEvent.click(confirm);
+  expect(await screen.findByText(/Library access changed during review/)).toBeVisible();
+  expect(changeLibraryAccess).toHaveBeenCalledWith({
+    path: {
+      userId: 'member',
+    },
+    headers: {
+      'If-Match': '"membership-revision"',
+    },
+    body: {
+      action: 'SetStarting',
+      libraryId: 'guests',
+    },
+  });
   await userEvent.click(
     screen.getByRole('button', {
-      name: 'Save library',
+      name: 'Review current access',
     }),
   );
-  expect(await screen.findByText('Move member@example.com from Family to Kids.')).toBeVisible();
+  await waitFor(() => expect(screen.getAllByText('Kids')).toHaveLength(2));
+  expect(changeLibraryAccess).toHaveBeenCalledTimes(1);
   await userEvent.click(
     screen.getByRole('button', {
-      name: 'Move account',
+      name: 'Make starting',
     }),
   );
-  await userEvent.click(
-    await screen.findByRole('button', {
-      name: 'Review current assignment',
-    }),
-  );
-  expect(assignUserLibrary).toHaveBeenCalledWith(
+  expect(changeLibraryAccess).toHaveBeenLastCalledWith(
     expect.objectContaining({
       headers: {
-        'If-Match': '"reviewed"',
+        'If-Match': '"external"',
       },
     }),
   );
-  expect(assignUserLibrary).toHaveBeenCalledTimes(1);
-  await waitFor(() => expect(input).toHaveValue('Guests'));
-  expect(
-    screen.getByRole('button', {
-      name: 'Save library',
-    }),
-  ).toBeDisabled();
 });

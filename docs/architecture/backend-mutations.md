@@ -393,6 +393,23 @@ runtime credentials and retries the request once with a fresh token and request
 body. A second 401 ends the operation; a rejected batch does not fan out into
 individual retries.
 
+## Library membership changes
+
+Both People and Users read the admin resource
+`GET /api/users/{userId}/library-access` and send its ETag in `If-Match`
+on `PATCH`. The application holds the account access lock and then the
+user's WebDAV lock while comparing the revision, updating the starting
+assignment and secondary grants, and revoking sessions and tokens. A stale
+review returns 412. A repeated action on a current revision leaves sessions
+and audit history alone. Removal of a starting grant requires its replacement
+in the same write whenever another grant remains.
+
+The command owns the transaction and flushes staged membership and audit
+rows before reading the new revision. The security stamp changes together
+with [connection pins and revocations](vfs.md#registered-connections).
+The account access check accepts a library ID to inspect a particular live
+membership. Omitting it checks the starting library.
+
 ## Consumer account writes
 
 VFS create, rotate and revoke commands own their short mutation boundary through

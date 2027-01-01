@@ -197,9 +197,17 @@ under the account menu. It shows issuance secrets only in the one-time dialog,
 which copies the standard WebDAV fields or downloads `romd.conf`.
 
 `VfsConnections` stores a SHA-256 verifier of a 256-bit random password and the
-account security stamp, never the password or the export. A stamp change
-invalidates existing credentials without a second revocation list. An
-invalidated connection can be rotated after signing in again; an explicitly
+account security stamp, never the password or the export. Creation pins the
+connection to the starting library. Migration pins existing connections to
+the starting library at conversion. Each request checks the pin against
+current memberships and reads the live publication for that library.
+Changing the starting library or rotating a password cannot redirect a
+mount. A connection created without a library cannot follow a future grant.
+
+Security stamp changes invalidate credentials. A membership edit carries
+forward only current credentials on retained grants in the same transaction.
+Removal revokes connections to that library. An invalidated connection
+can be rotated after signing in again. An explicitly
 revoked connection cannot be restored. An account may hold up to 32 active
 connections. Listing returns every active connection plus recent history,
 bounded to 200 records. Last-used writes are throttled to once per five minutes.

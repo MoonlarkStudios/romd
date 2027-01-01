@@ -145,8 +145,12 @@ public sealed class S6ConsumerResourceContractTests
         using var malformed = await ReadAsync(release, secondary + "," + secondary);
         malformed.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
+        var checks = new Romd.Persistence.Queries.LibraryAccountAccessReader(db);
+        (await checks.ReadAsync(userId, seed.OwnedTitleId, default, seed.LibraryId)).Value.SelectedGameVisible.ShouldBe(true);
+        (await checks.ReadAsync(userId, seed.OwnedTitleId, default, seed.OtherLibraryId)).Value.SelectedGameVisible.ShouldBe(false);
         db.AdditionalLibraryMemberships.Remove(membership);
         await db.SaveChangesAsync();
+        (await checks.ReadAsync(userId, seed.OwnedTitleId, default, seed.OtherLibraryId)).FirstError.Code.ShouldBe("Users.MembershipNotFound");
         using var withdrawn = await ReadAsync(release, secondary);
         withdrawn.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         using var unchanged = await client.GetAsync(release);

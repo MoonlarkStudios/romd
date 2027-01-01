@@ -1,4 +1,5 @@
 import type {
+  ChangeLibraryAccessRequest,
   ChangePasswordRequest,
   CreateUserRequest,
   ProblemDetails,
@@ -7,19 +8,20 @@ import type {
 } from '@romd/admin-api-client';
 import {
   assignDefaultLibraryToUsers,
-  assignUserLibrary,
   assignUserRole,
+  changeLibraryAccess,
   changeMyPassword,
   createUser,
   deleteUser,
   getUser,
+  getUserLibraryAccess,
   listUsers,
   updateUser,
 } from '@romd/admin-api-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { collectPages } from '../../utils/collectPages';
 import { ifMatch } from './titleConflict';
-import { ApiClientError } from './useLibraryManagement';
+import { ApiClientError, invalidateLibraries } from './useLibraryManagement';
 
 export type UserRole = 'User' | 'Contributor' | 'Manager' | 'Admin';
 
@@ -248,46 +250,65 @@ export function useAssignUserRole() {
   });
 }
 
-export function useAssignUserLibrary() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({
+export function useUserLibraryAccess(userId?: string) {
+  return useQuery({
+    queryKey: [
+      ...userKeys.all,
+      'memberships',
       userId,
-      libraryId,
-      expectedRevision,
-    }: {
-      userId: string;
-      libraryId: string | null;
-      expectedRevision?: string | null;
-    }) => {
-      if (!expectedRevision) throw new Error('Refresh the account before changing its library.');
-      const response = await assignUserLibrary({
+    ],
+    enabled: !!userId,
+    staleTime: 0,
+    queryFn: async ({ signal }) => {
+      if (!userId) throw new Error('Choose a person.');
+      const response = await getUserLibraryAccess({
         path: {
           userId,
         },
-        headers: ifMatch(expectedRevision),
-        body: {
-          libraryId,
-        },
+        signal,
       });
-      if (response.error) {
-        if (response.response?.status === 412)
-          await queryClient.invalidateQueries({
-            queryKey: userKeys.all,
-          });
+      if (response.error || !response.data)
+        throw new Error(getApiErrorMessage(response.error, 'Could not load library memberships.'));
+      return response.data;
+    },
+  });
+}
+
+export function useChangeLibraryAccess() {
+  const client = useQueryClient();
+  return useMutation({
+    retry: false,
+    mutationFn: async ({
+      userId,
+      revision,
+      change,
+    }: {
+      userId: string;
+      revision: string;
+      change: ChangeLibraryAccessRequest;
+    }) => {
+      const response = await changeLibraryAccess({
+        path: {
+          userId,
+        },
+        headers: ifMatch(revision),
+        body: change,
+      });
+      if (response.error || !response.data) {
         throw new ApiClientError(
-          getApiErrorMessage(response.error, 'Failed to assign library'),
+          getApiErrorMessage(response.error, 'Could not change library access.'),
           response.response?.status,
         );
       }
-      return response.data as User;
+      return response.data;
     },
-    onSuccess: (account) => {
-      queryClient.setQueryData(userKeys.detail(account.id), account);
-      void queryClient.invalidateQueries({
-        queryKey: userKeys.all,
-      });
+    onSettled: (access, error) => {
+      if (access || (error instanceof ApiClientError && error.status === 412)) {
+        void client.invalidateQueries({
+          queryKey: userKeys.all,
+        });
+        void invalidateLibraries(client);
+      }
     },
   });
 }

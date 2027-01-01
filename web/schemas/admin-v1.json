@@ -638,12 +638,69 @@
         }
       }
     },
-    "/api/users/{userId}/library": {
-      "put": {
+    "/api/users/{userId}/library-access": {
+      "get": {
         "tags": [
           "Users"
         ],
-        "operationId": "AssignUserLibrary",
+        "operationId": "GetUserLibraryAccess",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "The resource's current validator: its revision in double quotes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserLibraryAccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Users"
+        ],
+        "operationId": "ChangeLibraryAccess",
         "parameters": [
           {
             "name": "userId",
@@ -668,7 +725,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AssignLibraryRequest"
+                "$ref": "#/components/schemas/ChangeLibraryAccessRequest"
               }
             }
           },
@@ -688,7 +745,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/UserLibraryAccess"
                 }
               }
             }
@@ -814,6 +871,13 @@
           },
           {
             "name": "titleId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "libraryId",
             "in": "query",
             "schema": {
               "type": "string"
@@ -21625,20 +21689,6 @@
           }
         }
       },
-      "AssignLibraryRequest": {
-        "required": [
-          "libraryId"
-        ],
-        "type": "object",
-        "properties": {
-          "libraryId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          }
-        }
-      },
       "AssignPlatform": {
         "required": [
           "systemKey"
@@ -22472,6 +22522,27 @@
           },
           "qualifiedRid": {
             "type": "string"
+          }
+        }
+      },
+      "ChangeLibraryAccessRequest": {
+        "required": [
+          "action",
+          "libraryId"
+        ],
+        "type": "object",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/LibraryAccessAction"
+          },
+          "libraryId": {
+            "type": "string"
+          },
+          "replacementLibraryId": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -27126,6 +27197,13 @@
             "format": "date-time"
           }
         }
+      },
+      "LibraryAccessAction": {
+        "enum": [
+          "Add",
+          "Remove",
+          "SetStarting"
+        ]
       },
       "LibraryAccountAccess": {
         "required": [
@@ -35811,6 +35889,65 @@
               "null",
               "string"
             ]
+          },
+          "additionalLibraryIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "UserLibraryAccess": {
+        "required": [
+          "userId",
+          "email",
+          "memberships",
+          "revision"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "email": {
+            "type": "string"
+          },
+          "memberships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserLibraryMembership"
+            }
+          },
+          "revision": {
+            "type": "string"
+          }
+        }
+      },
+      "UserLibraryMembership": {
+        "required": [
+          "libraryId",
+          "name",
+          "isStarting",
+          "state"
+        ],
+        "type": "object",
+        "properties": {
+          "libraryId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "isStarting": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
           }
         }
       },
