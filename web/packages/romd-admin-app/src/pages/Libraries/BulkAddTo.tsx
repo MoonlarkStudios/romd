@@ -20,6 +20,7 @@ import type {
   CatalogSelectionScope,
   CatalogTitle,
   GameSelectionItem,
+  LiveSelectionPage,
 } from '@romd/admin-api-client';
 import {
   IconArrowLeft,
@@ -51,6 +52,7 @@ type Game = Pick<CatalogTitle, 'id' | 'name' | 'systemKey'>;
 type Props = {
   games: Game[];
   capture?: CatalogGameCapture;
+  live?: LiveSelectionPage;
   scope: CatalogSelectionScope;
   exceptions: Game[];
   onClose: (skipped: ReadonlyMap<string, Game>) => void;
@@ -64,6 +66,7 @@ const actions: Record<string, string> = {
   AlreadyPicked: 'Already picked',
   Blocked: 'Saved exception kept',
   Omit: 'Skipped',
+  CatalogOnly: 'Outside this library',
 };
 
 function filterLabel(scope: CatalogSelectionScope) {
@@ -146,6 +149,7 @@ export function ReviewGame({
 
 export function BulkAddTo({
   games,
+  live,
   capture,
   scope,
   exceptions,
@@ -178,12 +182,27 @@ export function BulkAddTo({
   const [drill, setDrill] = useState<Drill>({});
   const [pages, setPages] = useState<string[]>([]);
   const [attempt, recheck] = useState(0);
-  const total = capture?.count ?? games.length;
-  const count = total - skips.size;
+  const count = live?.selected ?? (capture?.count ?? games.length) - skips.size;
+  const canFollow = live ? !!live.dynamicScope : capture?.canKeepUpdated;
+  const liveSummary =
+    live &&
+    [
+      live.libraryName,
+      live.excluded && `${live.excluded.toLocaleString()} excluded`,
+      live.outside && `${live.outside.toLocaleString()} outside these filters`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
   const selection: CatalogSelection = {
     target: destination?.target ?? 'Collection',
     targetId: creating ? undefined : destination?.id,
-    titles: capture ? [] : games.map((g) => g.id),
+    titles: capture || live ? [] : games.map((g) => g.id),
+    live: live?.libraryId
+      ? {
+          libraryId: live.libraryId,
+          version: live.revision,
+        }
+      : undefined,
     scope: capture ? scope : undefined,
     matchKey: capture?.matchKey,
     except: [
@@ -313,9 +332,26 @@ export function BulkAddTo({
     if (drill.outcome) reset();
     else save.reset();
   }
+  function reviewDescription() {
+    if (!collection)
+      return 'Allow these games for everyone assigned to this library, even outside audience limits. Existing exclusions stay in place.';
+    if (!creating)
+      return live
+        ? 'Append as handpicks in selection order. Existing games, rules and exceptions stay in place.'
+        : 'Append in title order. Existing order, notes and exceptions stay in place.';
+    if (mode === 'dynamic')
+      return live
+        ? `${filterLabel(scope)} · Follows the full catalog and remembers exclusions. No libraries linked.`
+        : 'Updates automatically and remembers skips.';
+    if (mode === 'review') return 'Review future matches and keep skips.';
+    return live
+      ? 'Add once in selection order. No libraries linked.'
+      : 'Add once in title order. No libraries linked.';
+  }
   function back() {
     reset();
     expand(false);
+    if (live && !(creating && reviewing)) setSkips(new Map());
     if (reviewing) choose(undefined);
     else if (onBack) onBack();
     else {
@@ -361,11 +397,13 @@ export function BulkAddTo({
             c="dimmed"
             lineClamp={2}
           >
-            {capture
-              ? filterLabel(scope)
-              : games.length <= 2
-                ? games.map((g) => g.name).join(' · ')
-                : 'Individually selected games'}
+            {live
+              ? liveSummary
+              : capture
+                ? filterLabel(scope)
+                : games.length <= 2
+                  ? games.map((g) => g.name).join(' · ')
+                  : 'Individually selected games'}
           </Text>
         </div>
         {skips.size > 0 && (
@@ -417,7 +455,7 @@ export function BulkAddTo({
       )}
       {!onBack && (
         <DestinationPicker
-          allowExceptions={!capture}
+          allowExceptions={!capture && !live}
           hidden={creating || reviewing}
           actor={actor}
           choose={(d) => {
@@ -470,7 +508,10 @@ export function BulkAddTo({
             />
             <Radio.Group
               value={mode}
-              onChange={setMode}
+              onChange={(next) => {
+                if (live && next !== mode) setSkips(new Map());
+                setMode(next);
+              }}
               label="How should this collection grow?"
             >
               <Stack
@@ -480,30 +521,44 @@ export function BulkAddTo({
                 <Radio
                   value="once"
                   label="Curated · Add once"
-                  description="Keep this selection in title order. Add or arrange games whenever you like."
+                  description={
+                    live
+                      ? 'Keep these games in selection order. Arrange them anytime.'
+                      : 'Keep this selection in title order. Add or arrange games whenever you like.'
+                  }
                 />
-                {capture?.canKeepUpdated && (
+                {canFollow && (
                   <>
                     <Radio
                       value="dynamic"
                       label="Dynamic · Update automatically"
-                      description="New matches join automatically. Games that stop matching leave. Your skips stay in place."
+                      description={
+                        live
+                          ? scope.systemKey || scope.genre
+                            ? `Follow ${filterLabel(scope)} across the full catalog. Matches update automatically. Exclusions stay in place.`
+                            : 'Include the entire catalog, even games outside this library. New games join automatically. Exclusions stay in place.'
+                          : 'New matches join automatically. Games that stop matching leave. Your skips stay in place.'
+                      }
                     />
-                    <Radio
-                      value="review"
-                      label="Curated · Review suggestions"
-                      description="Keep the filter and your skips. Choose when to apply changes."
-                    />
+                    {!live && (
+                      <Radio
+                        value="review"
+                        label="Curated · Review suggestions"
+                        description="Keep the filter and your skips. Choose when to apply changes."
+                      />
+                    )}
                   </>
                 )}
               </Stack>
             </Radio.Group>
-            {!capture?.canKeepUpdated && (
+            {!canFollow && (
               <Text
                 size="sm"
                 c="dimmed"
               >
-                {capture?.reason ?? 'To keep a filter updated, choose all matches in Catalog.'}
+                {live?.dynamicUnavailableReason ??
+                  capture?.reason ??
+                  'To keep a filter updated, choose all matches in Catalog.'}
               </Text>
             )}
             <Button
@@ -546,15 +601,7 @@ export function BulkAddTo({
               c="dimmed"
               mt={4}
             >
-              {creating
-                ? mode === 'once'
-                  ? 'Add once in title order. No libraries linked.'
-                  : mode === 'dynamic'
-                    ? 'Updates automatically and remembers skips.'
-                    : 'Review future matches and keep skips.'
-                : collection
-                  ? 'Append in title order. Existing order, notes and exceptions stay in place.'
-                  : 'Allow these games for everyone assigned to this library, even outside audience limits. Existing exclusions stay in place.'}
+              {reviewDescription()}
             </Text>
           </div>
           <Stack
@@ -601,6 +648,15 @@ export function BulkAddTo({
             {query.isPending && <Skeleton height={120} />}
             {preview && summary && (
               <>
+                {live && !!summary.catalogOnly && (
+                  <Alert
+                    color="orange"
+                    title={`${gamesLabel(summary.catalogOnly)} outside ${live.libraryName}`}
+                  >
+                    Extra matches appear first. Skip them here or choose Curated for just your
+                    picks.
+                  </Alert>
+                )}
                 {summary.alreadyPicked + summary.automatic + summary.blocked > 0 && (
                   <Text
                     size="sm"

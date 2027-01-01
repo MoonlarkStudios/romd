@@ -156,13 +156,7 @@ A changed query or sort returns 400. A stale continuation returns 409.
 The browser accepts a count only for the displayed observation and restarts
 once if they disagree. Further conflicts require a manual refresh.
 
-### Private views and Live selections
-
-Admin stores versioned filter and order definitions in
-`/api/me/library-views`. The authenticated administrator owns each view in
-one library. Validate shelf and system references again on read. An
-unsupported definition or missing target requires explicit replacement.
-Exclude pagination, selection and layout from the saved definition.
+### Live selections and collection writes
 
 `/api/me/library-selection` holds one ordered selection per administrator.
 An edit locks the user row, checks the strong revision precondition
@@ -182,6 +176,27 @@ section. A different library can see only the selection summary. After
 30 minutes without an edit the set is unusable. The next successful
 selection write cleans up expired rows. These resources do not mutate
 published membership or enqueue jobs.
+
+The Admin game selection preview and batch apply operations accept a
+Live library ID and basket revision as an alternative to explicit IDs or
+a catalog capture. The server resolves the caller’s unexpired selection
+and verifies its generation. Only collection destinations are valid.
+Existing destinations and new Curated collections receive net additions
+in basket order. Editing a Dynamic collection this way adds handpicks.
+
+Only a complete all-matches capture with transferable predicates can
+create a Dynamic collection. Store its original system and genre with the
+selection. Adding a different game or trimming the set makes it explicit.
+Excluding or restoring individual games keeps the rule available. Resolve
+the full catalog predicate at review and apply, retain exclusions as rule
+skips and identify additional matches outside the original selection.
+Those matches lead the paged review without changing the collection sort.
+
+At apply, lock the source library and the selection owner, recheck the
+review receipt and consume the exact selection in the collection write
+transaction. A failed write preserves the selection. A successful creation
+can replay its receipt after consumption. Creating a collection leaves
+library sources, shelves and publication untouched.
 
 ## Individual game picks
 

@@ -10,9 +10,12 @@ import {
   Stack,
   Text,
 } from '@mantine/core';
-import { IconCheck, IconChevronRight, IconListCheck } from '@tabler/icons-react';
+import type { LiveSelectionPage } from '@romd/admin-api-client';
+import { IconCheck, IconChevronRight, IconListCheck, IconPlus, IconX } from '@tabler/icons-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { ArtworkFrame } from '../../components/ArtworkFrame';
+import { BulkAddTo } from './BulkAddTo';
 import classes from './LibraryBrowser.module.css';
 import type { LibraryBrowserState } from './useLibraryBrowser';
 import type { LiveSelectionState } from './useLiveSelection';
@@ -26,6 +29,9 @@ export function LiveSelectionTools({
 }) {
   const { start, total, data } = browser;
   const ids = data?.titles.items.map((t) => t.id) ?? [];
+  // On a single page the one action still needs an all-matches capture for Dynamic.
+  // With a basket, keep the option to append the page instead of replacing it.
+  const showPage = total !== ids.length || s.occupied;
   const allChecked = ids.every((id) => s.checked.has(id));
   const range = start
     ? `${start.toLocaleString()}–${(start + ids.length - 1).toLocaleString()}`
@@ -77,17 +83,19 @@ export function LiveSelectionTools({
         </>
       ) : (
         <>
-          <Button
-            size="xs"
-            px="xs"
-            variant="light"
-            leftSection={allChecked ? <IconCheck size={14} /> : null}
-            disabled={s.busy || allChecked}
-            onClick={() => s.change('Include', ids)}
-          >
-            {allChecked ? 'Selected' : 'Select'}{' '}
-            {ids.length === 1 && start ? `game ${start.toLocaleString()}` : `games ${range}`}
-          </Button>
+          {showPage && (
+            <Button
+              size="xs"
+              px="xs"
+              variant="light"
+              leftSection={allChecked ? <IconCheck size={14} /> : null}
+              disabled={s.busy || allChecked}
+              onClick={() => s.change('Include', ids)}
+            >
+              {allChecked ? 'Selected' : 'Select'}{' '}
+              {ids.length === 1 && start ? `game ${start.toLocaleString()}` : `games ${range}`}
+            </Button>
+          )}
           {s.saving && (
             <Text
               size="xs"
@@ -98,19 +106,17 @@ export function LiveSelectionTools({
               Updating selection…
             </Text>
           )}
-          {total !== undefined &&
-            total > 0 &&
-            (total > ids.length || s.outside > 0 || !!s.basket?.excluded) && (
-              <Button
-                size="xs"
-                px="xs"
-                variant="subtle"
-                disabled={s.busy}
-                onClick={() => s.change('All')}
-              >
-                Select all {total.toLocaleString()} {total === 1 ? 'match' : 'matches'}
-              </Button>
-            )}
+          {total !== undefined && total > 0 && (
+            <Button
+              size="xs"
+              px="xs"
+              variant={showPage ? 'subtle' : 'light'}
+              disabled={s.busy}
+              onClick={() => s.change('All')}
+            >
+              {total === 1 ? 'Select 1 match' : `Select all ${total.toLocaleString()} matches`}
+            </Button>
+          )}
         </>
       )}
     </Group>
@@ -120,6 +126,26 @@ export function LiveSelectionTools({
 export function LiveSelectionBar({ selection: s }: { selection: LiveSelectionState }) {
   const { basket: b, confirm, section, history, details } = s;
   const next = details.data?.games.nextCursor;
+  // The review always refers to the exact revision that opened it, even after a refetch.
+  const [adding, setAdding] = useState<LiveSelectionPage>();
+  function finish(saved: boolean) {
+    setAdding(undefined);
+    s.finishAddition(saved);
+  }
+  const add = (
+    <Button
+      size="sm"
+      px="sm"
+      leftSection={<IconPlus size={16} />}
+      disabled={s.busy || !b?.selected || b.stale || !s.local || s.reviewingChange}
+      onClick={() => {
+        s.close();
+        setAdding(b);
+      }}
+    >
+      Add to…
+    </Button>
+  );
   const count = `${(b?.selected ?? 0).toLocaleString()} selected`;
   return (
     <>
@@ -190,11 +216,16 @@ export function LiveSelectionBar({ selection: s }: { selection: LiveSelectionSta
                 color="gray"
                 size="compact-sm"
                 ms="auto"
+                className={classes.clear}
+                aria-label="Clear selection"
+                title="Clear selection"
                 onClick={() => s.change('Clear')}
                 disabled={s.busy}
               >
-                Clear selection
+                <IconX size={16} />
+                <span className={classes.reviewLabel}> Clear selection</span>
               </Button>
+              {add}
             </>
           ) : (
             <Text size="sm">
@@ -210,6 +241,16 @@ export function LiveSelectionBar({ selection: s }: { selection: LiveSelectionSta
           )}
         </div>
       )}
+      {adding && (
+        <BulkAddTo
+          live={adding}
+          games={[]}
+          scope={adding.dynamicScope ?? {}}
+          exceptions={[]}
+          onClose={() => finish(false)}
+          onSaved={() => finish(true)}
+        />
+      )}
       <Drawer
         position="right"
         size="lg"
@@ -224,12 +265,19 @@ export function LiveSelectionBar({ selection: s }: { selection: LiveSelectionSta
       >
         {b && s.local && (
           <Stack gap="sm">
-            <Text
-              size="sm"
-              c="dimmed"
+            <Group
+              justify="space-between"
+              gap="xs"
             >
-              {b.libraryName} · Live · Expires 30 minutes after your last edit
-            </Text>
+              <Text
+                size="sm"
+                c="dimmed"
+                flex={1}
+              >
+                {b.libraryName} · Live · Expires 30 minutes after your last edit
+              </Text>
+              {add}
+            </Group>
             {b.stale && (
               <Alert
                 color="orange"

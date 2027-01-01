@@ -252,7 +252,9 @@ export function useLiveSelection(browser: LibraryBrowserState, actor: string) {
           impact +
           ' This replaces the entire selection, including exclusions, with ' +
           (action === 'All'
-            ? `all ${browser.total?.toLocaleString()} matches.`
+            ? browser.total === 1
+              ? 'the only match.'
+              : `all ${browser.total?.toLocaleString()} matches.`
             : 'your new picks.'),
         label: 'Replace selection',
         accept,
@@ -334,6 +336,12 @@ export function useLiveSelection(browser: LibraryBrowserState, actor: string) {
       setReview(undefined);
       browser.refresh();
       void summary.refetch();
+    },
+    finishAddition: (saved: boolean) => {
+      if (saved) setAnchor(undefined);
+      void client.invalidateQueries({
+        queryKey: prefix,
+      });
     },
     review,
     open,

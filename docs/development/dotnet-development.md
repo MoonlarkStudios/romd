@@ -309,9 +309,10 @@ drafts. Migration `20270101044404_AdditionalLibraryMemberships` adds secondary
 grants with indexes in both directions. The user row retains the starting
 assignment. Migration `20270101135050_PinVfsConnections` pins existing WebDAV
 connections to their current starting library. Migration
-`20270101184002_LibraryLiveCuration` adds private saved views and expiring,
-ordered Live selections with per-title exclusions. Schema readiness is
-version 127.
+`20270101184002_LibraryLiveCuration` adds expiring, ordered Live selections
+with per-title exclusions. Migration `20270101194424_RemoveSavedLibraryViews`
+drops the obsolete `LibraryViews` table and its data. Schema readiness is
+version 128.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

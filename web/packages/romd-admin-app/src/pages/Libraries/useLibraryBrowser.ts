@@ -3,7 +3,7 @@ import {
   type CountLibraryTitlesData,
   countLibraryTitles,
   type LibraryBrowseOrder,
-  type LibraryViewDefinition,
+  type LiveSelectionDefinition,
 } from '@romd/admin-api-client';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useState } from 'react';
@@ -193,26 +193,7 @@ export function useLibraryBrowser(libraryId: string) {
       version: 1,
       ...filters,
       order,
-    } satisfies LibraryViewDefinition,
-    openView: (view: LibraryViewDefinition) => {
-      setSearch(view.query ?? '');
-      // Opening even the already displayed view must fetch the latest Live matches.
-      change(
-        {
-          find: view.query ?? null,
-          systemKey: view.systemKey ?? null,
-          genre: view.genre ?? null,
-          onShelf: view.collectionId ?? null,
-          coverage: view.coverage === 'All' ? null : (view.coverage ?? null),
-          completeness: view.completeness === 'All' ? null : (view.completeness ?? null),
-          order: view.order,
-          layout: null,
-        },
-        [],
-        false,
-        attempt + 1,
-      );
-    },
+    } satisfies LiveSelectionDefinition,
     setLayout: (layout: string) => {
       const next = new URLSearchParams(params);
       next.set('layout', layout);

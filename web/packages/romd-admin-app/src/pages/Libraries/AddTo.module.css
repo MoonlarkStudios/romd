@@ -3,6 +3,7 @@
 .game { flex-wrap: nowrap; padding-bottom: var(--mantine-spacing-sm); border-bottom: 1px solid var(--mantine-color-default-border); }
 .copy { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .results, .review { overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.review > * { flex-shrink: 0; }
 .results { max-height: min(46dvh, 27rem); }
 .destination { display: flex; align-items: center; gap: var(--mantine-spacing-sm); width: 100%; padding: var(--mantine-spacing-xs); border-radius: var(--mantine-radius-sm); }
 .destination:enabled:hover, .destination:focus-visible { background: var(--mantine-color-default-hover); }

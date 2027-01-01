@@ -5,11 +5,6 @@ import { render } from '../../test/utils/render';
 import { LibraryWorkspace } from './LibraryWorkspace';
 
 const api = vi.hoisted(() => ({
-  listLibraryViews: vi.fn(),
-  getLibraryView: vi.fn(),
-  saveLibraryView: vi.fn(),
-  editLibraryView: vi.fn(),
-  deleteLibraryView: vi.fn(),
   inspectLiveSelection: vi.fn(),
   editLiveSelection: vi.fn(),
   browseLibraryTitles: vi.fn(),
@@ -955,18 +950,6 @@ it('counts the whole collection even when some matches are already handpicked or
   expect(screen.getByText(/1,800 available here/)).toBeVisible();
 });
 
-const liveView = {
-  id: 'mine',
-  name: 'SNES racers',
-  libraryId: 'home',
-  revision: 'v1',
-  definition: {
-    version: 1,
-    order: 'Name',
-    genre: 'Racing',
-    systemKey: 'snes',
-  },
-};
 const emptyBasket = {
   libraryId: null,
   revision: 'empty',
@@ -992,16 +975,6 @@ const activeBasket = {
   ],
 };
 function liveMocks() {
-  api.listLibraryViews.mockResolvedValue({
-    data: {
-      items: [
-        liveView,
-      ],
-    },
-  });
-  api.getLibraryView.mockResolvedValue({
-    data: liveView,
-  });
   api.inspectLiveSelection.mockResolvedValue({
     data: emptyBasket,
   });
@@ -1011,84 +984,6 @@ function liveMocks() {
     },
   });
 }
-it('saves a private Live question without the current page, game or selection, and opens it from the beginning', async () => {
-  liveMocks();
-  api.saveLibraryView.mockResolvedValue({
-    data: liveView,
-  });
-  open('&systemKey=snes&genre=Racing&after=last&order=Name&layout=grid', 'admin');
-  const save = await screen.findByRole('button', {
-    name: 'Save view',
-  });
-  await waitFor(() => expect(save).toBeEnabled());
-  fireEvent.click(save);
-  const dialog = within(await screen.findByRole('dialog'));
-  fireEvent.change(dialog.getByLabelText(/View name/), {
-    target: {
-      value: 'SNES racers',
-    },
-  });
-  fireEvent.click(
-    dialog.getByRole('button', {
-      name: 'Save view',
-    }),
-  );
-  await waitFor(() =>
-    expect(api.saveLibraryView).toHaveBeenCalledWith({
-      body: {
-        libraryId: 'home',
-        name: 'SNES racers',
-        definition: liveView.definition,
-      },
-    }),
-  );
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'SNES racers',
-    }),
-  );
-  await waitFor(() =>
-    expect(api.browseLibraryTitles.mock.lastCall?.[0].query).toMatchObject({
-      systemKey: 'snes',
-      genre: 'Racing',
-      cursor: undefined,
-      order: 'Name',
-    }),
-  );
-  const active = screen.getByRole('button', {
-    name: 'SNES racers',
-  });
-  await waitFor(() => expect(active).toBeEnabled());
-  const requests = api.browseLibraryTitles.mock.calls.length;
-  api.browseLibraryTitles.mockResolvedValue(result('G12481'));
-  fireEvent.click(active);
-  expect(
-    await screen.findByRole('link', {
-      name: 'G12481',
-    }),
-  ).toBeVisible();
-  expect(api.browseLibraryTitles).toHaveBeenCalledTimes(requests + 1);
-});
-it('keeps the current filters until the curator explicitly repairs a missing shelf', async () => {
-  liveMocks();
-  api.getLibraryView.mockResolvedValue({
-    data: {
-      ...liveView,
-      repairReason: 'This shelf is no longer in Live.',
-    },
-  });
-  open('&find=Solar', 'admin');
-  const view = await screen.findByRole('button', {
-    name: 'SNES racers',
-  });
-  await waitFor(() => expect(view).toBeEnabled());
-  fireEvent.click(view);
-  expect(await screen.findByText(/This shelf is no longer in Live/)).toBeVisible();
-  expect(screen.getByLabelText('Search games')).toHaveValue('Solar');
-  expect(api.browseLibraryTitles).toHaveBeenCalledTimes(1);
-  expect(api.editLibraryView).not.toHaveBeenCalled();
-});
 it('selects a bounded page and confirms replacing it with an observed query without matching IDs', async () => {
   liveMocks();
   api.inspectLiveSelection
@@ -1278,4 +1173,174 @@ it('does not reopen review when an exclusion finishes after dismissal', async ()
     }),
   ).toBeVisible();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('opens the shared Add to flow from Live using the captured rule and basket revision', async () => {
+  liveMocks();
+  api.inspectLiveSelection.mockResolvedValue({
+    data: {
+      ...activeBasket,
+      dynamicScope: {
+        systemKey: 'snes',
+        genre: 'Racing',
+      },
+    },
+  });
+  api.previewGameSelection.mockResolvedValue({
+    data: {
+      catalog: {
+        destination: 'Racers',
+        catalogOnly: 1,
+        alreadyPicked: 0,
+        automatic: 0,
+        blocked: 0,
+      },
+      addCount: 221,
+      removeCount: 0,
+      savedSkips: 2,
+      reviewKey: 'checked',
+      audiences: [],
+      items: {
+        items: [
+          {
+            id: 'other',
+            name: 'Night shift',
+            system: {
+              key: 'snes',
+            },
+            ruleAction: 'CatalogOnly',
+          },
+        ],
+      },
+    },
+  });
+  api.applyGameSelection.mockResolvedValue({
+    data: {
+      sourceCollectionId: 'racers',
+      pickedCount: 221,
+    },
+  });
+  open('&find=Solar', 'admin');
+  const add = await screen.findByRole('button', {
+    name: 'Add to…',
+  });
+  await waitFor(() => expect(add).toBeEnabled());
+  expect(screen.queryByText('Save view')).toBeNull();
+  fireEvent.click(add);
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.queryByText(/Make a library exception/)).toBeNull();
+  fireEvent.click(await dialog.findByText('New collection'));
+  expect(dialog.getByText(/Follow SNES · Racing across the full catalog/)).toBeVisible();
+  fireEvent.change(dialog.getByLabelText(/Collection name/), {
+    target: {
+      value: 'Racers',
+    },
+  });
+  fireEvent.click(dialog.getByText('Dynamic · Update automatically'));
+  fireEvent.click(dialog.getByText('Review collection'));
+  expect(await dialog.findByText('1 game outside Household')).toBeVisible();
+  expect(dialog.getByText(/Outside this library/)).toBeVisible();
+  const batch = api.previewGameSelection.mock.calls.at(-1)?.[0].body.catalog;
+  expect(batch).toMatchObject({
+    target: 'Collection',
+    titles: [],
+    except: [],
+    live: {
+      libraryId: 'home',
+      version: 'picks',
+    },
+    create: {
+      behavior: 'Smart',
+      keepUpdated: true,
+      name: 'Racers',
+    },
+  });
+  expect(batch.scope).toBeUndefined();
+  expect(batch.matchKey).toBeUndefined();
+  api.inspectLiveSelection.mockResolvedValue({
+    data: emptyBasket,
+  });
+  fireEvent.click(dialog.getByText('Create collection'));
+  await waitFor(() =>
+    expect(api.applyGameSelection).toHaveBeenCalledWith({
+      body: {
+        selection: null,
+        reviewKey: 'checked',
+        catalog: batch,
+      },
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', {
+        name: 'Add to…',
+      }),
+    ).toBeNull(),
+  );
+});
+
+it('keeps a manual Live basket on cancel and only offers Curated creation', async () => {
+  liveMocks();
+  api.inspectLiveSelection.mockResolvedValue({
+    data: {
+      ...activeBasket,
+      dynamicUnavailableReason: 'Choose Select all matches to make a Dynamic collection.',
+    },
+  });
+  open('', 'admin');
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Add to…',
+    }),
+  );
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.click(await dialog.findByText('New collection'));
+  expect(dialog.getByText('Curated · Add once')).toBeVisible();
+  expect(dialog.queryByText(/Dynamic · Update/)).toBeNull();
+  expect(dialog.getByText(/Select all matches/)).toBeVisible();
+  fireEvent.click(dialog.getByText('Change destination'));
+  expect(await dialog.findByLabelText('Search collections')).toBeVisible();
+  fireEvent.keyDown(document.body, {
+    key: 'Escape',
+    code: 'Escape',
+  });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(
+    screen.getByRole('button', {
+      name: 'Review selection, 220 selected',
+    }),
+  ).toBeEnabled();
+  expect(api.applyGameSelection).not.toHaveBeenCalled();
+  expect(api.editLiveSelection).not.toHaveBeenCalled();
+});
+
+it('captures the filter even when all Live matches fit on the first page', async () => {
+  liveMocks();
+  api.countLibraryTitles.mockResolvedValue({
+    data: {
+      observationId: 'live',
+      count: 1,
+    },
+  });
+  open('&genre=Racing', 'admin');
+  const select = await screen.findByRole('button', {
+    name: 'Select 1 match',
+  });
+  await waitFor(() => expect(select).toBeEnabled());
+  expect(
+    screen.queryByRole('button', {
+      name: 'Select game 1',
+    }),
+  ).toBeNull();
+  fireEvent.click(select);
+  await waitFor(() => expect(api.editLiveSelection).toHaveBeenCalledOnce());
+  const { body } = api.editLiveSelection.mock.calls[0][0];
+  expect(body).toMatchObject({
+    action: 'All',
+    definition: {
+      genre: 'Racing',
+    },
+    replace: false,
+  });
+  expect(body.titleIds).toBeUndefined();
 });

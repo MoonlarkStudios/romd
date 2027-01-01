@@ -15,13 +15,7 @@ import {
   Tooltip,
   UnstyledButton,
 } from '@mantine/core';
-import {
-  useElementSize,
-  useHotkeys,
-  useLocalStorage,
-  useMediaQuery,
-  useMergedRef,
-} from '@mantine/hooks';
+import { useElementSize, useHotkeys, useLocalStorage, useMergedRef } from '@mantine/hooks';
 import type { LibraryPreviewCollection, LibraryPreviewTitle } from '@romd/admin-api-client';
 import {
   IconArrowLeft,
@@ -68,7 +62,6 @@ import { LibraryHeader } from './LibraryHeader';
 import { LibrarySections } from './LibrarySections';
 import { LiveSelectionBar, LiveSelectionTools } from './LiveSelection';
 import { libraryDirectory, previewPath } from './libraryNavigation';
-import { SavedLibraryViews } from './SavedLibraryViews';
 import { type LibraryBrowserState, useLibraryBrowser } from './useLibraryBrowser';
 import { type LiveSelectionState, useLiveSelection } from './useLiveSelection';
 
@@ -94,10 +87,8 @@ function ScopeRail({
   browser,
   shelves,
   arrange,
-  actor,
   selection,
 }: {
-  actor: string;
   selection: LiveSelectionState;
   browser: LibraryBrowserState;
   shelves: ReturnType<typeof useLibraryPreviewStats>;
@@ -105,19 +96,9 @@ function ScopeRail({
 }) {
   const [search, setSearch] = useState('');
   const { filters } = browser;
-  const compact = useMediaQuery('(max-width: 1050px)');
   const scope = (value: string) => selection.askBeforeSwitch(() => browser.scope(value));
   const active = filters.collectionId ? `s:${filters.collectionId}` : (filters.coverage ?? 'All');
   const options = shelves.data?.collections ?? [];
-  const saved = actor ? (
-    <SavedLibraryViews
-      actor={actor}
-      browser={browser}
-      compact={compact}
-      shelf={options.find((s) => s.collectionId === filters.collectionId)?.name}
-      onOpen={(definition) => selection.askBeforeSwitch(() => browser.openView(definition))}
-    />
-  ) : null;
   const shown = options.filter((s) =>
     s.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
   );
@@ -138,7 +119,6 @@ function ScopeRail({
             {label}
           </UnstyledButton>
         ))}
-        {!compact && saved}
         <Group
           justify="space-between"
           mt="lg"
@@ -227,7 +207,6 @@ function ScopeRail({
           ]}
           onChange={(v) => v && scope(v)}
         />
-        {compact && saved}
       </Group>
     </>
   );
@@ -622,7 +601,6 @@ function LiveBrowser({ libraryId, actor }: { libraryId: string; actor: string })
             browser={browser}
             shelves={shelves}
             arrange={tab('collections')}
-            actor={actor}
             selection={selection}
           />
           <div

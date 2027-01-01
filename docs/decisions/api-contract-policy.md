@@ -313,9 +313,10 @@ source call sites does not update installed console builds.
   - `/api/me` is the caller.
   - `/api/me/password`, `/api/me/sessions`, `/api/me/settings` and
     `/api/me/connections` are the caller's own resources.
-  - Admin keeps private Live filters under `/api/me/library-views` and the
-    caller’s ordered picks under `/api/me/library-selection`. Derive the
-    owner from authentication so sharing a library never shares a basket.
+  - Keep the Admin caller’s ordered Live picks under
+    `/api/me/library-selection`. Derive the owner from authentication
+    on reads, edits and collection writes so sharing a library never
+    shares a basket.
   - `/api/auth/*` holds only credential-flow endpoints.
 - **Consumer library selection** follows
   [host plane ownership](plane-ownership.md#consumer-library-selection).

@@ -61,18 +61,6 @@ Browsing never changes a shelf or publishes a draft. If the underlying data
 changes between pages, the browser restarts from the first page with your
 filters intact. Use **Refresh games** if the results change again.
 
-### Save a Live view
-
-Choose **Save view** to name the current search, filters and sort order.
-On a phone, open **Saved views** first. A view belongs to you in this
-library. Opening it starts at the first page of today’s matches. It leaves
-your checkboxes alone.
-
-Use the menu beside the view to rename it, replace its filters with the
-ones on screen or delete it. If a shelf, system or filter is no longer
-available, the view explains what changed. Cancel, set the filters you
-want, then choose **Use current filters** and review the replacement.
-
 ### Select and review games
 
 - Check individual games in the list or grid. Space toggles a focused
@@ -90,9 +78,33 @@ want, then choose **Use current filters** and review the replacement.
   games and optionally keep only the matches.
 - If Live changes, review what is still available before starting a new
   selection. **Clear selection** removes the picks and exclusions. The
-  selection expires 30 minutes after the last edit. Saved views remain.
+  selection expires 30 minutes after the last edit.
 
-Reviewing a selection leaves collections, access and publication unchanged.
+### Add Live games to a collection
+
+Choose **Add to…** in the selection bar or **Review selection**. Search
+for an existing collection or choose **New collection**.
+
+- **Existing collection** appends new handpicks in selection order.
+  Existing picks, automatic matches and saved exceptions keep their
+  places. Check the impact on other libraries before saving.
+- **Curated** keeps a one-time copy of your picks in selection order.
+  Use it for individual games, a page or range, or a filtered selection.
+- **Dynamic** follows the original system and genre across the full
+  catalog. Choose **Select all matches** first. With no filters the rule
+  covers the entire catalog. Clear title search, shelf and availability
+  filters before selecting all if you want a rule. Editing the search
+  after selecting games leaves the original rule intact.
+
+For example, Household may have 222 SNES racing games while Catalog has
+223. Exclude one and Curated starts with 221. Dynamic starts with 222,
+including the additional game shown first in review. **Skip** it to keep
+221. Both exclusions stay with the rule when the collection refreshes.
+
+Closing the dialog preserves your Live selection. Saving clears it. A
+new collection starts unattached. Add it in **Edit library** to use it
+for access or place it on Shelves. Review and publish library changes
+separately.
 
 ## Manage sources
 
