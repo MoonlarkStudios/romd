@@ -37,6 +37,9 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
     public IQueryable<Romd.Persistence.Enrichment.EnrichmentBatchMember> EnrichmentBatchMembers(int[] values) =>
         FromExpression(() => EnrichmentBatchMembers(values));
 
+    public DbSet<LibraryViewEntity> LibraryViews => Set<LibraryViewEntity>();
+    public DbSet<LiveSelectionEntity> LiveSelections => Set<LiveSelectionEntity>();
+    public DbSet<LiveSelectionItem> LiveSelectionItems => Set<LiveSelectionItem>();
     public DbSet<AdditionalLibraryMembership> AdditionalLibraryMemberships => Set<AdditionalLibraryMembership>();
     public DbSet<VfsConnectionEntity> VfsConnections => Set<VfsConnectionEntity>();
     public DbSet<RomVerificationEntity> Verifications => Set<RomVerificationEntity>();
@@ -282,6 +285,7 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
         VfsConnectionEntity.Configure(modelBuilder.Entity<VfsConnectionEntity>());
         ConsumerWebAppRegistrationEntity.Configure(modelBuilder.Entity<ConsumerWebAppRegistrationEntity>());
         AccountSessionEntity.Configure(modelBuilder.Entity<AccountSessionEntity>());
+        LibraryCuration.Configure(modelBuilder);
         ConfigureIdentityExtensions(modelBuilder);
     }
 

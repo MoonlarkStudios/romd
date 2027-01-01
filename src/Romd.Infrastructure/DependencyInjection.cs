@@ -512,6 +512,7 @@ public static class DependencyInjection
         services.AddScoped<IBundlePlanner, LibraryDraftEvaluator>();
         services.AddScoped<IBundleRepository, BundleRepository>();
         services.AddScoped<Romd.Admin.Application.Libraries.Queries.BrowseLibrary.ILibraryBrowser, LibraryDraftEvaluator>();
+        services.AddScoped<Romd.Admin.Application.Libraries.ILiveCuration, LibraryDraftEvaluator>();
         services.AddScoped<ITaxonomyResolver<Region>>(sp =>
             new TaxonomyResolver<Region>(
                 sp.GetRequiredService<ITaxonomyRepository<Region>>(),

@@ -717,7 +717,10 @@ public sealed class OpenApiBoundaryTests
         {
             ["/api/me"] = ["get"],
             ["/api/me/password"] = ["put"],
-            ["/api/me/sessions"] = ["delete", "get"]
+            ["/api/me/sessions"] = ["delete", "get"],
+            ["/api/me/library-views"] = ["get", "post"],
+            ["/api/me/library-views/{viewId}"] = ["delete", "get", "patch"],
+            ["/api/me/library-selection"] = ["get", "patch"]
         };
         paths.Where(path => path == "/api/me" || path.StartsWith("/api/me/", StringComparison.Ordinal))
             .Order().ShouldBe(selfOperations.Keys.Order());

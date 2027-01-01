@@ -16,7 +16,7 @@ namespace Romd.Persistence.Repositories;
 public sealed partial class LibraryDraftEvaluator : ILibraryBrowser
 {
     private sealed record BrowsePosition(int Id, string Observation);
-    private sealed record BrowseScope(string Name, DateTimeOffset? PublishedAt, bool Pending, string Observation);
+    private sealed record BrowseScope(string Name, DateTimeOffset? PublishedAt, bool Pending, string Observation, string Generation);
     private sealed class BrowseRow
     {
         public required int Id { get; init; }
@@ -134,7 +134,9 @@ public sealed partial class LibraryDraftEvaluator : ILibraryBrowser
         var versions = await BrowseVersionsAsync(ct);
         string observation = KeysetCursor.Fingerprint("library.live.browse.v1", filters, library.MaterializationGeneration,
             library.LastMaterializedAt, versions);
-        return new BrowseScope(library.Name, library.LastMaterializedAt, library.Pending, observation);
+        var generation = KeysetCursor.Fingerprint("library.live.generation.v1", filters.LibraryId,
+            library.MaterializationGeneration, library.LastMaterializedAt, versions);
+        return new BrowseScope(library.Name, library.LastMaterializedAt, library.Pending, observation, generation);
     }
 
     private Task<long[]> BrowseVersionsAsync(CancellationToken ct) =>

@@ -17,6 +17,7 @@ public static class RomdAdminEndpointRouteExtensions
         api.MapAuthEndpoints();
         api.MapUserEndpoints();
         api.MapLibraryEndpoints();
+        api.MapLiveCurationEndpoints();
         api.MapUploadEndpoints();
         api.MapJobEndpoints();
         api.MapDatEndpoints();

@@ -914,6 +914,20 @@ export type DiscSetMemberEdit = {
 
 export type DownloadTicketTarget = 'Title' | 'Release' | 'Rom' | 'ExportJob';
 
+export type EditLibraryViewRequest = {
+    name: string;
+    definition?: null | LibraryViewDefinition;
+};
+
+export type EditLiveSelectionRequest = {
+    libraryId: string;
+    action: LiveSelectionAction;
+    definition: LibraryViewDefinition;
+    observationId: string;
+    titleIds?: null | Array<string>;
+    replace?: boolean;
+};
+
 export type EnrichmentAssessment = {
     titleId: string;
     titleName: string;
@@ -1928,6 +1942,46 @@ export type LibraryTitleVisibility = {
     exception?: null | LibraryExceptionReview;
 };
 
+export type LibraryViewDefinition = {
+    version: number;
+    order: LibraryBrowseOrder;
+    collectionId?: null | string;
+    query?: null | string;
+    systemKey?: null | string;
+    genre?: null | string;
+    coverage?: 'All' | 'Uncovered' | 'Multiple';
+    completeness?: 'All' | 'Playable' | 'Incomplete';
+};
+
+export type LiveSelectionAction = 'Include' | 'Exclude' | 'Range' | 'All' | 'KeepMatching' | 'Restore' | 'Clear';
+
+export type LiveSelectionGame = {
+    position: number;
+    title: LibraryPreviewTitle;
+    outside: boolean;
+};
+
+export type LiveSelectionPage = {
+    revision: string;
+    libraryId: null | string;
+    libraryName: null | string;
+    expiresAt: null | string;
+    selected: number;
+    excluded: number;
+    outside: number;
+    unavailable: number;
+    stale: boolean;
+    observationId: null | string;
+    checkedIds: Array<string>;
+    games: PageOfLiveSelectionGame;
+};
+
+export type LiveSelectionReceipt = {
+    revision: string;
+};
+
+export type LiveSelectionSection = 'Selected' | 'Outside' | 'Excluded';
+
 export type ManagedSystem = {
     key: string;
     name: string;
@@ -2335,6 +2389,12 @@ export type PageOfLibraryTitleReleaseDiagnostics = {
     hasNextPage: boolean;
 };
 
+export type PageOfLiveSelectionGame = {
+    items: Array<LiveSelectionGame>;
+    nextCursor?: null | string;
+    hasNextPage: boolean;
+};
+
 export type PageOfManagedSystem = {
     items: Array<ManagedSystem>;
     nextCursor?: null | string;
@@ -2415,6 +2475,12 @@ export type PageOfRom = {
 
 export type PageOfSavedArtwork = {
     items: Array<SavedArtwork>;
+    nextCursor?: null | string;
+    hasNextPage: boolean;
+};
+
+export type PageOfSavedLibraryView = {
+    items: Array<SavedLibraryView>;
     nextCursor?: null | string;
     hasNextPage: boolean;
 };
@@ -2943,6 +3009,21 @@ export type SavedGameRule = {
     genre: null | string;
     localFilesOnly: boolean;
     matchCount: number;
+};
+
+export type SavedLibraryView = {
+    id: string;
+    libraryId: string;
+    name: string;
+    definition: null | LibraryViewDefinition;
+    repairReason: null | string;
+    revision: string;
+};
+
+export type SaveLibraryViewRequest = {
+    libraryId: string;
+    name: string;
+    definition: LibraryViewDefinition;
 };
 
 export type SelectionOrigin = {
@@ -6219,6 +6300,289 @@ export type ApplyGameSelectionResponses = {
 };
 
 export type ApplyGameSelectionResponse = ApplyGameSelectionResponses[keyof ApplyGameSelectionResponses];
+
+export type ListLibraryViewsData = {
+    body?: never;
+    path?: never;
+    query: {
+        libraryId: string;
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/me/library-views';
+};
+
+export type ListLibraryViewsErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type ListLibraryViewsError = ListLibraryViewsErrors[keyof ListLibraryViewsErrors];
+
+export type ListLibraryViewsResponses = {
+    /**
+     * OK
+     */
+    200: PageOfSavedLibraryView;
+};
+
+export type ListLibraryViewsResponse = ListLibraryViewsResponses[keyof ListLibraryViewsResponses];
+
+export type SaveLibraryViewData = {
+    body: SaveLibraryViewRequest;
+    path?: never;
+    query?: never;
+    url: '/api/me/library-views';
+};
+
+export type SaveLibraryViewErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type SaveLibraryViewError = SaveLibraryViewErrors[keyof SaveLibraryViewErrors];
+
+export type SaveLibraryViewResponses = {
+    /**
+     * Created
+     */
+    201: SavedLibraryView;
+};
+
+export type SaveLibraryViewResponse = SaveLibraryViewResponses[keyof SaveLibraryViewResponses];
+
+export type DeleteLibraryViewData = {
+    body?: never;
+    headers: {
+        /**
+         * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
+         */
+        'If-Match': string;
+    };
+    path: {
+        viewId: string;
+    };
+    query?: never;
+    url: '/api/me/library-views/{viewId}';
+};
+
+export type DeleteLibraryViewErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Precondition Required
+     */
+    428: ProblemDetails;
+};
+
+export type DeleteLibraryViewError = DeleteLibraryViewErrors[keyof DeleteLibraryViewErrors];
+
+export type DeleteLibraryViewResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteLibraryViewResponse = DeleteLibraryViewResponses[keyof DeleteLibraryViewResponses];
+
+export type GetLibraryViewData = {
+    body?: never;
+    path: {
+        viewId: string;
+    };
+    query?: never;
+    url: '/api/me/library-views/{viewId}';
+};
+
+export type GetLibraryViewErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type GetLibraryViewError = GetLibraryViewErrors[keyof GetLibraryViewErrors];
+
+export type GetLibraryViewResponses = {
+    /**
+     * OK
+     */
+    200: SavedLibraryView;
+};
+
+export type GetLibraryViewResponse = GetLibraryViewResponses[keyof GetLibraryViewResponses];
+
+export type EditLibraryViewData = {
+    body: EditLibraryViewRequest;
+    headers: {
+        /**
+         * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
+         */
+        'If-Match': string;
+    };
+    path: {
+        viewId: string;
+    };
+    query?: never;
+    url: '/api/me/library-views/{viewId}';
+};
+
+export type EditLibraryViewErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+    /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Precondition Required
+     */
+    428: ProblemDetails;
+};
+
+export type EditLibraryViewError = EditLibraryViewErrors[keyof EditLibraryViewErrors];
+
+export type EditLibraryViewResponses = {
+    /**
+     * OK
+     */
+    200: SavedLibraryView;
+};
+
+export type EditLibraryViewResponse = EditLibraryViewResponses[keyof EditLibraryViewResponses];
+
+export type InspectLiveSelectionData = {
+    body?: never;
+    path?: never;
+    query: {
+        libraryId: string;
+        collectionId?: string;
+        query?: string;
+        systemKey?: string;
+        genre?: string;
+        coverage?: LibraryCoverage;
+        completeness?: LibraryCompleteness;
+        section?: LiveSelectionSection;
+        titleIds?: Array<string>;
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/me/library-selection';
+};
+
+export type InspectLiveSelectionErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type InspectLiveSelectionError = InspectLiveSelectionErrors[keyof InspectLiveSelectionErrors];
+
+export type InspectLiveSelectionResponses = {
+    /**
+     * OK
+     */
+    200: LiveSelectionPage;
+};
+
+export type InspectLiveSelectionResponse = InspectLiveSelectionResponses[keyof InspectLiveSelectionResponses];
+
+export type EditLiveSelectionData = {
+    body: EditLiveSelectionRequest;
+    headers: {
+        /**
+         * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
+         */
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/me/library-selection';
+};
+
+export type EditLiveSelectionErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+    /**
+     * Precondition Failed
+     */
+    412: ProblemDetails;
+    /**
+     * Precondition Required
+     */
+    428: ProblemDetails;
+};
+
+export type EditLiveSelectionError = EditLiveSelectionErrors[keyof EditLiveSelectionErrors];
+
+export type EditLiveSelectionResponses = {
+    /**
+     * OK
+     */
+    200: LiveSelectionReceipt;
+};
+
+export type EditLiveSelectionResponse = EditLiveSelectionResponses[keyof EditLiveSelectionResponses];
 
 export type UploadData = {
     body: {
