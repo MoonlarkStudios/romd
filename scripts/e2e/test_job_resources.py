@@ -247,8 +247,15 @@ class AdmissionIdentityTests(unittest.TestCase):
                 order = []
                 def request(host, path, **options):
                     order.append(('call', host, path))
-                    if path == '/api/users/current-admin/library':
-                        self.assertEqual(('If-Match: "current-revision"',), options.get('headers'))
+                    if path == '/api/users/current-admin/library-access':
+                        self.assertEqual('PATCH', options['method'])
+                        added = order.count(('call', host, path)) == 2
+                        revision = 'after-add' if added else 'current-revision'
+                        self.assertEqual((f'If-Match: "{revision}"',), options['headers'])
+                        self.assertEqual({'action': 'SetStarting' if added else 'Add', 'libraryId': 'library'},
+                                         options['payload'])
+                        return 200, {}, json.dumps({'revision': 'after-add', 'memberships': [
+                            {'libraryId': 'library', 'isStarting': added}]}).encode()
                     if path == '/api/libraries':
                         return 201, {}, b'{"id":"library"}'
                     if host == chd.CONSUMER_HOST:
@@ -258,8 +265,8 @@ class AdmissionIdentityTests(unittest.TestCase):
                     order.append(('json', host, path))
                     if path == '/api/roms/rom':
                         return rom
-                    if path == '/api/users/current-admin':
-                        return {'assignmentRevision': 'current-revision'}
+                    if path == '/api/users/current-admin/library-access':
+                        return {'revision': 'current-revision'}
                     self.assertEqual('/api/me', path)
                     return {'id': 'current-admin'}
                 run.api.call.side_effect, run.api.json.side_effect = request, read
@@ -267,12 +274,14 @@ class AdmissionIdentityTests(unittest.TestCase):
                 with patch.object(chd, 'recipe_measurement', return_value={}):
                     run.assert_serving_admission()
                 me = order.index(('json', chd.ADMIN_HOST, '/api/me'))
-                assignment = order.index(('call', chd.ADMIN_HOST, '/api/users/current-admin/library'))
+                assignment = order.index(('call', chd.ADMIN_HOST, '/api/users/current-admin/library-access'))
                 forgotten = order.index(('forget', chd.ADMIN_HOST))
                 consumer = order.index(('call', chd.CONSUMER_HOST, '/api/titles/title'))
                 self.assertLess(me, assignment)
                 self.assertLess(assignment, forgotten)
-                self.assertLess(forgotten, consumer)
+                self.assertEqual([('forget', chd.ADMIN_HOST),
+                                  ('call', chd.ADMIN_HOST, '/api/users/current-admin/library-access'),
+                                  ('forget', chd.ADMIN_HOST)], order[forgotten:consumer])
 
 
 class OriginalLayoutPaginationTests(unittest.TestCase):

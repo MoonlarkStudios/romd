@@ -335,14 +335,23 @@ def main():
             library_id = json.loads(body)['id']
             assert request(admin, f'/api/libraries/{library_id}/materialize', token=admin_token,
                            method='POST')[0] == 202, 'VFS publication did not queue'
-            # Changing our own library revokes existing sessions, including admin_token.
-            # Finish admin operations before assigning access, then sign in again as a consumer.
-            status, _, account = request(admin, f'/api/users/{user_id}', token=admin_token)
+            # Mount issuance pins the starting library. A fresh account may already have one.
+            access_path = f'/api/users/{user_id}/library-access'
+            status, _, body = request(admin, access_path, token=admin_token)
             assert status == 200, 'VFS account lookup failed'
-            revision = json.loads(account)['assignmentRevision']
-            assert request(admin, f'/api/users/{user_id}/library', token=admin_token,
-                           method='PUT', payload={'libraryId': library_id},
-                           extra_headers={'If-Match': f'"{revision}"'})[0] == 200, 'VFS assignment failed'
+            access = json.loads(body)
+            for action in ('Add', 'SetStarting'):
+                if action == 'SetStarting':
+                    admin_token = sign_in(admin, 'romd-admin-spa')  # Add revoked the previous session.
+                status, _, body = request(admin, access_path, token=admin_token, method='PATCH',
+                                          payload={'action': action, 'libraryId': library_id},
+                                          extra_headers={'If-Match': f'"{access["revision"]}"'})
+                assert status == 200, f'VFS library {action} failed ({status})'
+                access = json.loads(body)
+                if any(row['libraryId'] == library_id and row['isStarting'] for row in access['memberships']):
+                    break
+            else:
+                raise AssertionError('VFS library did not become the starting library')
             assert request(consumer, '/vfs/library/', method='PROPFIND', extra_headers={'Depth': '1'})[0] == 401
             # Release setup: consumer sign-in manages a registered connection whose app password reads /vfs.
             consumer_token = sign_in(consumer, 'romd-consumer-spa')

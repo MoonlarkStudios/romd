@@ -152,11 +152,7 @@ class CdQualification(chd.Qualification):
         status, _, body = self.api.call(chd.ADMIN_HOST, '/api/libraries', expect=(201,), payload={'name':self.run_id,'configuration':{'includeUntrackedTitles':True,'contentRatingPolicy':{'unknownRatingPolicy':'Allow'}}})
         library = json.loads(body)['id']
         self.api.call(chd.ADMIN_HOST, f'/api/libraries/{library}/materialize', method='POST', expect=(202,))
-        user = self.api.json(chd.ADMIN_HOST, '/api/me')['id']
-        revision = self.api.json(chd.ADMIN_HOST, f'/api/users/{user}')['assignmentRevision']
-        self.api.call(chd.ADMIN_HOST, f'/api/users/{user}/library', method='PUT',
-                      headers=(f'If-Match: "{revision}"',), payload={'libraryId': library})
-        self.api.forget(chd.ADMIN_HOST)
+        chd.start_in_fixture_library(self.api, library)
         deadline = time.monotonic()+600
         while True:
             status, _, body = self.api.call(chd.CONSUMER_HOST, f'/api/titles/{self.title_id}', expect=None)

@@ -1148,6 +1148,21 @@ class Api:
 
 
 
+def start_in_fixture_library(api, library_id):
+    """Use the published fixture for unscoped downloads, preserving earlier memberships."""
+    user = api.json(ADMIN_HOST, '/api/me')['id']
+    path = f'/api/users/{user}/library-access'
+    access = api.json(ADMIN_HOST, path)
+    for action in ('Add', 'SetStarting'):
+        _, _, body = api.call(ADMIN_HOST, path, method='PATCH', headers=(f'If-Match: "{access["revision"]}"',),
+                              payload={'action': action, 'libraryId': library_id})
+        api.forget(ADMIN_HOST)  # Each change revokes the session.
+        access = json.loads(body)
+        if any(row['libraryId'] == library_id and row['isStarting'] for row in access['memberships']):
+            return
+    raise HarnessError('The fixture did not become the starting library')
+
+
 def require_verified_selection(job):
     selection = job.get('selection') or {}
     require(job.get('phase') == 'Completed' and job.get('outcome') == 'Completed'
@@ -1735,11 +1750,7 @@ class Qualification:
                 'includeUntrackedTitles': True, 'contentRatingPolicy': {'unknownRatingPolicy': 'Allow'}}})
         library_id = json.loads(body)['id']
         self.api.call(ADMIN_HOST, f'/api/libraries/{library_id}/materialize', method='POST', expect=(202,))
-        user_id = self.api.json(ADMIN_HOST, '/api/me')['id']
-        revision = self.api.json(ADMIN_HOST, f'/api/users/{user_id}')['assignmentRevision']
-        self.api.call(ADMIN_HOST, f'/api/users/{user_id}/library', method='PUT',
-                      headers=(f'If-Match: "{revision}"',), payload={'libraryId': library_id})
-        self.api.forget(ADMIN_HOST)
+        start_in_fixture_library(self.api, library_id)
         deadline = time.monotonic() + 600
         while True:
             status, _, _ = self.api.call(CONSUMER_HOST, f'/api/titles/{self.title_id}', expect=None)

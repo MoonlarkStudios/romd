@@ -126,7 +126,7 @@ async function pagedItems(page, path) {
   }
 }
 
-export async function ensureFixture(page, config) {
+export async function ensureFixture(page, config, signInAgain) {
   const existing = await pagedItems(page, '/api/libraries');
   const matching = existing.filter((library) => library.name === fixtureName);
   const me = await api(page, '/api/me');
@@ -160,11 +160,18 @@ export async function ensureFixture(page, config) {
   await api(page, `/api/libraries/${id}/materialize`, { method: 'POST' });
   await poll(() => api(page, `/api/libraries/${id}`), (result) => Boolean(result.json.lastMaterializedAt)
     && result.json.needsMaterialization === false && result.json.itemCount === 1, 'Synthetic library publication');
-  // Assignment invalidates this admin session. All admin operations precede it.
-  const user = await api(page, `/api/users/${me.json.id}`);
-  await api(page, `/api/users/${me.json.id}/library`, {
-    method: 'PUT', json: { libraryId: id }, headers: { 'If-Match': `"${user.json.assignmentRevision}"` },
-  });
+  const accessPath = `/api/users/${me.json.id}/library-access`;
+  let { json: access } = await api(page, accessPath);
+  // Every edit revokes this session. The first grant is automatically the starting library.
+  for (const action of ['Add', 'SetStarting']) {
+    if (action === 'SetStarting') page = await signInAgain();
+    const result = await api(page, accessPath, {
+      method: 'PATCH', json: { action, libraryId: id }, headers: { 'If-Match': `"${access.revision}"` },
+    });
+    access = result.json;
+    if (access.memberships.some((row) => row.libraryId === id && row.isStarting)) break;
+    if (action === 'SetStarting') throw new Error('Qualification library is not the starting library');
+  }
   return { librarySha256: hash(id), adminUserSha256: hash(me.json.id) };
 }
 
@@ -274,7 +281,7 @@ export async function qualifyBrowser(config, chromium) {
         cancelled: request.failure()?.errorText === 'net::ERR_ABORTED', stage,
       });
     });
-    const admin = await context.newPage();
+    let admin = await context.newPage();
     stage = 'admin-browser-sign-in';
     await signIn(admin, 'admin', config, diagnostics);
     stage = 'admin-deployment-version';
@@ -282,7 +289,20 @@ export async function qualifyBrowser(config, chromium) {
     await admin.getByText(`Version ${config.expectedReleaseTag}`, { exact: true }).waitFor();
     diagnostics.checks.adminDeploymentVersion = true;
     stage = 'synthetic-content-provisioning';
-    const state = await ensureFixture(admin, config);
+    // Leave the polling dashboard before each self-revoking edit. Keep the same
+    // origin and signed-in tab without issuing background requests on a revoked session.
+    const finishSignIn = async () => {
+      await admin.waitForLoadState('networkidle');
+      await admin.goto(`${config.adminOrigin}/favicon.svg`);
+    };
+    if (config.allowProvision) await finishSignIn();
+    const state = await ensureFixture(admin, config, async () => {
+      await admin.close();
+      admin = await context.newPage();
+      await signIn(admin, 'admin', config, diagnostics);
+      await finishSignIn();
+      return admin;
+    });
     await admin.close();
     const consumer = await context.newPage();
     discovery = observePlaybackDiscovery(consumer, config);
