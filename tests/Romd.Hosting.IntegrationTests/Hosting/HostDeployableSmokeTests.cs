@@ -86,6 +86,7 @@ public sealed class HostDeployableSmokeTests
         "/api/me/play-later",
         "/api/me/play-later/membership",
         "/api/me/play-later/{titleId}",
+        "/api/me/libraries",
         "/api/me/library",
         "/api/me/library/publication",
         "/api/me/library/systems",

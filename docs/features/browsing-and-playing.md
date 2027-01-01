@@ -1,9 +1,27 @@
 # Browsing and playing
 
-Use the **consumer portal** to browse the library assigned to your account.
+Use the **consumer portal** to browse games available to your account.
 Your administrator manages catalog sources, imports, ratings and library
 publication in the separate admin portal. If you have no library or an empty
 one, ask them to check the [first-library setup](first-library.md#if-the-library-looks-empty).
+
+## Switch libraries
+
+With one available library, the portal opens it directly. With several,
+select the library name beside the ROMD logo. On smaller screens, open
+navigation first. With a controller, open the Quick menu and choose
+**Switch library**. Pick a name to open its Home. The check marks your
+current choice.
+
+Each tab keeps its selection through refresh. New visits start with your
+last choice in this browser. Other devices keep their own selection. If
+your previous library becomes unavailable, confirm which library to open.
+
+Browse, search, shelves, Play Later and play history show games available
+in the selected library. Switching back restores visibility of previously
+saved games. Browser saves stay on this device. Anyone who has access to
+both libraries can open both. For a child, use a separate account limited
+to the intended library.
 
 ## Find a game
 

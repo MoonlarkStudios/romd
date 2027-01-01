@@ -121,8 +121,7 @@ The library list and **Settings** show both games and releases. One game can hav
 several releases, such as regional versions or revisions.
 
 In **People**, use **Assign a person**. Create accounts through **Manage people
-and roles** when needed. Each person has one assigned library, wherever they
-play. Use **Preview → Live** to inspect the audience's published experience.
+and roles** when needed. This sets the person's starting library. Use **Preview → Live** to inspect the audience's published experience.
 
 To offer a library as the default when creating accounts, turn on **Default
 library** in its **Library details**. You can choose **All Titles** or a library

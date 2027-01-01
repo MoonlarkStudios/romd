@@ -38,6 +38,9 @@ public sealed class DeleteLibraryCommandHandler(
                 if (await libraryRepository.HasDerivedLibrariesAsync(library.Id, token))
                     return LibraryErrors.SourceInUse();
 
+                if (await libraryRepository.HasMultipleLibraryMemberAsync(library.Id, token))
+                    return Error.Conflict("Libraries.HasMemberships", "Remove this library from shared accounts before deleting it.");
+
                 if (!await libraryRepository.DeleteAsync(library.Id, token))
                 {
                     return LibraryErrors.NotFound();

@@ -4,6 +4,7 @@ import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { AppLayout } from './components/layout/AppLayout';
 import { TitlePreviewScope } from './components/navigation/TitleCardContext';
 import { StatusState } from './components/status/StatusState';
+import { LibraryRoute } from './contexts/LibrarySession';
 import { RouteError } from './pages/RouteError';
 
 const Account = lazy(() =>
@@ -104,7 +105,9 @@ export const routes: RouteObject[] = [
     errorElement: <RouteError />,
     element: (
       <ProtectedRoute>
-        <BrowserPlayer />
+        <LibraryRoute>
+          <BrowserPlayer />
+        </LibraryRoute>
       </ProtectedRoute>
     ),
   },
@@ -113,9 +116,11 @@ export const routes: RouteObject[] = [
     errorElement: <RouteError />,
     element: (
       <ProtectedRoute>
-        <TitlePreviewScope>
-          <AppLayout />
-        </TitlePreviewScope>
+        <LibraryRoute>
+          <TitlePreviewScope>
+            <AppLayout />
+          </TitlePreviewScope>
+        </LibraryRoute>
       </ProtectedRoute>
     ),
     children: [

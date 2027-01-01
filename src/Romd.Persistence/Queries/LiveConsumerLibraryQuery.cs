@@ -10,9 +10,11 @@ public sealed class LiveConsumerLibraryQuery(RomdDbContext context)
 {
     internal async Task<LiveLibraryAssignment?> ReadAssignmentAsync(Guid userId, CancellationToken ct)
     {
-        var row = await (from user in context.Users.AsNoTracking()
+        var requested = context.LibrarySelection?.RequestedId;
+        var accounts = requested is { } id ? context.UsersWithLibrary(id) : context.Users.AsQueryable();
+        var row = await (from user in accounts.AsNoTracking()
                          where user.Id == userId && user.LibraryId != null
-                         join library in context.Libraries.AsNoTracking() on user.LibraryId equals library.Id
+                         join library in context.Libraries.AsNoTracking() on (requested ?? user.LibraryId) equals library.Id
                          select new
                          {
                              library.Id,

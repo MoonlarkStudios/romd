@@ -1,7 +1,8 @@
 # Audience libraries
 
 A library defines what one audience can play and how they find it.
-Each account can have one assigned library wherever the person plays.
+An account starts in its assigned library. People with additional memberships
+can [switch published libraries on the web](browsing-and-playing.md#switch-libraries).
 [Collections](collection-workspace.md) hold the games and ongoing rules.
 Bundles group collections you want to reuse together. Each library has its
 own audience limits, exceptions, shelf layout and publication.
@@ -285,7 +286,9 @@ audience separately.
 
 ## Assign or move an account
 
-Administrators can change an assignment from either workspace.
+These controls manage a single assignment. They cannot replace access for
+an account with multiple memberships. Administrators can change a single
+assignment from either workspace.
 
 - In a library's **People** tab, use **Assign a person** to search by email.
   Select the account and choose **Assign**, or choose **Unassign** beside a

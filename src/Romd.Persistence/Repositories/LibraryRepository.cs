@@ -74,6 +74,13 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     public Task UpdateStagedAsync(Library library, CancellationToken ct = default) =>
         ApplyMutableFieldsAsync(library, ct);
 
+    public async Task<bool> HasMultipleLibraryMemberAsync(int libraryId, CancellationToken ct)
+    {
+        await AccountAccessGuard.LockAsync(context, ct);
+        return await context.AdditionalLibraryMemberships.AnyAsync(row => row.LibraryId == libraryId ||
+            context.Users.Any(user => user.Id == row.UserId && user.LibraryId == libraryId), ct);
+    }
+
     public async Task<bool> DeleteAsync(int id, CancellationToken ct = default)
     {
         // The foreign key clears assignments. Order that change with conditional account writes.

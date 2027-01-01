@@ -1,6 +1,7 @@
 import { client } from '@romd/consumer-api-client';
 import { rememberReturnPath } from '../auth/returnPath';
 import { getAccessToken, userManager } from '../auth/userManager';
+import { bindLibrary } from './librarySelection';
 import { consumerServerOrigin } from './server';
 
 client.setConfig({
@@ -14,7 +15,7 @@ client.interceptors.request.use((request) => {
     request.headers.set('Authorization', `Bearer ${token}`);
   }
 
-  return request;
+  return bindLibrary(request);
 });
 
 // Response interceptor: on 401 drop the local session and surface the login page. We do NOT

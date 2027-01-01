@@ -23,7 +23,7 @@ public sealed partial class LibraryDraftEvaluator
         var stats = await SummarizeAsync(observed.Value, counts, ct, contentChanges);
         var exceptions = await ReviewExceptionsAsync(observed.Value.Library, ct);
         var draft = stats.Draft!;
-        int accounts = await context.Users.CountAsync(user => user.LibraryId == libraryId, ct);
+        int accounts = await context.UsersWithLibrary(libraryId).CountAsync(ct);
         var emptied = stats.Collections.Where(s => s.LiveCount > 0 && s.DraftCount == 0)
             .OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.CollectionId, StringComparer.Ordinal);
         return new LibraryPublicationReview(reviewedRevision, stats.CheckedAt, stats.PublishedAt, stats.LiveCount ?? 0,

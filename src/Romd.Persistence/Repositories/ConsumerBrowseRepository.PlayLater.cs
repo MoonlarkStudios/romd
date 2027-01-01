@@ -107,7 +107,7 @@ public sealed partial class ConsumerBrowseRepository
         int? canonicalTitleId = await OwnedMaterializedLibraryTitles(libraryId)
             // An account reassignment does not need the catalog fence. Confirm the assignment in
             // the same statement as the visibility check before admitting a mutation.
-            .Where(title => context.Users.Any(user => user.Id == userId && user.LibraryId == title.LibraryId))
+            .Where(title => context.UsersWithLibrary(libraryId).Any(user => user.Id == userId))
             .Where(title => title.TitleId == requestedTitleId || context.TitleMergeRedirects.Any(redirect =>
                 redirect.SourceTitleId == requestedTitleId && redirect.TargetTitleId == title.TitleId))
             .Select(title => (int?)title.TitleId)

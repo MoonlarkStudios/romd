@@ -6,7 +6,6 @@ using Romd.Application.Common.Pagination;
 using Romd.Consumer.Application.Activity;
 using Romd.Consumer.Application.Libraries;
 using Romd.Domain.Activity;
-using Romd.Domain.Libraries;
 using Romd.Persistence.Entities;
 
 namespace Romd.Persistence.Repositories;
@@ -16,7 +15,6 @@ public sealed class PlayActivityRepository(
     TimeProvider timeProvider,
     IArtworkReader artworkReader) : IPlayActivityRepository
 {
-    private static readonly string ValidLibraryState = LibraryConfigurationState.Valid.ToString();
 
     public async Task<PlaySessionUpsertResult> UpsertAsync(
         Guid userId,
@@ -67,15 +65,15 @@ public sealed class PlayActivityRepository(
 
     public async Task<PlaySession?> GetAccessibleAsync(Guid userId, Guid sessionId, CancellationToken ct = default)
     {
-        int? libraryId = await GetLiveLibraryIdAsync(userId, ct);
-        if (libraryId is null)
+        var result = await new LiveConsumerLibraryQuery(context).ReadAsync<PlaySession>(new(userId), async (libraryId, token) =>
         {
-            return null;
-        }
-
-        var entity = await AccessibleSessions(userId, libraryId.Value)
-            .SingleOrDefaultAsync(item => item.SessionId == sessionId, ct);
-        return entity?.ToDomain();
+            var entity = await AccessibleSessions(userId, libraryId)
+                .SingleOrDefaultAsync(item => item.SessionId == sessionId, token);
+            return entity is null
+                ? new ConsumerLibraryProjectionResult<PlaySession>.ItemNotFound()
+                : new ConsumerLibraryProjectionResult<PlaySession>.Found(entity.ToDomain());
+        }, ct);
+        return (result as ConsumerLibraryReadResult<PlaySession>.Found)?.Value;
     }
 
     public async Task<PagedList<PlaySession>?> ListAccessibleAsync(
@@ -134,13 +132,10 @@ public sealed class PlayActivityRepository(
         int limit,
         CancellationToken ct = default)
     {
-        int? libraryId = await GetLiveLibraryIdAsync(userId, ct);
-        if (libraryId is null)
-        {
-            return null;
-        }
-
-        return await ReadRecentlyPlayedForLibraryAsync(userId, libraryId.Value, limit, null, ct);
+        var result = await new LiveConsumerLibraryQuery(context).ReadAsync<IReadOnlyList<RecentlyPlayedData>>(new(userId),
+            async (libraryId, token) => new ConsumerLibraryProjectionResult<IReadOnlyList<RecentlyPlayedData>>.Found(
+                await ReadRecentlyPlayedForLibraryAsync(userId, libraryId, limit, null, token)), ct);
+        return (result as ConsumerLibraryReadResult<IReadOnlyList<RecentlyPlayedData>>.Found)?.Value;
     }
 
     private async Task<IReadOnlyList<RecentlyPlayedData>> ReadRecentlyPlayedForLibraryAsync(
@@ -249,14 +244,6 @@ public sealed class PlayActivityRepository(
             context.MaterializedLibraryReleases.Any(release =>
                 release.LibraryId == libraryId && release.TitleId == session.TitleId &&
                 release.CatalogReleaseId == session.ReleaseId && release.IsOwned && release.IsExposed));
-
-    private Task<int?> GetLiveLibraryIdAsync(Guid userId, CancellationToken ct) =>
-        (from user in context.Users.AsNoTracking()
-         where user.Id == userId && user.LibraryId != null
-         join library in context.Libraries.AsNoTracking() on user.LibraryId equals library.Id
-         where !(library.NeedsMaterialization && library.LastMaterializedAt == null) &&
-               library.ConfigurationState == ValidLibraryState
-         select (int?)library.Id).SingleOrDefaultAsync(ct);
 
     private sealed record PlaySessionCursor(DateTimeOffset StartedAt, Guid SessionId);
 }

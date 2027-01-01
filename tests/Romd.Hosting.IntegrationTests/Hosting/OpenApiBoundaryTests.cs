@@ -65,6 +65,7 @@ public sealed class OpenApiBoundaryTests
             ["/api/me/play-later"] = ["get"],
             ["/api/me/play-later/membership"] = ["get"],
             ["/api/me/play-later/{titleId}"] = ["delete", "put"],
+            ["/api/me/libraries"] = ["get"],
             ["/api/me/library"] = ["get"],
             ["/api/me/library/publication"] = ["get"],
             ["/api/me/library/systems"] = ["get"],
@@ -264,8 +265,12 @@ public sealed class OpenApiBoundaryTests
     public void ConsumerOpenApi_PlayLaterMembershipDocumentsABoundedArrayOfOpaqueIds()
     {
         using var document = JsonDocument.Parse(File.ReadAllText(FindRepositoryFile("web/schemas/consumer-v1.json")));
-        var query = document.RootElement.GetProperty("paths").GetProperty("/api/me/play-later/membership")
-            .GetProperty("get").GetProperty("parameters").EnumerateArray().Single();
+        var parameters = document.RootElement.GetProperty("paths").GetProperty("/api/me/play-later/membership")
+            .GetProperty("get").GetProperty("parameters").EnumerateArray().ToArray();
+        parameters.Length.ShouldBe(2);
+        var selection = parameters.Single(parameter => parameter.GetProperty("in").GetString() == "header");
+        selection.GetProperty("name").GetString().ShouldBe("Romd-Library-Id");
+        var query = parameters.Single(parameter => parameter.GetProperty("in").GetString() == "query");
 
         query.GetProperty("in").GetString().ShouldBe("query");
         query.GetProperty("name").GetString().ShouldBe("titleIds");

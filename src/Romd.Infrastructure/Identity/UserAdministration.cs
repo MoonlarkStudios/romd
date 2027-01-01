@@ -230,6 +230,8 @@ public sealed class UserAdministration(
             return Error.Custom(412, "Users.PreconditionFailed", "This account changed. Review its current assignment before continuing.");
         if (user.LibraryId == libraryId)
             return await ToManagedUserAsync(user, ct);
+        if (await dbContext.AdditionalLibraryMemberships.AnyAsync(row => row.UserId == userId, ct))
+            return Error.Conflict("Users.MultipleLibraries", "This person has multiple libraries. A single assignment cannot replace their access.");
 
         await accountSessions.RevokeAsync(userId, null, null, audit.ActorId, "Account access changed", ct);
         await tokens.RevokeBySubjectAsync(userId.ToString(), ct);

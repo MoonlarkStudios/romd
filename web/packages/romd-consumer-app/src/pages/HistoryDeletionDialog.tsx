@@ -54,7 +54,7 @@ export function HistoryDeletionDialog({
       <Stack>
         <Text>
           {all
-            ? 'This permanently removes all sessions from your ROMD play history. Your games, saves, and local device history will stay unchanged.'
+            ? 'This permanently removes all sessions from your ROMD play history across every library. Your games, saves, and local device history will stay unchanged.'
             : 'This permanently removes this session from your ROMD play history. Your game, saves, and local device history will stay unchanged.'}
         </Text>
         {target && failedTarget === target && (

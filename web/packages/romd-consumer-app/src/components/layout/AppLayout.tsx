@@ -8,6 +8,7 @@ import { IconArrowRight, IconKeyboard, IconSearch } from '@tabler/icons-react';
 import { type FormEvent, type MouseEvent, Suspense, useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../contexts/AuthContext';
+import { useLibrarySelection } from '../../contexts/LibrarySession';
 import { useBrowserPlaybackCapability } from '../../hooks/useBrowserPlaybackCapability';
 import { InstantSearch } from '../discovery/SearchResults';
 import { useRecentSearches } from '../discovery/useRecentSearches';
@@ -18,6 +19,7 @@ import { captureBrowseOrigin, readReturnContext } from '../navigation/titleNavig
 import { useReturnScrollRestoration } from '../navigation/useReturnScrollRestoration';
 import { StatusState } from '../status/StatusState';
 import { AccountMenu } from './AccountMenu';
+import { LibrarySwitcher } from './LibrarySwitcher';
 
 const navItems = [
   {
@@ -62,6 +64,8 @@ function isNavActive(path: string, pathname: string, state: unknown): boolean {
 }
 
 export function AppLayout() {
+  const libraries = useLibrarySelection();
+  const breakpoint = libraries && libraries.choices.length > 1 ? 'lg' : 'sm';
   const [opened, { toggle, close }] = useDisclosure();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -130,7 +134,7 @@ export function AppLayout() {
       }}
       navbar={{
         width: 220,
-        breakpoint: 'sm',
+        breakpoint,
         collapsed: {
           desktop: true,
           mobile: !opened,
@@ -196,7 +200,7 @@ export function AppLayout() {
                 aria-label={opened ? 'Close navigation' : 'Open navigation'}
                 opened={opened}
                 onClick={toggle}
-                hiddenFrom="sm"
+                hiddenFrom={breakpoint}
                 size="sm"
                 w={romdLayout.headerControlSize}
                 h={romdLayout.headerControlSize}
@@ -235,12 +239,13 @@ export function AppLayout() {
                   />
                 </Box>
               </Box>
+              <LibrarySwitcher />
             </Group>
 
             <Box
               component="nav"
               aria-label="Main"
-              visibleFrom="sm"
+              visibleFrom={breakpoint}
             >
               <Group
                 component="ul"
@@ -407,10 +412,14 @@ export function AppLayout() {
       <AppShell.Navbar
         aria-label="Main"
         p="md"
-        hiddenFrom="sm"
+        hiddenFrom={breakpoint}
         inert={!opened}
         data-controller-drawer={opened || undefined}
       >
+        <LibrarySwitcher
+          drawer
+          onChoose={close}
+        />
         <Stack
           component="ul"
           className="romd-plain-list"

@@ -424,6 +424,12 @@ export type LanguageResource = {
     retired: boolean;
 };
 
+export type LibraryChoice = {
+    id: string;
+    name: string;
+    isStarting: boolean;
+};
+
 export type LibraryContentCounts = {
     ownedTitleCount?: number;
     availableTitleCount?: number;
@@ -436,6 +442,12 @@ export type LibraryContext = {
     platforms: Array<LibraryFacet>;
     genres: Array<LibraryFacet>;
     featuredCollections: Array<ConsumerCollection>;
+};
+
+export type LibraryDirectory = {
+    serverInstanceId: string;
+    hasMembership: boolean;
+    choices: PageOfLibraryChoice;
 };
 
 export type LibraryFacet = {
@@ -498,6 +510,12 @@ export type PageOfConsumerSignInSession = {
 
 export type PageOfConsumerTitleCard = {
     items: Array<ConsumerTitleCard>;
+    nextCursor?: null | string;
+    hasNextPage: boolean;
+};
+
+export type PageOfLibraryChoice = {
+    items: Array<LibraryChoice>;
     nextCursor?: null | string;
     hasNextPage: boolean;
 };
@@ -1032,308 +1050,6 @@ export type GetConsumerServerIdentityResponses = {
 
 export type GetConsumerServerIdentityResponse = GetConsumerServerIdentityResponses[keyof GetConsumerServerIdentityResponses];
 
-export type GetConsumerReleaseAccessData = {
-    body?: never;
-    path: {
-        releaseId: string;
-    };
-    query?: never;
-    url: '/api/releases/{releaseId}/access';
-};
-
-export type GetConsumerReleaseAccessErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Conflict
-     */
-    409: ProblemDetails;
-};
-
-export type GetConsumerReleaseAccessError = GetConsumerReleaseAccessErrors[keyof GetConsumerReleaseAccessErrors];
-
-export type GetConsumerReleaseAccessResponses = {
-    /**
-     * OK
-     */
-    200: ConsumerReleaseAccess;
-};
-
-export type GetConsumerReleaseAccessResponse = GetConsumerReleaseAccessResponses[keyof GetConsumerReleaseAccessResponses];
-
-export type GetConsumerSystemBiosData = {
-    body?: never;
-    path: {
-        systemKey: string;
-    };
-    query?: never;
-    url: '/api/systems/{systemKey}/bios';
-};
-
-export type GetConsumerSystemBiosErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type GetConsumerSystemBiosError = GetConsumerSystemBiosErrors[keyof GetConsumerSystemBiosErrors];
-
-export type GetConsumerSystemBiosResponses = {
-    /**
-     * OK
-     */
-    200: ConsumerPlatformBios;
-};
-
-export type GetConsumerSystemBiosResponse = GetConsumerSystemBiosResponses[keyof GetConsumerSystemBiosResponses];
-
-export type ListConsumerDiscSetsData = {
-    body?: never;
-    path?: never;
-    query?: {
-        titleId?: string;
-        cursor?: string;
-        limit?: number;
-    };
-    url: '/api/disc-sets';
-};
-
-export type ListConsumerDiscSetsErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type ListConsumerDiscSetsError = ListConsumerDiscSetsErrors[keyof ListConsumerDiscSetsErrors];
-
-export type ListConsumerDiscSetsResponses = {
-    /**
-     * OK
-     */
-    200: PageOfConsumerDiscSetStatus;
-};
-
-export type ListConsumerDiscSetsResponse = ListConsumerDiscSetsResponses[keyof ListConsumerDiscSetsResponses];
-
-export type GetConsumerDiscSetStatusData = {
-    body?: never;
-    path: {
-        discSetId: string;
-    };
-    query?: never;
-    url: '/api/disc-sets/{discSetId}/status';
-};
-
-export type GetConsumerDiscSetStatusErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-    /**
-     * Conflict
-     */
-    409: ProblemDetails;
-};
-
-export type GetConsumerDiscSetStatusError = GetConsumerDiscSetStatusErrors[keyof GetConsumerDiscSetStatusErrors];
-
-export type GetConsumerDiscSetStatusResponses = {
-    /**
-     * OK
-     */
-    200: ConsumerDiscSetStatus;
-};
-
-export type GetConsumerDiscSetStatusResponse = GetConsumerDiscSetStatusResponses[keyof GetConsumerDiscSetStatusResponses];
-
-export type IssueConsumerDiscSetSelectionManifestData = {
-    body: ConsumerDiscSetSelectionRequest;
-    path: {
-        discSetId: string;
-    };
-    query?: never;
-    url: '/api/disc-sets/{discSetId}/selection-manifest';
-};
-
-export type IssueConsumerDiscSetSelectionManifestErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-    /**
-     * Conflict
-     */
-    409: ProblemDetails;
-};
-
-export type IssueConsumerDiscSetSelectionManifestError = IssueConsumerDiscSetSelectionManifestErrors[keyof IssueConsumerDiscSetSelectionManifestErrors];
-
-export type IssueConsumerDiscSetSelectionManifestResponses = {
-    /**
-     * OK
-     */
-    200: ConsumerDiscSetManifest;
-};
-
-export type IssueConsumerDiscSetSelectionManifestResponse = IssueConsumerDiscSetSelectionManifestResponses[keyof IssueConsumerDiscSetSelectionManifestResponses];
-
-export type CheckConsumerDiscSetAccessData = {
-    body: ConsumerDiscSetAccessRequest;
-    path: {
-        discSetId: string;
-    };
-    query?: never;
-    url: '/api/disc-sets/{discSetId}/access/preview';
-};
-
-export type CheckConsumerDiscSetAccessErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Conflict
-     */
-    409: ProblemDetails;
-};
-
-export type CheckConsumerDiscSetAccessError = CheckConsumerDiscSetAccessErrors[keyof CheckConsumerDiscSetAccessErrors];
-
-export type CheckConsumerDiscSetAccessResponses = {
-    /**
-     * OK
-     */
-    200: ConsumerDiscSetAccess;
-};
-
-export type CheckConsumerDiscSetAccessResponse = CheckConsumerDiscSetAccessResponses[keyof CheckConsumerDiscSetAccessResponses];
-
-export type IssueConsumerDiscSetDownloadTicketData = {
-    body: ConsumerDiscSetSelectionRequest;
-    path: {
-        discSetId: string;
-    };
-    query?: {
-        format?: string;
-    };
-    url: '/api/disc-sets/{discSetId}/download-tickets';
-};
-
-export type IssueConsumerDiscSetDownloadTicketErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-    /**
-     * Conflict
-     */
-    409: ProblemDetails;
-};
-
-export type IssueConsumerDiscSetDownloadTicketError = IssueConsumerDiscSetDownloadTicketErrors[keyof IssueConsumerDiscSetDownloadTicketErrors];
-
-export type IssueConsumerDiscSetDownloadTicketResponses = {
-    /**
-     * Created
-     */
-    201: ContentGrant;
-};
-
-export type IssueConsumerDiscSetDownloadTicketResponse = IssueConsumerDiscSetDownloadTicketResponses[keyof IssueConsumerDiscSetDownloadTicketResponses];
-
-export type IssueConsumerDiscSetManifestData = {
-    body?: never;
-    path: {
-        discSetId: string;
-    };
-    query: {
-        revision: string;
-    };
-    url: '/api/disc-sets/{discSetId}/manifest';
-};
-
-export type IssueConsumerDiscSetManifestErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-    /**
-     * Conflict
-     */
-    409: ProblemDetails;
-};
-
-export type IssueConsumerDiscSetManifestError = IssueConsumerDiscSetManifestErrors[keyof IssueConsumerDiscSetManifestErrors];
-
-export type IssueConsumerDiscSetManifestResponses = {
-    /**
-     * OK
-     */
-    200: ConsumerDiscSetManifest;
-};
-
-export type IssueConsumerDiscSetManifestResponse = IssueConsumerDiscSetManifestResponses[keyof IssueConsumerDiscSetManifestResponses];
-
 export type GetConsumerPlaybackConfigData = {
     body?: never;
     path?: never;
@@ -1638,6 +1354,1258 @@ export type GetConsumerReferenceAssetResponses = {
      */
     200: unknown;
 };
+
+export type GetConsumerReleaseAccessData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        releaseId: string;
+    };
+    query?: never;
+    url: '/api/releases/{releaseId}/access';
+};
+
+export type GetConsumerReleaseAccessErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type GetConsumerReleaseAccessError = GetConsumerReleaseAccessErrors[keyof GetConsumerReleaseAccessErrors];
+
+export type GetConsumerReleaseAccessResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerReleaseAccess;
+};
+
+export type GetConsumerReleaseAccessResponse = GetConsumerReleaseAccessResponses[keyof GetConsumerReleaseAccessResponses];
+
+export type GetConsumerSystemBiosData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        systemKey: string;
+    };
+    query?: never;
+    url: '/api/systems/{systemKey}/bios';
+};
+
+export type GetConsumerSystemBiosErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type GetConsumerSystemBiosError = GetConsumerSystemBiosErrors[keyof GetConsumerSystemBiosErrors];
+
+export type GetConsumerSystemBiosResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerPlatformBios;
+};
+
+export type GetConsumerSystemBiosResponse = GetConsumerSystemBiosResponses[keyof GetConsumerSystemBiosResponses];
+
+export type ListConsumerDiscSetsData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path?: never;
+    query?: {
+        titleId?: string;
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/disc-sets';
+};
+
+export type ListConsumerDiscSetsErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type ListConsumerDiscSetsError = ListConsumerDiscSetsErrors[keyof ListConsumerDiscSetsErrors];
+
+export type ListConsumerDiscSetsResponses = {
+    /**
+     * OK
+     */
+    200: PageOfConsumerDiscSetStatus;
+};
+
+export type ListConsumerDiscSetsResponse = ListConsumerDiscSetsResponses[keyof ListConsumerDiscSetsResponses];
+
+export type GetConsumerDiscSetStatusData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        discSetId: string;
+    };
+    query?: never;
+    url: '/api/disc-sets/{discSetId}/status';
+};
+
+export type GetConsumerDiscSetStatusErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type GetConsumerDiscSetStatusError = GetConsumerDiscSetStatusErrors[keyof GetConsumerDiscSetStatusErrors];
+
+export type GetConsumerDiscSetStatusResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerDiscSetStatus;
+};
+
+export type GetConsumerDiscSetStatusResponse = GetConsumerDiscSetStatusResponses[keyof GetConsumerDiscSetStatusResponses];
+
+export type IssueConsumerDiscSetSelectionManifestData = {
+    body: ConsumerDiscSetSelectionRequest;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        discSetId: string;
+    };
+    query?: never;
+    url: '/api/disc-sets/{discSetId}/selection-manifest';
+};
+
+export type IssueConsumerDiscSetSelectionManifestErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type IssueConsumerDiscSetSelectionManifestError = IssueConsumerDiscSetSelectionManifestErrors[keyof IssueConsumerDiscSetSelectionManifestErrors];
+
+export type IssueConsumerDiscSetSelectionManifestResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerDiscSetManifest;
+};
+
+export type IssueConsumerDiscSetSelectionManifestResponse = IssueConsumerDiscSetSelectionManifestResponses[keyof IssueConsumerDiscSetSelectionManifestResponses];
+
+export type CheckConsumerDiscSetAccessData = {
+    body: ConsumerDiscSetAccessRequest;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        discSetId: string;
+    };
+    query?: never;
+    url: '/api/disc-sets/{discSetId}/access/preview';
+};
+
+export type CheckConsumerDiscSetAccessErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type CheckConsumerDiscSetAccessError = CheckConsumerDiscSetAccessErrors[keyof CheckConsumerDiscSetAccessErrors];
+
+export type CheckConsumerDiscSetAccessResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerDiscSetAccess;
+};
+
+export type CheckConsumerDiscSetAccessResponse = CheckConsumerDiscSetAccessResponses[keyof CheckConsumerDiscSetAccessResponses];
+
+export type IssueConsumerDiscSetDownloadTicketData = {
+    body: ConsumerDiscSetSelectionRequest;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        discSetId: string;
+    };
+    query?: {
+        format?: string;
+    };
+    url: '/api/disc-sets/{discSetId}/download-tickets';
+};
+
+export type IssueConsumerDiscSetDownloadTicketErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type IssueConsumerDiscSetDownloadTicketError = IssueConsumerDiscSetDownloadTicketErrors[keyof IssueConsumerDiscSetDownloadTicketErrors];
+
+export type IssueConsumerDiscSetDownloadTicketResponses = {
+    /**
+     * Created
+     */
+    201: ContentGrant;
+};
+
+export type IssueConsumerDiscSetDownloadTicketResponse = IssueConsumerDiscSetDownloadTicketResponses[keyof IssueConsumerDiscSetDownloadTicketResponses];
+
+export type IssueConsumerDiscSetManifestData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        discSetId: string;
+    };
+    query: {
+        revision: string;
+    };
+    url: '/api/disc-sets/{discSetId}/manifest';
+};
+
+export type IssueConsumerDiscSetManifestErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type IssueConsumerDiscSetManifestError = IssueConsumerDiscSetManifestErrors[keyof IssueConsumerDiscSetManifestErrors];
+
+export type IssueConsumerDiscSetManifestResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerDiscSetManifest;
+};
+
+export type IssueConsumerDiscSetManifestResponse = IssueConsumerDiscSetManifestResponses[keyof IssueConsumerDiscSetManifestResponses];
+
+export type ListConsumerLibrarySystemsData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path?: never;
+    query?: {
+        sortBy?: 'name' | 'releaseYear' | 'titleCount';
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/me/library/systems';
+};
+
+export type ListConsumerLibrarySystemsErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type ListConsumerLibrarySystemsError = ListConsumerLibrarySystemsErrors[keyof ListConsumerLibrarySystemsErrors];
+
+export type ListConsumerLibrarySystemsResponses = {
+    /**
+     * OK
+     */
+    200: PageOfConsumerPlatformSummary;
+};
+
+export type ListConsumerLibrarySystemsResponse = ListConsumerLibrarySystemsResponses[keyof ListConsumerLibrarySystemsResponses];
+
+export type GetConsumerLibrarySystemData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        systemKey: string;
+    };
+    query?: never;
+    url: '/api/me/library/systems/{systemKey}';
+};
+
+export type GetConsumerLibrarySystemErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type GetConsumerLibrarySystemError = GetConsumerLibrarySystemErrors[keyof GetConsumerLibrarySystemErrors];
+
+export type GetConsumerLibrarySystemResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerPlatformDetail;
+};
+
+export type GetConsumerLibrarySystemResponse = GetConsumerLibrarySystemResponses[keyof GetConsumerLibrarySystemResponses];
+
+export type ListConsumerCatalogData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path?: never;
+    query?: {
+        query?: string;
+        systemKey?: string;
+        genre?: string;
+        completeness?: 'all' | 'complete' | 'partial';
+        sortBy?: 'name' | 'rating' | 'relevance';
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/catalog';
+};
+
+export type ListConsumerCatalogErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type ListConsumerCatalogError = ListConsumerCatalogErrors[keyof ListConsumerCatalogErrors];
+
+export type ListConsumerCatalogResponses = {
+    /**
+     * OK
+     */
+    200: PageOfConsumerTitleCard;
+};
+
+export type ListConsumerCatalogResponse = ListConsumerCatalogResponses[keyof ListConsumerCatalogResponses];
+
+export type GetConsumerTitleData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        titleId: string;
+    };
+    query?: never;
+    url: '/api/titles/{titleId}';
+};
+
+export type GetConsumerTitleErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type GetConsumerTitleError = GetConsumerTitleErrors[keyof GetConsumerTitleErrors];
+
+export type GetConsumerTitleResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerTitleDetail;
+};
+
+export type GetConsumerTitleResponse = GetConsumerTitleResponses[keyof GetConsumerTitleResponses];
+
+export type ListConsumerTitleMediaData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        titleId: string;
+    };
+    query?: {
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/titles/{titleId}/media';
+};
+
+export type ListConsumerTitleMediaErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type ListConsumerTitleMediaError = ListConsumerTitleMediaErrors[keyof ListConsumerTitleMediaErrors];
+
+export type ListConsumerTitleMediaResponses = {
+    /**
+     * OK
+     */
+    200: PageOfConsumerMediaRef;
+};
+
+export type ListConsumerTitleMediaResponse = ListConsumerTitleMediaResponses[keyof ListConsumerTitleMediaResponses];
+
+export type ListConsumerTitleReleasesData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        titleId: string;
+    };
+    query?: {
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/titles/{titleId}/releases';
+};
+
+export type ListConsumerTitleReleasesErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type ListConsumerTitleReleasesError = ListConsumerTitleReleasesErrors[keyof ListConsumerTitleReleasesErrors];
+
+export type ListConsumerTitleReleasesResponses = {
+    /**
+     * OK
+     */
+    200: PageOfConsumerRelease;
+};
+
+export type ListConsumerTitleReleasesResponse = ListConsumerTitleReleasesResponses[keyof ListConsumerTitleReleasesResponses];
+
+export type ListConsumerCollectionsData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path?: never;
+    query?: {
+        systemKey?: string;
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/collections';
+};
+
+export type ListConsumerCollectionsErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type ListConsumerCollectionsError = ListConsumerCollectionsErrors[keyof ListConsumerCollectionsErrors];
+
+export type ListConsumerCollectionsResponses = {
+    /**
+     * OK
+     */
+    200: PageOfConsumerCollection;
+};
+
+export type ListConsumerCollectionsResponse = ListConsumerCollectionsResponses[keyof ListConsumerCollectionsResponses];
+
+export type GetConsumerCollectionData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        collectionId: string;
+    };
+    query?: never;
+    url: '/api/collections/{collectionId}';
+};
+
+export type GetConsumerCollectionErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type GetConsumerCollectionError = GetConsumerCollectionErrors[keyof GetConsumerCollectionErrors];
+
+export type GetConsumerCollectionResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerCollection;
+};
+
+export type GetConsumerCollectionResponse = GetConsumerCollectionResponses[keyof GetConsumerCollectionResponses];
+
+export type ListConsumerCollectionTitlesData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        collectionId: string;
+    };
+    query?: {
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/collections/{collectionId}/titles';
+};
+
+export type ListConsumerCollectionTitlesErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type ListConsumerCollectionTitlesError = ListConsumerCollectionTitlesErrors[keyof ListConsumerCollectionTitlesErrors];
+
+export type ListConsumerCollectionTitlesResponses = {
+    /**
+     * OK
+     */
+    200: PageOfConsumerCollectionTitle;
+};
+
+export type ListConsumerCollectionTitlesResponse = ListConsumerCollectionTitlesResponses[keyof ListConsumerCollectionTitlesResponses];
+
+export type IssueConsumerReleaseManifestData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        releaseId: string;
+    };
+    query?: never;
+    url: '/api/releases/{releaseId}/manifest';
+};
+
+export type IssueConsumerReleaseManifestErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type IssueConsumerReleaseManifestError = IssueConsumerReleaseManifestErrors[keyof IssueConsumerReleaseManifestErrors];
+
+export type IssueConsumerReleaseManifestResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerReleaseManifest;
+};
+
+export type IssueConsumerReleaseManifestResponse = IssueConsumerReleaseManifestResponses[keyof IssueConsumerReleaseManifestResponses];
+
+export type DownloadConsumerCdArchiveData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        releaseId: string;
+    };
+    query?: never;
+    url: '/api/releases/{releaseId}/cd-archive';
+};
+
+export type DownloadConsumerCdArchiveErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type DownloadConsumerCdArchiveError = DownloadConsumerCdArchiveErrors[keyof DownloadConsumerCdArchiveErrors];
+
+export type DownloadConsumerCdArchiveResponses = {
+    /**
+     * OK
+     */
+    200: unknown;
+};
+
+export type DownloadConsumerCdCueData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        releaseId: string;
+    };
+    query?: never;
+    url: '/api/releases/{releaseId}/cd-archive/cue';
+};
+
+export type DownloadConsumerCdCueErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type DownloadConsumerCdCueError = DownloadConsumerCdCueErrors[keyof DownloadConsumerCdCueErrors];
+
+export type DownloadConsumerCdCueResponses = {
+    /**
+     * OK
+     */
+    200: unknown;
+};
+
+export type DeleteConsumerPlaySessionData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        sessionId: string;
+    };
+    query?: never;
+    url: '/api/me/activity/play-sessions/{sessionId}';
+};
+
+export type DeleteConsumerPlaySessionErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+};
+
+export type DeleteConsumerPlaySessionError = DeleteConsumerPlaySessionErrors[keyof DeleteConsumerPlaySessionErrors];
+
+export type DeleteConsumerPlaySessionResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteConsumerPlaySessionResponse = DeleteConsumerPlaySessionResponses[keyof DeleteConsumerPlaySessionResponses];
+
+export type GetConsumerPlaySessionData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        sessionId: string;
+    };
+    query?: never;
+    url: '/api/me/activity/play-sessions/{sessionId}';
+};
+
+export type GetConsumerPlaySessionErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+};
+
+export type GetConsumerPlaySessionError = GetConsumerPlaySessionErrors[keyof GetConsumerPlaySessionErrors];
+
+export type GetConsumerPlaySessionResponses = {
+    /**
+     * OK
+     */
+    200: PlaySession;
+};
+
+export type GetConsumerPlaySessionResponse = GetConsumerPlaySessionResponses[keyof GetConsumerPlaySessionResponses];
+
+export type ReplaceConsumerPlaySessionData = {
+    body: UpsertPlaySessionRequest;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        sessionId: string;
+    };
+    query?: never;
+    url: '/api/me/activity/play-sessions/{sessionId}';
+};
+
+export type ReplaceConsumerPlaySessionErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+    /**
+     * Service Unavailable
+     */
+    503: ProblemDetails;
+};
+
+export type ReplaceConsumerPlaySessionError = ReplaceConsumerPlaySessionErrors[keyof ReplaceConsumerPlaySessionErrors];
+
+export type ReplaceConsumerPlaySessionResponses = {
+    /**
+     * OK
+     */
+    200: PlaySession;
+};
+
+export type ReplaceConsumerPlaySessionResponse = ReplaceConsumerPlaySessionResponses[keyof ReplaceConsumerPlaySessionResponses];
+
+export type DeleteConsumerPlaySessionsData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/me/activity/play-sessions';
+};
+
+export type DeleteConsumerPlaySessionsErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+};
+
+export type DeleteConsumerPlaySessionsError = DeleteConsumerPlaySessionsErrors[keyof DeleteConsumerPlaySessionsErrors];
+
+export type DeleteConsumerPlaySessionsResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteConsumerPlaySessionsResponse = DeleteConsumerPlaySessionsResponses[keyof DeleteConsumerPlaySessionsResponses];
+
+export type ListConsumerPlaySessionsData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path?: never;
+    query?: {
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/me/activity/play-sessions';
+};
+
+export type ListConsumerPlaySessionsErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+};
+
+export type ListConsumerPlaySessionsError = ListConsumerPlaySessionsErrors[keyof ListConsumerPlaySessionsErrors];
+
+export type ListConsumerPlaySessionsResponses = {
+    /**
+     * OK
+     */
+    200: PageOfPlaySession;
+};
+
+export type ListConsumerPlaySessionsResponse = ListConsumerPlaySessionsResponses[keyof ListConsumerPlaySessionsResponses];
+
+export type ListConsumerRecentlyPlayedData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path?: never;
+    query?: {
+        limit?: number;
+        cursor?: string;
+    };
+    url: '/api/me/activity/recently-played';
+};
+
+export type ListConsumerRecentlyPlayedErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
+};
+
+export type ListConsumerRecentlyPlayedError = ListConsumerRecentlyPlayedErrors[keyof ListConsumerRecentlyPlayedErrors];
+
+export type ListConsumerRecentlyPlayedResponses = {
+    /**
+     * OK
+     */
+    200: PageOfRecentlyPlayedTitle;
+};
+
+export type ListConsumerRecentlyPlayedResponse = ListConsumerRecentlyPlayedResponses[keyof ListConsumerRecentlyPlayedResponses];
+
+export type ListConsumerPlayLaterTitlesData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path?: never;
+    query?: {
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/me/play-later';
+};
+
+export type ListConsumerPlayLaterTitlesErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+};
+
+export type ListConsumerPlayLaterTitlesError = ListConsumerPlayLaterTitlesErrors[keyof ListConsumerPlayLaterTitlesErrors];
+
+export type ListConsumerPlayLaterTitlesResponses = {
+    /**
+     * OK
+     */
+    200: PageOfConsumerTitleCard;
+};
+
+export type ListConsumerPlayLaterTitlesResponse = ListConsumerPlayLaterTitlesResponses[keyof ListConsumerPlayLaterTitlesResponses];
+
+export type GetConsumerPlayLaterMembershipData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path?: never;
+    query: {
+        titleIds: Array<string>;
+    };
+    url: '/api/me/play-later/membership';
+};
+
+export type GetConsumerPlayLaterMembershipErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+};
+
+export type GetConsumerPlayLaterMembershipError = GetConsumerPlayLaterMembershipErrors[keyof GetConsumerPlayLaterMembershipErrors];
+
+export type GetConsumerPlayLaterMembershipResponses = {
+    /**
+     * OK
+     */
+    200: ConsumerPlayLaterMembership;
+};
+
+export type GetConsumerPlayLaterMembershipResponse = GetConsumerPlayLaterMembershipResponses[keyof GetConsumerPlayLaterMembershipResponses];
+
+export type DeleteConsumerPlayLaterTitleData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        titleId: string;
+    };
+    query?: never;
+    url: '/api/me/play-later/{titleId}';
+};
+
+export type DeleteConsumerPlayLaterTitleErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Service Unavailable
+     */
+    503: ProblemDetails;
+};
+
+export type DeleteConsumerPlayLaterTitleError = DeleteConsumerPlayLaterTitleErrors[keyof DeleteConsumerPlayLaterTitleErrors];
+
+export type DeleteConsumerPlayLaterTitleResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteConsumerPlayLaterTitleResponse = DeleteConsumerPlayLaterTitleResponses[keyof DeleteConsumerPlayLaterTitleResponses];
+
+export type ReplaceConsumerPlayLaterTitleData = {
+    body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
+    path: {
+        titleId: string;
+    };
+    query?: never;
+    url: '/api/me/play-later/{titleId}';
+};
+
+export type ReplaceConsumerPlayLaterTitleErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not Found
+     */
+    404: ProblemDetails;
+    /**
+     * Service Unavailable
+     */
+    503: ProblemDetails;
+};
+
+export type ReplaceConsumerPlayLaterTitleError = ReplaceConsumerPlayLaterTitleErrors[keyof ReplaceConsumerPlayLaterTitleErrors];
+
+export type ReplaceConsumerPlayLaterTitleResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type ReplaceConsumerPlayLaterTitleResponse = ReplaceConsumerPlayLaterTitleResponses[keyof ReplaceConsumerPlayLaterTitleResponses];
 
 export type ReplaceConsumerPasswordData = {
     body: ChangePasswordRequest;
@@ -2065,8 +3033,46 @@ export type GetConsumerCurrentUserResponses = {
 
 export type GetConsumerCurrentUserResponse = GetConsumerCurrentUserResponses[keyof GetConsumerCurrentUserResponses];
 
+export type ListConsumerLibrariesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        cursor?: string;
+        limit?: number;
+    };
+    url: '/api/me/libraries';
+};
+
+export type ListConsumerLibrariesErrors = {
+    /**
+     * Bad Request
+     */
+    400: ProblemDetails;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+};
+
+export type ListConsumerLibrariesError = ListConsumerLibrariesErrors[keyof ListConsumerLibrariesErrors];
+
+export type ListConsumerLibrariesResponses = {
+    /**
+     * OK
+     */
+    200: LibraryDirectory;
+};
+
+export type ListConsumerLibrariesResponse = ListConsumerLibrariesResponses[keyof ListConsumerLibrariesResponses];
+
 export type GetConsumerCurrentLibraryData = {
     body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
     path?: never;
     query?: never;
     url: '/api/me/library';
@@ -2100,6 +3106,12 @@ export type GetConsumerCurrentLibraryResponse = GetConsumerCurrentLibraryRespons
 
 export type GetConsumerLibraryPublicationData = {
     body?: never;
+    headers?: {
+        /**
+         * Published library Sqid. Omit for the account's starting library.
+         */
+        'Romd-Library-Id'?: string;
+    };
     path?: never;
     query?: never;
     url: '/api/me/library/publication';
@@ -2126,776 +3138,6 @@ export type GetConsumerLibraryPublicationResponses = {
 };
 
 export type GetConsumerLibraryPublicationResponse = GetConsumerLibraryPublicationResponses[keyof GetConsumerLibraryPublicationResponses];
-
-export type ListConsumerLibrarySystemsData = {
-    body?: never;
-    path?: never;
-    query?: {
-        sortBy?: 'name' | 'releaseYear' | 'titleCount';
-        cursor?: string;
-        limit?: number;
-    };
-    url: '/api/me/library/systems';
-};
-
-export type ListConsumerLibrarySystemsErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type ListConsumerLibrarySystemsError = ListConsumerLibrarySystemsErrors[keyof ListConsumerLibrarySystemsErrors];
-
-export type ListConsumerLibrarySystemsResponses = {
-    /**
-     * OK
-     */
-    200: PageOfConsumerPlatformSummary;
-};
-
-export type ListConsumerLibrarySystemsResponse = ListConsumerLibrarySystemsResponses[keyof ListConsumerLibrarySystemsResponses];
-
-export type GetConsumerLibrarySystemData = {
-    body?: never;
-    path: {
-        systemKey: string;
-    };
-    query?: never;
-    url: '/api/me/library/systems/{systemKey}';
-};
-
-export type GetConsumerLibrarySystemErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type GetConsumerLibrarySystemError = GetConsumerLibrarySystemErrors[keyof GetConsumerLibrarySystemErrors];
-
-export type GetConsumerLibrarySystemResponses = {
-    /**
-     * OK
-     */
-    200: ConsumerPlatformDetail;
-};
-
-export type GetConsumerLibrarySystemResponse = GetConsumerLibrarySystemResponses[keyof GetConsumerLibrarySystemResponses];
-
-export type ListConsumerCatalogData = {
-    body?: never;
-    path?: never;
-    query?: {
-        query?: string;
-        systemKey?: string;
-        genre?: string;
-        completeness?: 'all' | 'complete' | 'partial';
-        sortBy?: 'name' | 'rating' | 'relevance';
-        cursor?: string;
-        limit?: number;
-    };
-    url: '/api/catalog';
-};
-
-export type ListConsumerCatalogErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type ListConsumerCatalogError = ListConsumerCatalogErrors[keyof ListConsumerCatalogErrors];
-
-export type ListConsumerCatalogResponses = {
-    /**
-     * OK
-     */
-    200: PageOfConsumerTitleCard;
-};
-
-export type ListConsumerCatalogResponse = ListConsumerCatalogResponses[keyof ListConsumerCatalogResponses];
-
-export type GetConsumerTitleData = {
-    body?: never;
-    path: {
-        titleId: string;
-    };
-    query?: never;
-    url: '/api/titles/{titleId}';
-};
-
-export type GetConsumerTitleErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type GetConsumerTitleError = GetConsumerTitleErrors[keyof GetConsumerTitleErrors];
-
-export type GetConsumerTitleResponses = {
-    /**
-     * OK
-     */
-    200: ConsumerTitleDetail;
-};
-
-export type GetConsumerTitleResponse = GetConsumerTitleResponses[keyof GetConsumerTitleResponses];
-
-export type ListConsumerTitleMediaData = {
-    body?: never;
-    path: {
-        titleId: string;
-    };
-    query?: {
-        cursor?: string;
-        limit?: number;
-    };
-    url: '/api/titles/{titleId}/media';
-};
-
-export type ListConsumerTitleMediaErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type ListConsumerTitleMediaError = ListConsumerTitleMediaErrors[keyof ListConsumerTitleMediaErrors];
-
-export type ListConsumerTitleMediaResponses = {
-    /**
-     * OK
-     */
-    200: PageOfConsumerMediaRef;
-};
-
-export type ListConsumerTitleMediaResponse = ListConsumerTitleMediaResponses[keyof ListConsumerTitleMediaResponses];
-
-export type ListConsumerTitleReleasesData = {
-    body?: never;
-    path: {
-        titleId: string;
-    };
-    query?: {
-        cursor?: string;
-        limit?: number;
-    };
-    url: '/api/titles/{titleId}/releases';
-};
-
-export type ListConsumerTitleReleasesErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type ListConsumerTitleReleasesError = ListConsumerTitleReleasesErrors[keyof ListConsumerTitleReleasesErrors];
-
-export type ListConsumerTitleReleasesResponses = {
-    /**
-     * OK
-     */
-    200: PageOfConsumerRelease;
-};
-
-export type ListConsumerTitleReleasesResponse = ListConsumerTitleReleasesResponses[keyof ListConsumerTitleReleasesResponses];
-
-export type ListConsumerCollectionsData = {
-    body?: never;
-    path?: never;
-    query?: {
-        systemKey?: string;
-        cursor?: string;
-        limit?: number;
-    };
-    url: '/api/collections';
-};
-
-export type ListConsumerCollectionsErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type ListConsumerCollectionsError = ListConsumerCollectionsErrors[keyof ListConsumerCollectionsErrors];
-
-export type ListConsumerCollectionsResponses = {
-    /**
-     * OK
-     */
-    200: PageOfConsumerCollection;
-};
-
-export type ListConsumerCollectionsResponse = ListConsumerCollectionsResponses[keyof ListConsumerCollectionsResponses];
-
-export type GetConsumerCollectionData = {
-    body?: never;
-    path: {
-        collectionId: string;
-    };
-    query?: never;
-    url: '/api/collections/{collectionId}';
-};
-
-export type GetConsumerCollectionErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type GetConsumerCollectionError = GetConsumerCollectionErrors[keyof GetConsumerCollectionErrors];
-
-export type GetConsumerCollectionResponses = {
-    /**
-     * OK
-     */
-    200: ConsumerCollection;
-};
-
-export type GetConsumerCollectionResponse = GetConsumerCollectionResponses[keyof GetConsumerCollectionResponses];
-
-export type ListConsumerCollectionTitlesData = {
-    body?: never;
-    path: {
-        collectionId: string;
-    };
-    query?: {
-        cursor?: string;
-        limit?: number;
-    };
-    url: '/api/collections/{collectionId}/titles';
-};
-
-export type ListConsumerCollectionTitlesErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type ListConsumerCollectionTitlesError = ListConsumerCollectionTitlesErrors[keyof ListConsumerCollectionTitlesErrors];
-
-export type ListConsumerCollectionTitlesResponses = {
-    /**
-     * OK
-     */
-    200: PageOfConsumerCollectionTitle;
-};
-
-export type ListConsumerCollectionTitlesResponse = ListConsumerCollectionTitlesResponses[keyof ListConsumerCollectionTitlesResponses];
-
-export type IssueConsumerReleaseManifestData = {
-    body?: never;
-    path: {
-        releaseId: string;
-    };
-    query?: never;
-    url: '/api/releases/{releaseId}/manifest';
-};
-
-export type IssueConsumerReleaseManifestErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type IssueConsumerReleaseManifestError = IssueConsumerReleaseManifestErrors[keyof IssueConsumerReleaseManifestErrors];
-
-export type IssueConsumerReleaseManifestResponses = {
-    /**
-     * OK
-     */
-    200: ConsumerReleaseManifest;
-};
-
-export type IssueConsumerReleaseManifestResponse = IssueConsumerReleaseManifestResponses[keyof IssueConsumerReleaseManifestResponses];
-
-export type DownloadConsumerCdArchiveData = {
-    body?: never;
-    path: {
-        releaseId: string;
-    };
-    query?: never;
-    url: '/api/releases/{releaseId}/cd-archive';
-};
-
-export type DownloadConsumerCdArchiveErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type DownloadConsumerCdArchiveError = DownloadConsumerCdArchiveErrors[keyof DownloadConsumerCdArchiveErrors];
-
-export type DownloadConsumerCdArchiveResponses = {
-    /**
-     * OK
-     */
-    200: unknown;
-};
-
-export type DownloadConsumerCdCueData = {
-    body?: never;
-    path: {
-        releaseId: string;
-    };
-    query?: never;
-    url: '/api/releases/{releaseId}/cd-archive/cue';
-};
-
-export type DownloadConsumerCdCueErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type DownloadConsumerCdCueError = DownloadConsumerCdCueErrors[keyof DownloadConsumerCdCueErrors];
-
-export type DownloadConsumerCdCueResponses = {
-    /**
-     * OK
-     */
-    200: unknown;
-};
-
-export type DeleteConsumerPlaySessionData = {
-    body?: never;
-    path: {
-        sessionId: string;
-    };
-    query?: never;
-    url: '/api/me/activity/play-sessions/{sessionId}';
-};
-
-export type DeleteConsumerPlaySessionErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-};
-
-export type DeleteConsumerPlaySessionError = DeleteConsumerPlaySessionErrors[keyof DeleteConsumerPlaySessionErrors];
-
-export type DeleteConsumerPlaySessionResponses = {
-    /**
-     * No Content
-     */
-    204: void;
-};
-
-export type DeleteConsumerPlaySessionResponse = DeleteConsumerPlaySessionResponses[keyof DeleteConsumerPlaySessionResponses];
-
-export type GetConsumerPlaySessionData = {
-    body?: never;
-    path: {
-        sessionId: string;
-    };
-    query?: never;
-    url: '/api/me/activity/play-sessions/{sessionId}';
-};
-
-export type GetConsumerPlaySessionErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-};
-
-export type GetConsumerPlaySessionError = GetConsumerPlaySessionErrors[keyof GetConsumerPlaySessionErrors];
-
-export type GetConsumerPlaySessionResponses = {
-    /**
-     * OK
-     */
-    200: PlaySession;
-};
-
-export type GetConsumerPlaySessionResponse = GetConsumerPlaySessionResponses[keyof GetConsumerPlaySessionResponses];
-
-export type ReplaceConsumerPlaySessionData = {
-    body: UpsertPlaySessionRequest;
-    path: {
-        sessionId: string;
-    };
-    query?: never;
-    url: '/api/me/activity/play-sessions/{sessionId}';
-};
-
-export type ReplaceConsumerPlaySessionErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-    /**
-     * Conflict
-     */
-    409: ProblemDetails;
-    /**
-     * Service Unavailable
-     */
-    503: ProblemDetails;
-};
-
-export type ReplaceConsumerPlaySessionError = ReplaceConsumerPlaySessionErrors[keyof ReplaceConsumerPlaySessionErrors];
-
-export type ReplaceConsumerPlaySessionResponses = {
-    /**
-     * OK
-     */
-    200: PlaySession;
-};
-
-export type ReplaceConsumerPlaySessionResponse = ReplaceConsumerPlaySessionResponses[keyof ReplaceConsumerPlaySessionResponses];
-
-export type DeleteConsumerPlaySessionsData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/me/activity/play-sessions';
-};
-
-export type DeleteConsumerPlaySessionsErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-};
-
-export type DeleteConsumerPlaySessionsError = DeleteConsumerPlaySessionsErrors[keyof DeleteConsumerPlaySessionsErrors];
-
-export type DeleteConsumerPlaySessionsResponses = {
-    /**
-     * No Content
-     */
-    204: void;
-};
-
-export type DeleteConsumerPlaySessionsResponse = DeleteConsumerPlaySessionsResponses[keyof DeleteConsumerPlaySessionsResponses];
-
-export type ListConsumerPlaySessionsData = {
-    body?: never;
-    path?: never;
-    query?: {
-        cursor?: string;
-        limit?: number;
-    };
-    url: '/api/me/activity/play-sessions';
-};
-
-export type ListConsumerPlaySessionsErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-};
-
-export type ListConsumerPlaySessionsError = ListConsumerPlaySessionsErrors[keyof ListConsumerPlaySessionsErrors];
-
-export type ListConsumerPlaySessionsResponses = {
-    /**
-     * OK
-     */
-    200: PageOfPlaySession;
-};
-
-export type ListConsumerPlaySessionsResponse = ListConsumerPlaySessionsResponses[keyof ListConsumerPlaySessionsResponses];
-
-export type ListConsumerRecentlyPlayedData = {
-    body?: never;
-    path?: never;
-    query?: {
-        limit?: number;
-        cursor?: string;
-    };
-    url: '/api/me/activity/recently-played';
-};
-
-export type ListConsumerRecentlyPlayedErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Conflict
-     */
-    409: ProblemDetails;
-};
-
-export type ListConsumerRecentlyPlayedError = ListConsumerRecentlyPlayedErrors[keyof ListConsumerRecentlyPlayedErrors];
-
-export type ListConsumerRecentlyPlayedResponses = {
-    /**
-     * OK
-     */
-    200: PageOfRecentlyPlayedTitle;
-};
-
-export type ListConsumerRecentlyPlayedResponse = ListConsumerRecentlyPlayedResponses[keyof ListConsumerRecentlyPlayedResponses];
-
-export type ListConsumerPlayLaterTitlesData = {
-    body?: never;
-    path?: never;
-    query?: {
-        cursor?: string;
-        limit?: number;
-    };
-    url: '/api/me/play-later';
-};
-
-export type ListConsumerPlayLaterTitlesErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-};
-
-export type ListConsumerPlayLaterTitlesError = ListConsumerPlayLaterTitlesErrors[keyof ListConsumerPlayLaterTitlesErrors];
-
-export type ListConsumerPlayLaterTitlesResponses = {
-    /**
-     * OK
-     */
-    200: PageOfConsumerTitleCard;
-};
-
-export type ListConsumerPlayLaterTitlesResponse = ListConsumerPlayLaterTitlesResponses[keyof ListConsumerPlayLaterTitlesResponses];
-
-export type GetConsumerPlayLaterMembershipData = {
-    body?: never;
-    path?: never;
-    query: {
-        titleIds: Array<string>;
-    };
-    url: '/api/me/play-later/membership';
-};
-
-export type GetConsumerPlayLaterMembershipErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-};
-
-export type GetConsumerPlayLaterMembershipError = GetConsumerPlayLaterMembershipErrors[keyof GetConsumerPlayLaterMembershipErrors];
-
-export type GetConsumerPlayLaterMembershipResponses = {
-    /**
-     * OK
-     */
-    200: ConsumerPlayLaterMembership;
-};
-
-export type GetConsumerPlayLaterMembershipResponse = GetConsumerPlayLaterMembershipResponses[keyof GetConsumerPlayLaterMembershipResponses];
-
-export type DeleteConsumerPlayLaterTitleData = {
-    body?: never;
-    path: {
-        titleId: string;
-    };
-    query?: never;
-    url: '/api/me/play-later/{titleId}';
-};
-
-export type DeleteConsumerPlayLaterTitleErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Service Unavailable
-     */
-    503: ProblemDetails;
-};
-
-export type DeleteConsumerPlayLaterTitleError = DeleteConsumerPlayLaterTitleErrors[keyof DeleteConsumerPlayLaterTitleErrors];
-
-export type DeleteConsumerPlayLaterTitleResponses = {
-    /**
-     * No Content
-     */
-    204: void;
-};
-
-export type DeleteConsumerPlayLaterTitleResponse = DeleteConsumerPlayLaterTitleResponses[keyof DeleteConsumerPlayLaterTitleResponses];
-
-export type ReplaceConsumerPlayLaterTitleData = {
-    body?: never;
-    path: {
-        titleId: string;
-    };
-    query?: never;
-    url: '/api/me/play-later/{titleId}';
-};
-
-export type ReplaceConsumerPlayLaterTitleErrors = {
-    /**
-     * Bad Request
-     */
-    400: ProblemDetails;
-    /**
-     * Unauthorized
-     */
-    401: unknown;
-    /**
-     * Not Found
-     */
-    404: ProblemDetails;
-    /**
-     * Service Unavailable
-     */
-    503: ProblemDetails;
-};
-
-export type ReplaceConsumerPlayLaterTitleError = ReplaceConsumerPlayLaterTitleErrors[keyof ReplaceConsumerPlayLaterTitleErrors];
-
-export type ReplaceConsumerPlayLaterTitleResponses = {
-    /**
-     * No Content
-     */
-    204: void;
-};
-
-export type ReplaceConsumerPlayLaterTitleResponse = ReplaceConsumerPlayLaterTitleResponses[keyof ReplaceConsumerPlayLaterTitleResponses];
 
 export type ListConsumerSystemsData = {
     body?: never;

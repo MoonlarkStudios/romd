@@ -36,6 +36,7 @@ public interface ILibraryRepository
     Task<bool> CanUseInputsAsync(int? libraryId, LibraryConfiguration config, CancellationToken ct);
     Task<bool> CanUseSourceAsync(int? libraryId, int sourceId, LibrarySourceMode mode, CancellationToken ct);
     Task InvalidateLiveDependentsAsync(int libraryId, LibraryConfiguration previous, LibraryConfiguration current, CancellationToken ct);
+    Task<bool> HasMultipleLibraryMemberAsync(int libraryId, CancellationToken ct);
     Task<bool> HasDerivedLibrariesAsync(int libraryId, CancellationToken ct);
     Task<IReadOnlyList<LibraryShelf>?> GetSetupShelvesAsync(int libraryId, Guid revision, CancellationToken ct);
     Task<ErrorOr<Success>> SetSetupShelvesAsync(int libraryId, IReadOnlyList<LibraryShelf> shelves, CancellationToken ct);

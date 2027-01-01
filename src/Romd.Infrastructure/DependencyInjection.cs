@@ -1277,6 +1277,8 @@ public static class DependencyInjection
         services.AddScoped<IConsumerBiosRepository, ConsumerBiosRepository>();
         services.AddScoped<IConsumerCollectionReadRepository, CollectionRepository>();
         services.AddScoped<IConsumerLibraryContextRepository, LibraryRepository>();
+        services.AddScoped<ConsumerLibrarySelection>();
+        services.AddScoped<IConsumerLibraryDirectoryReader, Romd.Persistence.Queries.ConsumerLibraryDirectoryReader>();
         services.AddScoped<Romd.Consumer.Application.Libraries.Queries.GetCurrentLibraryPublication.IConsumerLibraryVersionReader, Romd.Persistence.Queries.ConsumerLibraryVersionReader>();
         services.AddScoped<IConsumerPasswordPolicy, ConsumerPasswordPolicy>();
         services.AddScoped<ConsumerAccountService>();

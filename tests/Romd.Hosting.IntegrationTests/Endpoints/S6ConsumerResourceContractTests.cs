@@ -80,6 +80,80 @@ public sealed class S6ConsumerResourceContractTests
     }
 
     [Fact]
+    public async Task LibrarySelection_ConcurrentBrowsersResolveIndependentGrantsAndRecheckRemoval()
+    {
+        await using var fixture = await ConsumerDeliveryFixture.CreateAsync();
+        var seed = await fixture.SeedDeliveryDataAsync();
+        var shelves = await fixture.SeedCrossSurfaceDataAsync(seed);
+        await AddCollectionAsync(fixture, seed.LibraryId, seed.PlatformId);
+        var userId = Guid.NewGuid();
+        using var client = fixture.CreateAuthenticatedClient(userId, "two-libraries@localhost", seed.LibraryId);
+        string release = $"/api/releases/{IdCoder.Encode(seed.OwnedReleaseId)}/access";
+        string secondary = IdCoder.Encode(seed.OtherLibraryId);
+
+        async Task<HttpResponseMessage> ReadAsync(string path, string selection)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Add("Romd-Library-Id", selection);
+            return await client.SendAsync(request);
+        }
+
+        using var unauthorized = await ReadAsync(release, secondary);
+        unauthorized.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        await using var db = fixture.CreateSetupDbContext();
+        var membership = new AdditionalLibraryMembership { UserId = userId, LibraryId = seed.OtherLibraryId };
+        db.AdditionalLibraryMemberships.Add(membership);
+        await db.SaveChangesAsync();
+
+        using var directory = await client.GetFromJsonAsync<JsonDocument>("/api/me/libraries?limit=1");
+        var page = directory!.RootElement.GetProperty("choices");
+        page.GetProperty("items")[0].GetProperty("isStarting").GetBoolean().ShouldBeTrue();
+        page.GetProperty("hasNextPage").GetBoolean().ShouldBeTrue();
+        using var next = await client.GetFromJsonAsync<JsonDocument>(
+            "/api/me/libraries?limit=1&cursor=" + Uri.EscapeDataString(page.GetProperty("nextCursor").GetString()!));
+        next!.RootElement.GetProperty("choices").GetProperty("items")[0].GetProperty("id").GetString().ShouldBe(secondary);
+
+        var browse = await Task.WhenAll(
+            client.GetAsync("/api/catalog"), ReadAsync("/api/catalog", secondary),
+            client.GetAsync("/api/collections?limit=1"), ReadAsync("/api/collections", secondary));
+        using var primaryGames = browse[0];
+        using var secondaryGames = browse[1];
+        using var primaryShelves = browse[2];
+        using var secondaryShelves = browse[3];
+        using var gamesA = JsonDocument.Parse(await primaryGames.Content.ReadAsStringAsync());
+        using var gamesB = JsonDocument.Parse(await secondaryGames.Content.ReadAsStringAsync());
+        using var shelvesA = JsonDocument.Parse(await primaryShelves.Content.ReadAsStringAsync());
+        using var shelvesB = JsonDocument.Parse(await secondaryShelves.Content.ReadAsStringAsync());
+        gamesA.RootElement.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetString()
+            .ShouldBe(IdCoder.Encode(seed.OwnedTitleId));
+        gamesB.RootElement.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetString()
+            .ShouldBe(IdCoder.Encode(seed.OtherLibraryTitleId));
+        shelvesB.RootElement.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetString()
+            .ShouldBe(IdCoder.Encode(shelves.SecondCollectionId));
+        string cursor = shelvesA.RootElement.GetProperty("nextCursor").GetString()!;
+        using var mismatch = await ReadAsync("/api/collections?limit=1&cursor=" + Uri.EscapeDataString(cursor), secondary);
+        mismatch.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        var responses = await Task.WhenAll(client.GetAsync(release), ReadAsync(release, secondary));
+        using var primaryResponse = responses[0];
+        using var secondaryResponse = responses[1];
+        using var primary = JsonDocument.Parse(await primaryResponse.Content.ReadAsStringAsync());
+        using var other = JsonDocument.Parse(await secondaryResponse.Content.ReadAsStringAsync());
+        primary.RootElement.GetProperty("allowed").GetBoolean().ShouldBeTrue();
+        other.RootElement.GetProperty("allowed").GetBoolean().ShouldBeFalse();
+        secondaryResponse.Headers.Vary.ShouldContain("Romd-Library-Id");
+        using var malformed = await ReadAsync(release, secondary + "," + secondary);
+        malformed.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        db.AdditionalLibraryMemberships.Remove(membership);
+        await db.SaveChangesAsync();
+        using var withdrawn = await ReadAsync(release, secondary);
+        withdrawn.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var unchanged = await client.GetAsync(release);
+        unchanged.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task ReleaseAccess_GetReturnsPrivateNoStoreExactAllowAndRevokeFromLiveLibrary()
     {
         await using var fixture = await ConsumerDeliveryFixture.CreateAsync();

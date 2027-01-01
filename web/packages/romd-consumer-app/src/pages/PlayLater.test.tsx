@@ -6,6 +6,7 @@ import { User } from 'oidc-client-ts';
 import { Link, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../api/client';
+import { enterLibrary } from '../api/librarySelection';
 import { clearCachedSession, userManager } from '../auth/userManager';
 import { AppLayout } from '../components/layout/AppLayout';
 import { PosterCard } from '../components/library/PosterCard';
@@ -279,6 +280,8 @@ function fakeServer() {
     },
   };
 }
+
+beforeEach(() => enterLibrary('test.account.library', 'library'));
 
 beforeEach(async () => {
   client.setConfig({

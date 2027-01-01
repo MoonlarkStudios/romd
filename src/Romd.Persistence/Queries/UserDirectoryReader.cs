@@ -53,7 +53,7 @@ public sealed class UserDirectoryReader(RomdDbContext db) : IUserDirectoryReader
         if (input.LibraryId == "none")
             query = query.Where(user => user.LibraryId == null);
         else if (libraryId.HasValue)
-            query = query.Where(user => user.LibraryId == libraryId);
+            query = query.Where(user => db.UsersWithLibrary(libraryId.Value).Any(member => member.Id == user.Id));
         if (decoded.Value is { } position)
             query = query.Where(user => string.Compare(user.NormalizedEmail ?? "", position.Email) > 0 || (user.NormalizedEmail ?? "") == position.Email && user.Id.CompareTo(position.Id) > 0);
         var users = await query.OrderBy(user => user.NormalizedEmail ?? "").ThenBy(user => user.Id).Take(input.Limit + 1).ToListAsync(ct);

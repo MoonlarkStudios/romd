@@ -305,7 +305,9 @@ against concurrent rating edits, including the first allowance for a game
 outside the library's selected systems.
 Migration `20261231222700_BatchCollectionMembershipChanges` collects the affected
 collections from PostgreSQL transition tables before invalidating dependent
-drafts. Schema readiness is version 124.
+drafts. Migration `20270101044404_AdditionalLibraryMemberships` adds secondary
+grants with indexes in both directions. The user row retains the starting
+assignment. Schema readiness is version 125.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

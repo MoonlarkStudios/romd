@@ -15,19 +15,20 @@ public static class RomdConsumerEndpointRouteExtensions
         api.WithRomdParameterValidation();
 
         api.MapConsumerServerEndpoints();
-        api.MapConsumerAccessEndpoints();
+        var library = api.MapGroup("").WithConsumerLibrary();
+        library.MapConsumerAccessEndpoints();
         api.MapConsumerAccountEndpoints();
         api.MapConsumerProfileEndpoints();
         api.MapConsumerSessionEndpoints();
         api.MapConsumerVfsConnectionEndpoints();
         api.MapConsumerIdentityEndpoints();
-        api.MapConsumerBrowseEndpoints();
-        api.MapConsumerCollectionEndpoints();
-        api.MapConsumerDeliveryEndpoints();
-        api.MapConsumerDiscSetEndpoints();
+        library.MapConsumerBrowseEndpoints();
+        library.MapConsumerCollectionEndpoints();
+        library.MapConsumerDeliveryEndpoints();
+        library.MapConsumerDiscSetEndpoints();
         api.MapConsumerPlaybackEndpoints();
-        api.MapConsumerPlayActivityEndpoints();
-        api.MapConsumerPlayLaterEndpoints();
+        library.MapConsumerPlayActivityEndpoints();
+        library.MapConsumerPlayLaterEndpoints();
 
         api.MapReferenceCatalogEndpoints(admin: false);
         return api;

@@ -863,6 +863,21 @@ public static class RomdHostRegistrationExtensions
             options.AddSchemaTransformer(ApplyProblemDetailsEnvelopeSchemaAsync);
             options.AddOperationTransformer(ApplyClosedValuesOperationSchemaAsync);
             options.AddOperationTransformer(ApplyStabilityTierOperationAsync);
+            options.AddOperationTransformer((operation, context, _) =>
+            {
+                if (context.Description.ActionDescriptor.EndpointMetadata.OfType<ConsumerLibraryHeader>().Any())
+                {
+                    operation.Parameters ??= [];
+                    operation.Parameters.Add(new OpenApiParameter
+                    {
+                        Name = ConsumerLibraryHeader.Name,
+                        In = ParameterLocation.Header,
+                        Description = "Published library Sqid. Omit for the account's starting library.",
+                        Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+                    });
+                }
+                return Task.CompletedTask;
+            });
             AddRomdOpenApiSecurity(options);
         });
 

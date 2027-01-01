@@ -103,17 +103,18 @@ legitimate play nor turn into unauthorized play.
   canonical identity, requested-release, selected-instance and selected-title
   validation, and a server-instance mismatch changes nothing.
 - **Status meanings:**
-  - `400`: a malformed or noncanonical release id
+  - `400`: a malformed or noncanonical release id or library selection
   - `401`: missing, invalid or expired OAuth authentication
-  - `409`: no assigned Library, an invalid configuration, or no current valid
+  - `409`: no membership for this Library, an invalid configuration, or no current valid
     materialized Library
   - `200` with `allowed: false`: the current Library does not own and expose
     the release
   - a redirect, timeout, transport failure, malformed response, other 4xx or
     5xx: a non-authoritative failure
 - **Live reads, no freshness scheme.** The server uses the ordinary OAuth
-  subject and one coherent read of the user's current Library assignment and the
-  current valid materialized projection. There is no access revision or
+  subject and one coherent read of the selected membership and its current
+  valid materialized projection. Without `Romd-Library-Id` the starting
+  assignment applies. There is no access revision or
   token-invalidation freshness scheme, so the same issued token observes a live
   Library reassignment.
 - **One consistent snapshot.** `LiveConsumerLibraryQuery` performs that read in

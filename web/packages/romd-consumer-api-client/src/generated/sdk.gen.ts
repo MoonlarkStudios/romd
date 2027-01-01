@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CheckConsumerDiscSetAccessData, CheckConsumerDiscSetAccessErrors, CheckConsumerDiscSetAccessResponses, CreateConsumerConnectionData, CreateConsumerConnectionErrors, CreateConsumerConnectionResponses, DeleteConsumerConnectionData, DeleteConsumerConnectionErrors, DeleteConsumerConnectionResponses, DeleteConsumerPlayLaterTitleData, DeleteConsumerPlayLaterTitleErrors, DeleteConsumerPlayLaterTitleResponses, DeleteConsumerPlaySessionData, DeleteConsumerPlaySessionErrors, DeleteConsumerPlaySessionResponses, DeleteConsumerPlaySessionsData, DeleteConsumerPlaySessionsErrors, DeleteConsumerPlaySessionsResponses, DownloadConsumerCdArchiveData, DownloadConsumerCdArchiveErrors, DownloadConsumerCdArchiveResponses, DownloadConsumerCdCueData, DownloadConsumerCdCueErrors, DownloadConsumerCdCueResponses, GetConsumerCatalogSnapshotData, GetConsumerCatalogSnapshotErrors, GetConsumerCatalogSnapshotResponses, GetConsumerCollectionData, GetConsumerCollectionErrors, GetConsumerCollectionResponses, GetConsumerCompanyData, GetConsumerCompanyErrors, GetConsumerCompanyResponses, GetConsumerCurrentLibraryData, GetConsumerCurrentLibraryErrors, GetConsumerCurrentLibraryResponses, GetConsumerCurrentUserData, GetConsumerCurrentUserErrors, GetConsumerCurrentUserResponses, GetConsumerDiscSetStatusData, GetConsumerDiscSetStatusErrors, GetConsumerDiscSetStatusResponses, GetConsumerLibraryPublicationData, GetConsumerLibraryPublicationErrors, GetConsumerLibraryPublicationResponses, GetConsumerLibrarySystemData, GetConsumerLibrarySystemErrors, GetConsumerLibrarySystemResponses, GetConsumerPlaybackConfigData, GetConsumerPlaybackConfigErrors, GetConsumerPlaybackConfigResponses, GetConsumerPlayLaterMembershipData, GetConsumerPlayLaterMembershipErrors, GetConsumerPlayLaterMembershipResponses, GetConsumerPlaySessionData, GetConsumerPlaySessionErrors, GetConsumerPlaySessionResponses, GetConsumerProfileAppearanceData, GetConsumerProfileAppearanceErrors, GetConsumerProfileAppearanceResponses, GetConsumerProfileData, GetConsumerProfileErrors, GetConsumerProfileResponses, GetConsumerReferenceAssetData, GetConsumerReferenceAssetErrors, GetConsumerReferenceAssetResponses, GetConsumerReleaseAccessData, GetConsumerReleaseAccessErrors, GetConsumerReleaseAccessResponses, GetConsumerServerIdentityData, GetConsumerServerIdentityErrors, GetConsumerServerIdentityResponses, GetConsumerSystemBiosData, GetConsumerSystemBiosErrors, GetConsumerSystemBiosResponses, GetConsumerSystemData, GetConsumerSystemErrors, GetConsumerSystemResponses, GetConsumerTitleData, GetConsumerTitleErrors, GetConsumerTitleResponses, GetConsumerUserSettingsData, GetConsumerUserSettingsErrors, GetConsumerUserSettingsResponses, GetLanguageData, GetLanguageErrors, GetLanguageResponses, GetRatingBoardData, GetRatingBoardErrors, GetRatingBoardResponses, GetRatingData, GetRatingErrors, GetRatingResponses, GetRegionData, GetRegionErrors, GetRegionResponses, HealthCheckData, HealthCheckResponses, IssueConsumerDiscSetDownloadTicketData, IssueConsumerDiscSetDownloadTicketErrors, IssueConsumerDiscSetDownloadTicketResponses, IssueConsumerDiscSetManifestData, IssueConsumerDiscSetManifestErrors, IssueConsumerDiscSetManifestResponses, IssueConsumerDiscSetSelectionManifestData, IssueConsumerDiscSetSelectionManifestErrors, IssueConsumerDiscSetSelectionManifestResponses, IssueConsumerReleaseManifestData, IssueConsumerReleaseManifestErrors, IssueConsumerReleaseManifestResponses, ListConsumerCatalogData, ListConsumerCatalogErrors, ListConsumerCatalogResponses, ListConsumerCatalogSnapshotCompaniesData, ListConsumerCatalogSnapshotCompaniesErrors, ListConsumerCatalogSnapshotCompaniesResponses, ListConsumerCatalogSnapshotLanguagesData, ListConsumerCatalogSnapshotLanguagesErrors, ListConsumerCatalogSnapshotLanguagesResponses, ListConsumerCatalogSnapshotRatingBoardsData, ListConsumerCatalogSnapshotRatingBoardsErrors, ListConsumerCatalogSnapshotRatingBoardsResponses, ListConsumerCatalogSnapshotRatingsData, ListConsumerCatalogSnapshotRatingsErrors, ListConsumerCatalogSnapshotRatingsResponses, ListConsumerCatalogSnapshotRegionsData, ListConsumerCatalogSnapshotRegionsErrors, ListConsumerCatalogSnapshotRegionsResponses, ListConsumerCatalogSnapshotSystemsData, ListConsumerCatalogSnapshotSystemsErrors, ListConsumerCatalogSnapshotSystemsResponses, ListConsumerCollectionsData, ListConsumerCollectionsErrors, ListConsumerCollectionsResponses, ListConsumerCollectionTitlesData, ListConsumerCollectionTitlesErrors, ListConsumerCollectionTitlesResponses, ListConsumerCompaniesData, ListConsumerCompaniesErrors, ListConsumerCompaniesResponses, ListConsumerConnectionsData, ListConsumerConnectionsErrors, ListConsumerConnectionsResponses, ListConsumerDiscSetsData, ListConsumerDiscSetsErrors, ListConsumerDiscSetsResponses, ListConsumerLibrarySystemsData, ListConsumerLibrarySystemsErrors, ListConsumerLibrarySystemsResponses, ListConsumerPlayLaterTitlesData, ListConsumerPlayLaterTitlesErrors, ListConsumerPlayLaterTitlesResponses, ListConsumerPlaySessionsData, ListConsumerPlaySessionsErrors, ListConsumerPlaySessionsResponses, ListConsumerRecentlyPlayedData, ListConsumerRecentlyPlayedErrors, ListConsumerRecentlyPlayedResponses, ListConsumerSignInSessionsData, ListConsumerSignInSessionsErrors, ListConsumerSignInSessionsResponses, ListConsumerSystemsData, ListConsumerSystemsErrors, ListConsumerSystemsResponses, ListConsumerTitleMediaData, ListConsumerTitleMediaErrors, ListConsumerTitleMediaResponses, ListConsumerTitleReleasesData, ListConsumerTitleReleasesErrors, ListConsumerTitleReleasesResponses, ListLanguagesData, ListLanguagesErrors, ListLanguagesResponses, ListRatingBoardsData, ListRatingBoardsErrors, ListRatingBoardsResponses, ListRatingsData, ListRatingsErrors, ListRatingsResponses, ListRegionsData, ListRegionsErrors, ListRegionsResponses, RedeemConsumerBiosGrantData, RedeemConsumerBiosGrantErrors, RedeemConsumerBiosGrantResponses, RedeemConsumerContentGrantData, RedeemConsumerContentGrantErrors, RedeemConsumerContentGrantResponses, RedeemConsumerDerivedDescriptorGrantData, RedeemConsumerDerivedDescriptorGrantErrors, RedeemConsumerDerivedDescriptorGrantResponses, RedeemConsumerDiscSetDownloadData, RedeemConsumerDiscSetDownloadErrors, RedeemConsumerDiscSetDownloadResponses, RedeemConsumerOriginalLayoutGrantData, RedeemConsumerOriginalLayoutGrantErrors, RedeemConsumerOriginalLayoutGrantResponses, ReplaceConsumerPasswordData, ReplaceConsumerPasswordErrors, ReplaceConsumerPasswordResponses, ReplaceConsumerPlayLaterTitleData, ReplaceConsumerPlayLaterTitleErrors, ReplaceConsumerPlayLaterTitleResponses, ReplaceConsumerPlaySessionData, ReplaceConsumerPlaySessionErrors, ReplaceConsumerPlaySessionResponses, ReplaceConsumerProfileData, ReplaceConsumerProfileErrors, ReplaceConsumerProfileResponses, RevokeConsumerSignInSessionData, RevokeConsumerSignInSessionErrors, RevokeConsumerSignInSessionResponses, RotateConsumerConnectionData, RotateConsumerConnectionErrors, RotateConsumerConnectionResponses, ServeArtworkData, ServeArtworkResponses, ServeMediaData, ServeMediaResponses, UpdateConsumerConnectionData, UpdateConsumerConnectionErrors, UpdateConsumerConnectionResponses, UpdateConsumerUserSettingsData, UpdateConsumerUserSettingsErrors, UpdateConsumerUserSettingsResponses } from './types.gen';
+import type { CheckConsumerDiscSetAccessData, CheckConsumerDiscSetAccessErrors, CheckConsumerDiscSetAccessResponses, CreateConsumerConnectionData, CreateConsumerConnectionErrors, CreateConsumerConnectionResponses, DeleteConsumerConnectionData, DeleteConsumerConnectionErrors, DeleteConsumerConnectionResponses, DeleteConsumerPlayLaterTitleData, DeleteConsumerPlayLaterTitleErrors, DeleteConsumerPlayLaterTitleResponses, DeleteConsumerPlaySessionData, DeleteConsumerPlaySessionErrors, DeleteConsumerPlaySessionResponses, DeleteConsumerPlaySessionsData, DeleteConsumerPlaySessionsErrors, DeleteConsumerPlaySessionsResponses, DownloadConsumerCdArchiveData, DownloadConsumerCdArchiveErrors, DownloadConsumerCdArchiveResponses, DownloadConsumerCdCueData, DownloadConsumerCdCueErrors, DownloadConsumerCdCueResponses, GetConsumerCatalogSnapshotData, GetConsumerCatalogSnapshotErrors, GetConsumerCatalogSnapshotResponses, GetConsumerCollectionData, GetConsumerCollectionErrors, GetConsumerCollectionResponses, GetConsumerCompanyData, GetConsumerCompanyErrors, GetConsumerCompanyResponses, GetConsumerCurrentLibraryData, GetConsumerCurrentLibraryErrors, GetConsumerCurrentLibraryResponses, GetConsumerCurrentUserData, GetConsumerCurrentUserErrors, GetConsumerCurrentUserResponses, GetConsumerDiscSetStatusData, GetConsumerDiscSetStatusErrors, GetConsumerDiscSetStatusResponses, GetConsumerLibraryPublicationData, GetConsumerLibraryPublicationErrors, GetConsumerLibraryPublicationResponses, GetConsumerLibrarySystemData, GetConsumerLibrarySystemErrors, GetConsumerLibrarySystemResponses, GetConsumerPlaybackConfigData, GetConsumerPlaybackConfigErrors, GetConsumerPlaybackConfigResponses, GetConsumerPlayLaterMembershipData, GetConsumerPlayLaterMembershipErrors, GetConsumerPlayLaterMembershipResponses, GetConsumerPlaySessionData, GetConsumerPlaySessionErrors, GetConsumerPlaySessionResponses, GetConsumerProfileAppearanceData, GetConsumerProfileAppearanceErrors, GetConsumerProfileAppearanceResponses, GetConsumerProfileData, GetConsumerProfileErrors, GetConsumerProfileResponses, GetConsumerReferenceAssetData, GetConsumerReferenceAssetErrors, GetConsumerReferenceAssetResponses, GetConsumerReleaseAccessData, GetConsumerReleaseAccessErrors, GetConsumerReleaseAccessResponses, GetConsumerServerIdentityData, GetConsumerServerIdentityErrors, GetConsumerServerIdentityResponses, GetConsumerSystemBiosData, GetConsumerSystemBiosErrors, GetConsumerSystemBiosResponses, GetConsumerSystemData, GetConsumerSystemErrors, GetConsumerSystemResponses, GetConsumerTitleData, GetConsumerTitleErrors, GetConsumerTitleResponses, GetConsumerUserSettingsData, GetConsumerUserSettingsErrors, GetConsumerUserSettingsResponses, GetLanguageData, GetLanguageErrors, GetLanguageResponses, GetRatingBoardData, GetRatingBoardErrors, GetRatingBoardResponses, GetRatingData, GetRatingErrors, GetRatingResponses, GetRegionData, GetRegionErrors, GetRegionResponses, HealthCheckData, HealthCheckResponses, IssueConsumerDiscSetDownloadTicketData, IssueConsumerDiscSetDownloadTicketErrors, IssueConsumerDiscSetDownloadTicketResponses, IssueConsumerDiscSetManifestData, IssueConsumerDiscSetManifestErrors, IssueConsumerDiscSetManifestResponses, IssueConsumerDiscSetSelectionManifestData, IssueConsumerDiscSetSelectionManifestErrors, IssueConsumerDiscSetSelectionManifestResponses, IssueConsumerReleaseManifestData, IssueConsumerReleaseManifestErrors, IssueConsumerReleaseManifestResponses, ListConsumerCatalogData, ListConsumerCatalogErrors, ListConsumerCatalogResponses, ListConsumerCatalogSnapshotCompaniesData, ListConsumerCatalogSnapshotCompaniesErrors, ListConsumerCatalogSnapshotCompaniesResponses, ListConsumerCatalogSnapshotLanguagesData, ListConsumerCatalogSnapshotLanguagesErrors, ListConsumerCatalogSnapshotLanguagesResponses, ListConsumerCatalogSnapshotRatingBoardsData, ListConsumerCatalogSnapshotRatingBoardsErrors, ListConsumerCatalogSnapshotRatingBoardsResponses, ListConsumerCatalogSnapshotRatingsData, ListConsumerCatalogSnapshotRatingsErrors, ListConsumerCatalogSnapshotRatingsResponses, ListConsumerCatalogSnapshotRegionsData, ListConsumerCatalogSnapshotRegionsErrors, ListConsumerCatalogSnapshotRegionsResponses, ListConsumerCatalogSnapshotSystemsData, ListConsumerCatalogSnapshotSystemsErrors, ListConsumerCatalogSnapshotSystemsResponses, ListConsumerCollectionsData, ListConsumerCollectionsErrors, ListConsumerCollectionsResponses, ListConsumerCollectionTitlesData, ListConsumerCollectionTitlesErrors, ListConsumerCollectionTitlesResponses, ListConsumerCompaniesData, ListConsumerCompaniesErrors, ListConsumerCompaniesResponses, ListConsumerConnectionsData, ListConsumerConnectionsErrors, ListConsumerConnectionsResponses, ListConsumerDiscSetsData, ListConsumerDiscSetsErrors, ListConsumerDiscSetsResponses, ListConsumerLibrariesData, ListConsumerLibrariesErrors, ListConsumerLibrariesResponses, ListConsumerLibrarySystemsData, ListConsumerLibrarySystemsErrors, ListConsumerLibrarySystemsResponses, ListConsumerPlayLaterTitlesData, ListConsumerPlayLaterTitlesErrors, ListConsumerPlayLaterTitlesResponses, ListConsumerPlaySessionsData, ListConsumerPlaySessionsErrors, ListConsumerPlaySessionsResponses, ListConsumerRecentlyPlayedData, ListConsumerRecentlyPlayedErrors, ListConsumerRecentlyPlayedResponses, ListConsumerSignInSessionsData, ListConsumerSignInSessionsErrors, ListConsumerSignInSessionsResponses, ListConsumerSystemsData, ListConsumerSystemsErrors, ListConsumerSystemsResponses, ListConsumerTitleMediaData, ListConsumerTitleMediaErrors, ListConsumerTitleMediaResponses, ListConsumerTitleReleasesData, ListConsumerTitleReleasesErrors, ListConsumerTitleReleasesResponses, ListLanguagesData, ListLanguagesErrors, ListLanguagesResponses, ListRatingBoardsData, ListRatingBoardsErrors, ListRatingBoardsResponses, ListRatingsData, ListRatingsErrors, ListRatingsResponses, ListRegionsData, ListRegionsErrors, ListRegionsResponses, RedeemConsumerBiosGrantData, RedeemConsumerBiosGrantErrors, RedeemConsumerBiosGrantResponses, RedeemConsumerContentGrantData, RedeemConsumerContentGrantErrors, RedeemConsumerContentGrantResponses, RedeemConsumerDerivedDescriptorGrantData, RedeemConsumerDerivedDescriptorGrantErrors, RedeemConsumerDerivedDescriptorGrantResponses, RedeemConsumerDiscSetDownloadData, RedeemConsumerDiscSetDownloadErrors, RedeemConsumerDiscSetDownloadResponses, RedeemConsumerOriginalLayoutGrantData, RedeemConsumerOriginalLayoutGrantErrors, RedeemConsumerOriginalLayoutGrantResponses, ReplaceConsumerPasswordData, ReplaceConsumerPasswordErrors, ReplaceConsumerPasswordResponses, ReplaceConsumerPlayLaterTitleData, ReplaceConsumerPlayLaterTitleErrors, ReplaceConsumerPlayLaterTitleResponses, ReplaceConsumerPlaySessionData, ReplaceConsumerPlaySessionErrors, ReplaceConsumerPlaySessionResponses, ReplaceConsumerProfileData, ReplaceConsumerProfileErrors, ReplaceConsumerProfileResponses, RevokeConsumerSignInSessionData, RevokeConsumerSignInSessionErrors, RevokeConsumerSignInSessionResponses, RotateConsumerConnectionData, RotateConsumerConnectionErrors, RotateConsumerConnectionResponses, ServeArtworkData, ServeArtworkResponses, ServeMediaData, ServeMediaResponses, UpdateConsumerConnectionData, UpdateConsumerConnectionErrors, UpdateConsumerConnectionResponses, UpdateConsumerUserSettingsData, UpdateConsumerUserSettingsErrors, UpdateConsumerUserSettingsResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -35,66 +35,6 @@ export const redeemConsumerOriginalLayoutGrant = <ThrowOnError extends boolean =
 export const redeemConsumerDiscSetDownload = <ThrowOnError extends boolean = false>(options: Options<RedeemConsumerDiscSetDownloadData, ThrowOnError>) => (options.client ?? client).get<RedeemConsumerDiscSetDownloadResponses, RedeemConsumerDiscSetDownloadErrors, ThrowOnError>({ url: '/delivery/disc-set/{token}', ...options });
 
 export const getConsumerServerIdentity = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerServerIdentityData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerServerIdentityResponses, GetConsumerServerIdentityErrors, ThrowOnError>({ url: '/api/server/identity', ...options });
-
-export const getConsumerReleaseAccess = <ThrowOnError extends boolean = false>(options: Options<GetConsumerReleaseAccessData, ThrowOnError>) => (options.client ?? client).get<GetConsumerReleaseAccessResponses, GetConsumerReleaseAccessErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/releases/{releaseId}/access',
-    ...options
-});
-
-export const getConsumerSystemBios = <ThrowOnError extends boolean = false>(options: Options<GetConsumerSystemBiosData, ThrowOnError>) => (options.client ?? client).get<GetConsumerSystemBiosResponses, GetConsumerSystemBiosErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/systems/{systemKey}/bios',
-    ...options
-});
-
-export const listConsumerDiscSets = <ThrowOnError extends boolean = false>(options?: Options<ListConsumerDiscSetsData, ThrowOnError>) => (options?.client ?? client).get<ListConsumerDiscSetsResponses, ListConsumerDiscSetsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/disc-sets',
-    ...options
-});
-
-export const getConsumerDiscSetStatus = <ThrowOnError extends boolean = false>(options: Options<GetConsumerDiscSetStatusData, ThrowOnError>) => (options.client ?? client).get<GetConsumerDiscSetStatusResponses, GetConsumerDiscSetStatusErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/disc-sets/{discSetId}/status',
-    ...options
-});
-
-export const issueConsumerDiscSetSelectionManifest = <ThrowOnError extends boolean = false>(options: Options<IssueConsumerDiscSetSelectionManifestData, ThrowOnError>) => (options.client ?? client).post<IssueConsumerDiscSetSelectionManifestResponses, IssueConsumerDiscSetSelectionManifestErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/disc-sets/{discSetId}/selection-manifest',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-export const checkConsumerDiscSetAccess = <ThrowOnError extends boolean = false>(options: Options<CheckConsumerDiscSetAccessData, ThrowOnError>) => (options.client ?? client).post<CheckConsumerDiscSetAccessResponses, CheckConsumerDiscSetAccessErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/disc-sets/{discSetId}/access/preview',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-export const issueConsumerDiscSetDownloadTicket = <ThrowOnError extends boolean = false>(options: Options<IssueConsumerDiscSetDownloadTicketData, ThrowOnError>) => (options.client ?? client).post<IssueConsumerDiscSetDownloadTicketResponses, IssueConsumerDiscSetDownloadTicketErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/disc-sets/{discSetId}/download-tickets',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-export const issueConsumerDiscSetManifest = <ThrowOnError extends boolean = false>(options: Options<IssueConsumerDiscSetManifestData, ThrowOnError>) => (options.client ?? client).post<IssueConsumerDiscSetManifestResponses, IssueConsumerDiscSetManifestErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/disc-sets/{discSetId}/manifest',
-    ...options
-});
 
 export const getConsumerPlaybackConfig = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerPlaybackConfigData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerPlaybackConfigResponses, GetConsumerPlaybackConfigErrors, ThrowOnError>({ url: '/api/playback/config', ...options });
 
@@ -160,9 +100,33 @@ export const listConsumerCatalogSnapshotRatings = <ThrowOnError extends boolean 
 
 export const getConsumerReferenceAsset = <ThrowOnError extends boolean = false>(options: Options<GetConsumerReferenceAssetData, ThrowOnError>) => (options.client ?? client).get<GetConsumerReferenceAssetResponses, GetConsumerReferenceAssetErrors, ThrowOnError>({ url: '/api/assets/{hash}', ...options });
 
-export const replaceConsumerPassword = <ThrowOnError extends boolean = false>(options: Options<ReplaceConsumerPasswordData, ThrowOnError>) => (options.client ?? client).put<ReplaceConsumerPasswordResponses, ReplaceConsumerPasswordErrors, ThrowOnError>({
+export const getConsumerReleaseAccess = <ThrowOnError extends boolean = false>(options: Options<GetConsumerReleaseAccessData, ThrowOnError>) => (options.client ?? client).get<GetConsumerReleaseAccessResponses, GetConsumerReleaseAccessErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/password',
+    url: '/api/releases/{releaseId}/access',
+    ...options
+});
+
+export const getConsumerSystemBios = <ThrowOnError extends boolean = false>(options: Options<GetConsumerSystemBiosData, ThrowOnError>) => (options.client ?? client).get<GetConsumerSystemBiosResponses, GetConsumerSystemBiosErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/systems/{systemKey}/bios',
+    ...options
+});
+
+export const listConsumerDiscSets = <ThrowOnError extends boolean = false>(options?: Options<ListConsumerDiscSetsData, ThrowOnError>) => (options?.client ?? client).get<ListConsumerDiscSetsResponses, ListConsumerDiscSetsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/disc-sets',
+    ...options
+});
+
+export const getConsumerDiscSetStatus = <ThrowOnError extends boolean = false>(options: Options<GetConsumerDiscSetStatusData, ThrowOnError>) => (options.client ?? client).get<GetConsumerDiscSetStatusResponses, GetConsumerDiscSetStatusErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/disc-sets/{discSetId}/status',
+    ...options
+});
+
+export const issueConsumerDiscSetSelectionManifest = <ThrowOnError extends boolean = false>(options: Options<IssueConsumerDiscSetSelectionManifestData, ThrowOnError>) => (options.client ?? client).post<IssueConsumerDiscSetSelectionManifestResponses, IssueConsumerDiscSetSelectionManifestErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/disc-sets/{discSetId}/selection-manifest',
     ...options,
     headers: {
         'Content-Type': 'application/json',
@@ -170,15 +134,9 @@ export const replaceConsumerPassword = <ThrowOnError extends boolean = false>(op
     }
 });
 
-export const getConsumerUserSettings = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerUserSettingsData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerUserSettingsResponses, GetConsumerUserSettingsErrors, ThrowOnError>({
+export const checkConsumerDiscSetAccess = <ThrowOnError extends boolean = false>(options: Options<CheckConsumerDiscSetAccessData, ThrowOnError>) => (options.client ?? client).post<CheckConsumerDiscSetAccessResponses, CheckConsumerDiscSetAccessErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/settings',
-    ...options
-});
-
-export const updateConsumerUserSettings = <ThrowOnError extends boolean = false>(options: Options<UpdateConsumerUserSettingsData, ThrowOnError>) => (options.client ?? client).patch<UpdateConsumerUserSettingsResponses, UpdateConsumerUserSettingsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/settings',
+    url: '/api/disc-sets/{discSetId}/access/preview',
     ...options,
     headers: {
         'Content-Type': 'application/json',
@@ -186,21 +144,9 @@ export const updateConsumerUserSettings = <ThrowOnError extends boolean = false>
     }
 });
 
-export const getConsumerProfileAppearance = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerProfileAppearanceData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerProfileAppearanceResponses, GetConsumerProfileAppearanceErrors, ThrowOnError>({
+export const issueConsumerDiscSetDownloadTicket = <ThrowOnError extends boolean = false>(options: Options<IssueConsumerDiscSetDownloadTicketData, ThrowOnError>) => (options.client ?? client).post<IssueConsumerDiscSetDownloadTicketResponses, IssueConsumerDiscSetDownloadTicketErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/profile-appearance',
-    ...options
-});
-
-export const getConsumerProfile = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerProfileData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerProfileResponses, GetConsumerProfileErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/profile',
-    ...options
-});
-
-export const replaceConsumerProfile = <ThrowOnError extends boolean = false>(options: Options<ReplaceConsumerProfileData, ThrowOnError>) => (options.client ?? client).put<ReplaceConsumerProfileResponses, ReplaceConsumerProfileErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/profile',
+    url: '/api/disc-sets/{discSetId}/download-tickets',
     ...options,
     headers: {
         'Content-Type': 'application/json',
@@ -208,71 +154,9 @@ export const replaceConsumerProfile = <ThrowOnError extends boolean = false>(opt
     }
 });
 
-export const listConsumerSignInSessions = <ThrowOnError extends boolean = false>(options?: Options<ListConsumerSignInSessionsData, ThrowOnError>) => (options?.client ?? client).get<ListConsumerSignInSessionsResponses, ListConsumerSignInSessionsErrors, ThrowOnError>({
+export const issueConsumerDiscSetManifest = <ThrowOnError extends boolean = false>(options: Options<IssueConsumerDiscSetManifestData, ThrowOnError>) => (options.client ?? client).post<IssueConsumerDiscSetManifestResponses, IssueConsumerDiscSetManifestErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/sessions',
-    ...options
-});
-
-export const revokeConsumerSignInSession = <ThrowOnError extends boolean = false>(options: Options<RevokeConsumerSignInSessionData, ThrowOnError>) => (options.client ?? client).delete<RevokeConsumerSignInSessionResponses, RevokeConsumerSignInSessionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/sessions/{sessionId}',
-    ...options
-});
-
-export const listConsumerConnections = <ThrowOnError extends boolean = false>(options?: Options<ListConsumerConnectionsData, ThrowOnError>) => (options?.client ?? client).get<ListConsumerConnectionsResponses, ListConsumerConnectionsErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/connections',
-    ...options
-});
-
-export const createConsumerConnection = <ThrowOnError extends boolean = false>(options: Options<CreateConsumerConnectionData, ThrowOnError>) => (options.client ?? client).post<CreateConsumerConnectionResponses, CreateConsumerConnectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/connections',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-export const deleteConsumerConnection = <ThrowOnError extends boolean = false>(options: Options<DeleteConsumerConnectionData, ThrowOnError>) => (options.client ?? client).delete<DeleteConsumerConnectionResponses, DeleteConsumerConnectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/connections/{connectionId}',
-    ...options
-});
-
-export const updateConsumerConnection = <ThrowOnError extends boolean = false>(options: Options<UpdateConsumerConnectionData, ThrowOnError>) => (options.client ?? client).patch<UpdateConsumerConnectionResponses, UpdateConsumerConnectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/connections/{connectionId}',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-export const rotateConsumerConnection = <ThrowOnError extends boolean = false>(options: Options<RotateConsumerConnectionData, ThrowOnError>) => (options.client ?? client).post<RotateConsumerConnectionResponses, RotateConsumerConnectionErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/connections/{connectionId}/rotate',
-    ...options
-});
-
-export const getConsumerCurrentUser = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerCurrentUserData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerCurrentUserResponses, GetConsumerCurrentUserErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me',
-    ...options
-});
-
-export const getConsumerCurrentLibrary = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerCurrentLibraryData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerCurrentLibraryResponses, GetConsumerCurrentLibraryErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/library',
-    ...options
-});
-
-export const getConsumerLibraryPublication = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerLibraryPublicationData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerLibraryPublicationResponses, GetConsumerLibraryPublicationErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/library/publication',
+    url: '/api/disc-sets/{discSetId}/manifest',
     ...options
 });
 
@@ -424,6 +308,128 @@ export const deleteConsumerPlayLaterTitle = <ThrowOnError extends boolean = fals
 export const replaceConsumerPlayLaterTitle = <ThrowOnError extends boolean = false>(options: Options<ReplaceConsumerPlayLaterTitleData, ThrowOnError>) => (options.client ?? client).put<ReplaceConsumerPlayLaterTitleResponses, ReplaceConsumerPlayLaterTitleErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/me/play-later/{titleId}',
+    ...options
+});
+
+export const replaceConsumerPassword = <ThrowOnError extends boolean = false>(options: Options<ReplaceConsumerPasswordData, ThrowOnError>) => (options.client ?? client).put<ReplaceConsumerPasswordResponses, ReplaceConsumerPasswordErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/password',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const getConsumerUserSettings = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerUserSettingsData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerUserSettingsResponses, GetConsumerUserSettingsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/settings',
+    ...options
+});
+
+export const updateConsumerUserSettings = <ThrowOnError extends boolean = false>(options: Options<UpdateConsumerUserSettingsData, ThrowOnError>) => (options.client ?? client).patch<UpdateConsumerUserSettingsResponses, UpdateConsumerUserSettingsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/settings',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const getConsumerProfileAppearance = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerProfileAppearanceData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerProfileAppearanceResponses, GetConsumerProfileAppearanceErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/profile-appearance',
+    ...options
+});
+
+export const getConsumerProfile = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerProfileData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerProfileResponses, GetConsumerProfileErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/profile',
+    ...options
+});
+
+export const replaceConsumerProfile = <ThrowOnError extends boolean = false>(options: Options<ReplaceConsumerProfileData, ThrowOnError>) => (options.client ?? client).put<ReplaceConsumerProfileResponses, ReplaceConsumerProfileErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/profile',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const listConsumerSignInSessions = <ThrowOnError extends boolean = false>(options?: Options<ListConsumerSignInSessionsData, ThrowOnError>) => (options?.client ?? client).get<ListConsumerSignInSessionsResponses, ListConsumerSignInSessionsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/sessions',
+    ...options
+});
+
+export const revokeConsumerSignInSession = <ThrowOnError extends boolean = false>(options: Options<RevokeConsumerSignInSessionData, ThrowOnError>) => (options.client ?? client).delete<RevokeConsumerSignInSessionResponses, RevokeConsumerSignInSessionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/sessions/{sessionId}',
+    ...options
+});
+
+export const listConsumerConnections = <ThrowOnError extends boolean = false>(options?: Options<ListConsumerConnectionsData, ThrowOnError>) => (options?.client ?? client).get<ListConsumerConnectionsResponses, ListConsumerConnectionsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/connections',
+    ...options
+});
+
+export const createConsumerConnection = <ThrowOnError extends boolean = false>(options: Options<CreateConsumerConnectionData, ThrowOnError>) => (options.client ?? client).post<CreateConsumerConnectionResponses, CreateConsumerConnectionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/connections',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const deleteConsumerConnection = <ThrowOnError extends boolean = false>(options: Options<DeleteConsumerConnectionData, ThrowOnError>) => (options.client ?? client).delete<DeleteConsumerConnectionResponses, DeleteConsumerConnectionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/connections/{connectionId}',
+    ...options
+});
+
+export const updateConsumerConnection = <ThrowOnError extends boolean = false>(options: Options<UpdateConsumerConnectionData, ThrowOnError>) => (options.client ?? client).patch<UpdateConsumerConnectionResponses, UpdateConsumerConnectionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/connections/{connectionId}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+export const rotateConsumerConnection = <ThrowOnError extends boolean = false>(options: Options<RotateConsumerConnectionData, ThrowOnError>) => (options.client ?? client).post<RotateConsumerConnectionResponses, RotateConsumerConnectionErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/connections/{connectionId}/rotate',
+    ...options
+});
+
+export const getConsumerCurrentUser = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerCurrentUserData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerCurrentUserResponses, GetConsumerCurrentUserErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me',
+    ...options
+});
+
+export const listConsumerLibraries = <ThrowOnError extends boolean = false>(options?: Options<ListConsumerLibrariesData, ThrowOnError>) => (options?.client ?? client).get<ListConsumerLibrariesResponses, ListConsumerLibrariesErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/libraries',
+    ...options
+});
+
+export const getConsumerCurrentLibrary = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerCurrentLibraryData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerCurrentLibraryResponses, GetConsumerCurrentLibraryErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/library',
+    ...options
+});
+
+export const getConsumerLibraryPublication = <ThrowOnError extends boolean = false>(options?: Options<GetConsumerLibraryPublicationData, ThrowOnError>) => (options?.client ?? client).get<GetConsumerLibraryPublicationResponses, GetConsumerLibraryPublicationErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/library/publication',
     ...options
 });
 

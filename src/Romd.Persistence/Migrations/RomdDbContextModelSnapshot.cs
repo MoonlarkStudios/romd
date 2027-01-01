@@ -5274,6 +5274,21 @@ namespace Romd.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Identity.AdditionalLibraryMembership", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId", "LibraryId");
+
+                    b.HasIndex("LibraryId", "UserId");
+
+                    b.ToTable("AdditionalLibraryMemberships", "romd");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Identity.RomdIdentityRole", b =>
                 {
                     b.Property<Guid>("Id")
@@ -7241,6 +7256,21 @@ namespace Romd.Persistence.Migrations
 
             modelBuilder.Entity("Romd.Persistence.Entities.VfsConnectionEntity", b =>
                 {
+                    b.HasOne("Romd.Persistence.Identity.RomdUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Identity.AdditionalLibraryMembership", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Romd.Persistence.Identity.RomdUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
