@@ -19,6 +19,12 @@ the current library in the dialog and, when space allows, in the header.
 Each tab keeps its selection through refresh. New visits start with your
 last choice in this browser. Other devices keep their own selection. If
 your previous library becomes unavailable, confirm which library to open.
+Even if only one choice remains, its games stay hidden until you open it.
+
+If an administrator changes your memberships while you’re playing, use
+**Save & quit** to leave the game. Sign in again to see your current
+libraries. An account with no remaining memberships shows **No library
+access**.
 
 Browse, search, shelves, Play Later and play history show games available
 in the selected library. Switching back restores visibility of previously

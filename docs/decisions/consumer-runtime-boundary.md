@@ -114,9 +114,10 @@ legitimate play nor turn into unauthorized play.
 - **Live reads, no freshness scheme.** The server uses the ordinary OAuth
   subject and one coherent read of the selected membership and its current
   valid materialized projection. Without `Romd-Library-Id` the starting
-  assignment applies. There is no access revision or
-  token-invalidation freshness scheme, so the same issued token observes a live
-  Library reassignment.
+  assignment applies. Publication changes take effect on the next read
+  with the same valid token. Editing memberships or the starting library
+  ends active account sessions. After sign-in the server resolves access
+  again, without trusting claims about earlier memberships.
 - **One consistent snapshot.** `LiveConsumerLibraryQuery` performs that read in
   one transaction over a consistent snapshot. Its result distinguishes `Found`,
   `ItemNotFound`, `LibraryUnavailable` and `ProjectionInconsistent`. Current
@@ -152,8 +153,10 @@ Unsupported semantics never receive an invented launch target.
 
 - **Identity is not authentication.** Protection against impersonation rests
   on TLS and OAuth, and a copied instance id goes undetected without pinning.
-- **Revocation lands at the next check.** A Library reassignment takes effect
-  at the next access request rather than by invalidating issued tokens.
+- **Session revocation and delivery.** A membership change requires a new
+  sign-in before the next authorized request. It cannot recall downloaded
+  bytes or end a running emulator. Previously issued signed delivery links
+  retain their original expiration.
 
 ## Rejected Alternatives
 

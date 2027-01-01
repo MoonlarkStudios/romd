@@ -35,8 +35,10 @@ Compose-mode backup into a second empty project. Backend integration tests cover
 application behavior and the PostgreSQL role boundaries. The smoke drill does not
 exercise a real Cloudflare account, public certificates, DNS or operator firewall.
 The `--vfs` check uploads a synthetic 4 MiB ROM and matching DAT through the admin
-API, then enables an assigned published library with an explicit policy allowing
-the unrated fixture. It signs in through the consumer PKCE client, confirms that
+API, publishes a library allowing the unrated fixture and grants access to
+the test account. Before issuing a WebDAV connection it verifies that this
+library is the starting library. It signs in through the consumer PKCE
+client, confirms that
 bearer tokens cannot read `/vfs`, and issues a registered connection whose export
 uses the configured HTTPS origin and checksum profile. With that app password it
 verifies directory traversal, exact ranges (including EOF clipping), full-file
@@ -238,8 +240,12 @@ JavaScript, signs in through each portal's button and the server's login form,
 observes each authorization callback, and requires the authenticated profile
 response and rendered authenticated view. It imports an original synthetic
 NES NROM cartridge and matching DAT through the admin API, creates and publishes
-an assigned library with an explicit policy allowing its unrated content, and
-selects **Play Now** in the consumer portal. It waits for the library's title
+a library allowing its unrated content and grants membership through
+`PATCH /api/users/{userId}/library-access`. If the account already has
+a starting library, the runner signs in again and selects the fixture
+using the revision returned by the grant. Each write ends the current
+session. This also verifies the default used by unscoped delivery requests.
+The runner selects **Play Now** in the consumer portal. It waits for the library's title
 card (shelves deliberately hide card Play actions), follows its real link through
 SPA navigation, and waits for
 the title's Play Now action. A passive observer tracks current consumer/player

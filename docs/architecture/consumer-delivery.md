@@ -17,7 +17,12 @@ manifest format entry do not qualify emulator gameplay or another platform.
 
 ## Client Flow
 
-1. Authenticate with the consumer API.
+1. Authenticate with the consumer API. For an explicit library choice,
+   read `GET /api/me/libraries` and send the same `Romd-Library-Id` on
+   browse, release access and manifest requests. Omitting it selects
+   the starting library. If the choice becomes unavailable, return to
+   [library selection](../decisions/plane-ownership.md#consumer-library-selection).
+   Never retry the request without its original scope.
 2. Browse owned content with the consumer browse endpoints:
    - `GET /api/me/library/systems`
    - `GET /api/me/library/systems/{systemKey}`
