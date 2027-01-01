@@ -141,4 +141,59 @@ public sealed partial class EssentialsLibraryEndpointsTests
         (await Read()).Selected.ShouldBe(0);
         await Edit(LiveSelectionAction.Clear, expected: HttpStatusCode.PreconditionFailed);
     }
+
+    [Fact]
+    public async Task LiveCuration_EqualCountSwapRequiresFreshSelection_ConcurrentEditorsCannotOverwrite()
+    {
+        await using var fixture = await DeliveryFixture.CreateAsync();
+        await using var factory = fixture.CreateAdminHost();
+        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(ConfigureCurationWorker));
+        var actor = Guid.NewGuid();
+        await SeedAsync(fixture, actor);
+        using var admin = host.CreateClient().WithTestUser(actor, "curator@localhost", [RomdRoleType.Admin]);
+        var json = host.Services.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+        var library = await CreateEssentialsAsync(admin, json);
+        string path = $"/api/libraries/{library.Id}";
+        using var accepted = await admin.PostAsync($"{path}/materialize", null);
+        var job = (await accepted.Content.ReadFromJsonAsync<JobReference>()).ShouldNotBeNull();
+        await using (var worker = host.Services.CreateAsyncScope())
+            await worker.ServiceProvider.GetRequiredService<JobRunner<MaterializationJob>>().RunAsync(job.JobId, "essentials", default);
+
+        await using var db = fixture.CreateSetupDbContext();
+        const string selection = "/api/me/library-selection";
+        const string filters = "systemKey=snes&genre=Racing";
+        var definition = new LibraryViewDefinition(1, LibraryBrowseOrder.System, SystemKey: "snes", Genre: "Racing");
+        async Task<LiveSelectionPage> Read() =>
+            (await admin.GetFromJsonAsync<LiveSelectionPage>($"{selection}?libraryId={library.Id}&{filters}", json))!;
+        async Task<LibraryBrowsePage> Games() =>
+            (await admin.GetFromJsonAsync<LibraryBrowsePage>($"{path}/titles?{filters}&order=System", json))!;
+        async Task<HttpStatusCode> Capture(string observed, string revision, bool replace)
+        {
+            var body = new EditLiveSelectionRequest(library.Id, LiveSelectionAction.All, definition, observed, Replace: replace);
+            using var request = new HttpRequestMessage(HttpMethod.Patch, selection) { Content = JsonContent.Create(body, options: json) };
+            request.Headers.IfMatch.ParseAdd($"\"{revision}\"");
+            using var result = await admin.SendAsync(request);
+            return result.StatusCode;
+        }
+
+        await db.Titles.Where(t => t.Id == 1).ExecuteUpdateAsync(update => update.SetProperty(t => t.Genre, "Racing"));
+        var before = await Games();
+        before.Titles.Items.Single().Id.ShouldBe(IdCoder.Encode(1));
+        var empty = await Read();
+        var racingEdits = await Task.WhenAll(Capture(before.ObservationId, empty.Revision, false),
+            Capture(before.ObservationId, empty.Revision, false));
+        racingEdits.Order().ShouldBe([HttpStatusCode.OK, HttpStatusCode.PreconditionFailed]);
+
+        await db.Titles.Where(t => t.Id == 1 || t.Id == 2).ExecuteUpdateAsync(update =>
+            update.SetProperty(t => t.Genre, t => t.Id == 2 ? "Racing" : "Puzzle"));
+        var after = await Games();
+        after.Titles.Items.Single().Id.ShouldBe(IdCoder.Encode(2));
+        var frozen = await Read();
+        frozen.Stale.ShouldBeTrue();
+        frozen.Outside.ShouldBe(1);
+        frozen.Games.Items.Single().Title.Id.ShouldBe(IdCoder.Encode(1));
+        (await Capture(before.ObservationId, frozen.Revision, true)).ShouldBe(HttpStatusCode.Conflict);
+        (await Capture(after.ObservationId, frozen.Revision, true)).ShouldBe(HttpStatusCode.OK);
+        (await Read()).Games.Items.Single().Title.Id.ShouldBe(IdCoder.Encode(2));
+    }
 }
