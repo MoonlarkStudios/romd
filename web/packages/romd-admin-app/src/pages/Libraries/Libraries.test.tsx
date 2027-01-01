@@ -730,6 +730,168 @@ describe('Library sources and audience limits', () => {
     expect(replaceLibraryAttachments).not.toHaveBeenCalled();
   });
 
+  it('drops a bundle as one ordered block at the insertion line and undoes the whole addition', async () => {
+    // A bundle and a collection can have the same public ID.
+    const weekend = {
+      ...bundle,
+      id: 'coop',
+      collectionIds: [
+        'skip',
+        'racing',
+        'coop',
+        'arcade',
+      ],
+      skippedCollectionIds: [
+        'skip',
+      ],
+    };
+    const existing = [
+      ...linked.shelves,
+      {
+        collectionId: 'puzzle',
+        isFeatured: false,
+      },
+    ];
+    setup(0, {
+      ...linked,
+      bundles: [
+        weekend,
+      ],
+      shelves: existing,
+      sourceCollectionIds: [
+        'arcade',
+        'puzzle',
+      ],
+    });
+    vi.mocked(listCollections).mockResolvedValue({
+      data: finalPage(
+        [
+          'arcade',
+          'coop',
+          'racing',
+          'puzzle',
+          'skip',
+        ].map((id) => ({
+          id,
+          name: id,
+          behavior: id === 'arcade' ? 'Smart' : 'Curated',
+        })),
+      ),
+    } as never);
+    const source = await screen.findByRole('button', {
+      name: /Weekend.*Bundle/,
+    });
+    const target = within(
+      screen.getByRole('list', {
+        name: 'Shelf order',
+      }),
+    ).getAllByRole('listitem')[1];
+    const dataTransfer = {
+      setData: vi.fn(),
+      getData: () => weekend.id,
+      effectAllowed: '',
+      dropEffect: '',
+    };
+    expect(source).toHaveAttribute('draggable', 'true');
+    fireEvent.dragStart(source, {
+      dataTransfer,
+    });
+    fireEvent.dragOver(target, {
+      dataTransfer,
+    });
+    expect(dataTransfer.setData).toHaveBeenCalledWith('application/x-romd-bundle', weekend.id);
+    expect(dataTransfer.dropEffect).toBe('copy');
+    expect(target).toHaveAttribute('data-drop', 'before');
+    expect(screen.getByText('Drop to add 2 shelves')).toBeInTheDocument();
+    expect(updateLibrarySetup).not.toHaveBeenCalled();
+    fireEvent.drop(target, {
+      dataTransfer,
+    });
+    fireEvent.dragEnd(source, {
+      dataTransfer,
+    });
+    await screen.findByText('Saved to draft');
+    expect(updateLibrarySetup).toHaveBeenCalledTimes(1);
+    expect(lastWrite()).toMatchObject({
+      headers: {
+        'If-Match': '"revision-1"',
+      },
+      body: {
+        bundles: [
+          weekend,
+        ],
+        sourceCollectionIds: [
+          'arcade',
+          'puzzle',
+        ],
+        shelves: [
+          existing[0],
+          {
+            collectionId: 'racing',
+            isFeatured: false,
+          },
+          {
+            collectionId: 'arcade',
+            isFeatured: false,
+            confirmSmart: true,
+          },
+          existing[1],
+        ],
+      },
+    });
+    expect(source).toHaveAttribute('draggable', 'false');
+    fireEvent.dragStart(source, {
+      dataTransfer,
+    });
+    fireEvent.drop(target, {
+      dataTransfer,
+    });
+    expect(updateLibrarySetup).toHaveBeenCalledTimes(1);
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Undo',
+      }),
+    );
+    await waitFor(() => expect(lastWrite()?.body.shelves).toEqual(existing));
+    expect(updateLibrarySetup).toHaveBeenCalledTimes(2);
+    expect(lastWrite()?.headers).toEqual({
+      'If-Match': '"revision-2"',
+    });
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+  });
+
+  it('keeps the bundle expandable and refuses a partial drop when a member is unavailable', async () => {
+    setup(0, {
+      ...linked,
+      bundles: [
+        {
+          ...bundle,
+          collectionIds: [
+            'arcade',
+            'missing',
+          ],
+        },
+      ],
+    });
+    const source = await screen.findByRole('button', {
+      name: /Weekend.*Bundle/,
+    });
+    expect(source).toHaveAttribute('draggable', 'false');
+    await userEvent.click(source);
+    expect(source).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Options for Weekend',
+      }),
+    );
+    expect(
+      await screen.findByRole('menuitem', {
+        name: 'Add all as shelves',
+      }),
+    ).toHaveAttribute('data-disabled');
+    expect(updateLibrarySetup).not.toHaveBeenCalled();
+  });
+
   it('adds missing bundle shelves in order, skipping local exclusions and preserving existing placements', async () => {
     setup(0, {
       ...linked,

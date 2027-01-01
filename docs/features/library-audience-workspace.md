@@ -100,7 +100,13 @@ linked draft as game sources. Existing shelves keep their position and
 star. Use **Edit shared bundle** to change the lineup for everyone who
 follows it.
 
-To change only this library, expand the bundle.
+Drag the bundle name or cover to a position in **Shelves**. ROMD inserts
+the missing shelves together in bundle order, skipping collections already
+on Shelves and members skipped in this library. Existing shelves keep
+their relative order and stars. New shelves start unstarred. **Undo**
+reverses the whole drop.
+
+To change only this library, use the bundle menu or expand the bundle.
 
 - Choose **Skip here** while adding it, or **Skip from … here** on a
   saved member. **Restore** brings that contribution back. Another bundle

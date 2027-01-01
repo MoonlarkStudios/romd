@@ -419,7 +419,9 @@ export function InlineShelves({
       else if (bounds.top < viewport.top) list.current.scrollTop += bounds.top - viewport.top;
     }
     announce(
-      `${byId.get(target.id)?.name ?? 'Collection'} at shelf ${Number(row.dataset.index) + 1}`,
+      target.count > 1
+        ? `${target.count} shelves added at position ${Number(row.dataset.index) + 1}`
+        : `${byId.get(target.id)?.name ?? 'Collection'} at shelf ${Number(row.dataset.index) + 1}`,
     );
   }, [
     target,
@@ -471,6 +473,13 @@ export function InlineShelves({
 
   const [sourceLine, setSourceLine] = useState<number>();
   const accepting = !!placement?.dragging && !filtered && !disabled;
+  const bundleSize =
+    accepting && placement?.dragging?.kind === 'bundle' ? placement.dragging.ids.length : 0;
+  const dropHint = bundleSize
+    ? `Drop to add ${bundleSize} ${bundleSize === 1 ? 'shelf' : 'shelves'}`
+    : form.bundles.length
+      ? 'Drag a collection or bundle here'
+      : 'Drag a collection here';
   const line = accepting ? sourceLine : drag.line;
   useEffect(() => {
     if (!accepting) setSourceLine(undefined);
@@ -514,7 +523,7 @@ export function InlineShelves({
       onDragOver={(event) => {
         if (!accepting || !placement?.dragging) return;
         event.preventDefault();
-        event.dataTransfer.dropEffect = attached.has(placement.dragging) ? 'move' : 'copy';
+        event.dataTransfer.dropEffect = placement.effect(placement.dragging);
         setSourceLine(dropLine(event));
       }}
       onDragLeave={(event) => {
@@ -601,7 +610,9 @@ export function InlineShelves({
             c="dimmed"
           >
             {canAppend
-              ? 'Drag a collection here or choose + Shelf.'
+              ? bundleSize || form.bundles.length
+                ? dropHint
+                : 'Drag a collection here or choose + Shelf.'
               : 'Choose Add shelf to display games this audience can access.'}
           </Text>
         </div>
@@ -828,7 +839,7 @@ export function InlineShelves({
               className={classes.drop}
               aria-hidden="true"
             >
-              <IconBooks size={17} /> Drag a collection here
+              <IconBooks size={17} /> {dropHint}
             </div>
           )}
           <Text

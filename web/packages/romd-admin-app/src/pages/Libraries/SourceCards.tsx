@@ -258,14 +258,24 @@ export function CollectionRow({
   return (
     <div
       className={`${classes.row} ${classes.member}`}
-      data-dragging={placement?.dragging === id || undefined}
+      data-dragging={
+        (placement?.dragging?.kind === 'collection' && placement.dragging.id === id) || undefined
+      }
     >
       {(review || bundle) && (
         <article
           className={classes.content}
           aria-label={name}
           draggable={draggable}
-          onDragStart={draggable ? (e) => placement.start(e, id) : undefined}
+          onDragStart={
+            draggable
+              ? (e) =>
+                  placement.start(e, {
+                    kind: 'collection',
+                    id,
+                  })
+              : undefined
+          }
           onDragEnd={placement?.end}
         >
           <SourceArt
@@ -424,16 +434,34 @@ function BundleRow({
     ...new Set(bundle.collectionIds.flatMap((id) => byId.get(id)?.coverUrl ?? [])),
   ].slice(0, 3);
   const active = bundle.collectionIds.filter((id) => !bundle.skippedCollectionIds?.includes(id));
-  const missing = active.filter((id) => !placement?.positions.has(id));
+  const plan = placement?.planAddition(active);
   const next = {
     ...form,
     bundles: form.bundles.filter((b) => b.id !== bundle.id),
   };
   return (
     <li>
-      <div className={classes.row}>
+      <div
+        className={classes.row}
+        data-dragging={
+          (placement?.dragging?.kind === 'bundle' && placement.dragging.id === bundle.id) ||
+          undefined
+        }
+      >
         <UnstyledButton
           className={classes.content + ' ' + classes.expand}
+          draggable={plan?.allowed ?? false}
+          onDragStart={
+            placement && plan?.allowed
+              ? (e) =>
+                  placement.start(e, {
+                    kind: 'bundle',
+                    id: bundle.id,
+                    ids: plan.missing,
+                  })
+              : undefined
+          }
+          onDragEnd={placement?.end}
           aria-expanded={open}
           onClick={() => toggle(!open)}
         >
@@ -483,18 +511,17 @@ function BundleRow({
             >
               Edit shared bundle
             </Menu.Item>
-            {placement && (
+            {placement && plan && (
               <Menu.Item
                 leftSection={<IconBooks size={16} />}
-                disabled={
-                  placement.disabled ||
-                  !missing.length ||
-                  form.shelves.length + missing.length > maxShelves ||
-                  missing.some((id) => !byId.has(id))
-                }
-                onClick={() => placement.add(missing)}
+                disabled={!plan.allowed}
+                onClick={() => placement.add(plan.missing)}
               >
-                {missing.length ? 'Add all as shelves' : 'All on Shelves'}
+                {!active.length
+                  ? 'All skipped here'
+                  : plan.missing.length
+                    ? 'Add all as shelves'
+                    : 'All on Shelves'}
               </Menu.Item>
             )}
             <Menu.Item

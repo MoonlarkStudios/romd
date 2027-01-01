@@ -157,7 +157,7 @@
   cursor: grab;
   user-select: none;
 }
-.collections .member[data-dragging] {
+.collections .row[data-dragging] {
   background: var(--mantine-primary-color-light);
 }
 .place {
