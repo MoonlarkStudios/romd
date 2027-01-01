@@ -125,6 +125,12 @@ html:not([data-navigation-input]) .romd-poster > a:hover .romd-card-title,
     font-size: var(--romd-body-size);
     font-weight: 600;
   }
+  .romd-catalog-search-label > span {
+    max-width: clamp(8rem, 16vw, 16rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .romd-catalog-search-label kbd {
     border: 1px solid var(--romd-border-strong);
     border-radius: var(--mantine-radius-xs);
@@ -133,6 +139,9 @@ html:not([data-navigation-input]) .romd-poster > a:hover .romd-card-title,
     font-size: var(--romd-metadata-size);
     padding: 3px 6px;
   }
+}
+@media (width < 75em) {
+  .romd-search-library { display: none; }
 }
 .romd-header-search:focus-within {
   border-color: var(--romd-accent-line);

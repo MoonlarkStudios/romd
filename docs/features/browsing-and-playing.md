@@ -8,10 +8,13 @@ one, ask them to check the [first-library setup](first-library.md#if-the-library
 ## Switch libraries
 
 With one available library, the portal opens it directly. With several,
-select the library name beside the ROMD logo. On smaller screens, open
-navigation first. With a controller, open the Quick menu and choose
-**Switch library**. Pick a name to open its Home. The check marks your
-current choice.
+select your avatar and choose **Library** below your player card. The
+same menu opens from the bottom on phones. With a controller, open the
+Quick menu and choose **Switch library**.
+
+A check marks the current library. Pick another name to open its Home,
+or go back to the account menu with the arrow or Escape. Search shows
+the current library in the dialog and, when space allows, in the header.
 
 Each tab keeps its selection through refresh. New visits start with your
 last choice in this browser. Other devices keep their own selection. If

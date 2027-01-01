@@ -34,6 +34,39 @@
   text-transform: uppercase;
   color: var(--romd-text-faint);
 }
+.library .itemLabel {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+  gap: var(--mantine-spacing-md);
+}
+.libraryName {
+  color: var(--romd-accent);
+  font-size: var(--romd-body-size);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Keep Back in reach while browsing a long library list. */
+.menu.menu[data-library-chooser] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.choices {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: -4px;
+  padding: 4px;
+}
+.menu .choice {
+  overflow-wrap: anywhere;
+}
+.menu .choice[aria-current] {
+  color: var(--romd-accent);
+  background: var(--romd-accent-soft);
+}
 .usage {
   font-size: var(--romd-metadata-size);
   color: var(--romd-text-muted);

@@ -1,93 +1,83 @@
-import { Box, Menu, Text, UnstyledButton } from '@mantine/core';
-import { IconBooks, IconCheck, IconChevronDown } from '@tabler/icons-react';
+import { Menu } from '@mantine/core';
+import { IconCheck, IconChevronLeft } from '@tabler/icons-react';
+import { useLayoutEffect, useRef } from 'react';
 import { useLibrarySelection } from '../../contexts/LibrarySession';
-import classes from './LibrarySwitcher.module.css';
+import classes from './AccountMenu.module.css';
 
-export function LibrarySwitcher({
-  drawer = false,
-  onChoose,
-}: {
-  drawer?: boolean;
-  onChoose?: () => void;
-}) {
-  const selection = useLibrarySelection();
-  if (!selection || selection.choices.length < 2) return null;
-  const { current, choices, select, refresh, more, loadingMore } = selection;
+export function LibrarySwitcher({ onBack }: { onBack: () => void }) {
+  const libraries = useLibrarySelection();
+  const currentRow = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const nextIndex = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    currentRow.current?.focus();
+  }, []);
+
+  useLayoutEffect(() => {
+    // Keep keyboard and controller focus on the first newly loaded choice.
+    const index = nextIndex.current;
+    if (index !== null && libraries && index < libraries.choices.length) {
+      list.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[index]?.focus();
+      nextIndex.current = null;
+    }
+  }, [
+    libraries,
+  ]);
+
+  if (!libraries) return null;
+  const { current, choices, select, more, loadingMore } = libraries;
   return (
-    <Box
-      visibleFrom={drawer ? undefined : 'lg'}
-      className={drawer ? classes.drawer : classes.header}
-    >
-      <Menu
-        position="bottom-start"
-        offset={8}
-        shadow="md"
-        radius="md"
-        withArrow={false}
-        withInitialFocusPlaceholder={false}
-        onOpen={refresh}
-        width="min(20rem, calc(100vw - 2rem))"
-        withinPortal
+    <>
+      <Menu.Item
+        aria-label="Back to account"
+        leftSection={<IconChevronLeft size={20} />}
+        closeMenuOnClick={false}
+        onClick={onBack}
       >
-        <Menu.Target>
-          <UnstyledButton
-            className={classes.trigger}
-            aria-label={`Switch library, current library ${current.name}`}
-            title={current.name}
-          >
-            <IconBooks
-              size={18}
-              aria-hidden
-            />
-            <Text
-              component="span"
-              fw={600}
-              size="sm"
-              truncate
-            >
-              {current.name}
-            </Text>
-            <IconChevronDown
-              size={15}
-              aria-hidden
-            />
-          </UnstyledButton>
-        </Menu.Target>
-        <Menu.Dropdown className={classes.dropdown}>
-          <Menu.Label>Switch library</Menu.Label>
-          {choices.map((choice) => (
+        <span className="romd-card-title">Switch library</span>
+      </Menu.Item>
+      <Menu.Divider />
+      <div
+        ref={list}
+        className={classes.choices}
+        role="presentation"
+      >
+        {choices.map((choice) => {
+          const selected = choice.id === current.id;
+          return (
             <Menu.Item
               key={choice.id}
-              className={classes.item}
-              data-autofocus={choice.id === current.id || undefined}
-              aria-current={choice.id === current.id ? 'true' : undefined}
+              ref={selected ? currentRow : undefined}
+              className={classes.choice}
+              aria-current={selected || undefined}
+              data-controller-default={selected || undefined}
               rightSection={
-                choice.id === current.id ? (
+                selected && (
                   <IconCheck
                     size={18}
                     aria-hidden
                   />
-                ) : null
+                )
               }
-              onClick={() => {
-                onChoose?.();
-                select(choice.id);
-              }}
+              onClick={() => select(choice.id)}
             >
               {choice.name}
             </Menu.Item>
-          ))}
-          {more && (
-            <Menu.Item
-              closeMenuOnClick={false}
-              disabled={loadingMore}
-              onClick={more}
-            >
-              More libraries
-            </Menu.Item>
-          )}
-        </Menu.Dropdown>
-      </Menu>
-    </Box>
+          );
+        })}
+        {more && (
+          <Menu.Item
+            closeMenuOnClick={false}
+            disabled={loadingMore}
+            onClick={() => {
+              nextIndex.current = choices.length;
+              more();
+            }}
+          >
+            More libraries
+          </Menu.Item>
+        )}
+      </div>
+    </>
   );
 }

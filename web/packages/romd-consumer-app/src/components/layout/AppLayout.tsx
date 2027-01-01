@@ -19,7 +19,6 @@ import { captureBrowseOrigin, readReturnContext } from '../navigation/titleNavig
 import { useReturnScrollRestoration } from '../navigation/useReturnScrollRestoration';
 import { StatusState } from '../status/StatusState';
 import { AccountMenu } from './AccountMenu';
-import { LibrarySwitcher } from './LibrarySwitcher';
 
 const navItems = [
   {
@@ -65,7 +64,9 @@ function isNavActive(path: string, pathname: string, state: unknown): boolean {
 
 export function AppLayout() {
   const libraries = useLibrarySelection();
-  const breakpoint = libraries && libraries.choices.length > 1 ? 'lg' : 'sm';
+  const searchLibrary =
+    libraries && libraries.choices.length > 1 ? libraries.current.name : undefined;
+  const searchTitle = searchLibrary ? `Search ${searchLibrary}` : 'Search games and collections';
   const [opened, { toggle, close }] = useDisclosure();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -134,7 +135,7 @@ export function AppLayout() {
       }}
       navbar={{
         width: 220,
-        breakpoint,
+        breakpoint: 'sm',
         collapsed: {
           desktop: true,
           mobile: !opened,
@@ -200,7 +201,7 @@ export function AppLayout() {
                 aria-label={opened ? 'Close navigation' : 'Open navigation'}
                 opened={opened}
                 onClick={toggle}
-                hiddenFrom={breakpoint}
+                hiddenFrom="sm"
                 size="sm"
                 w={romdLayout.headerControlSize}
                 h={romdLayout.headerControlSize}
@@ -239,13 +240,12 @@ export function AppLayout() {
                   />
                 </Box>
               </Box>
-              <LibrarySwitcher />
             </Group>
 
             <Box
               component="nav"
               aria-label="Main"
-              visibleFrom={breakpoint}
+              visibleFrom="sm"
             >
               <Group
                 component="ul"
@@ -287,9 +287,9 @@ export function AppLayout() {
               variant="subtle"
               color="gray"
               size={romdLayout.headerControlSize}
-              aria-label="Search games"
+              aria-label={searchLibrary ? searchTitle : 'Search games'}
               aria-keyshortcuts="/"
-              title="Search games and collections (/)"
+              title={`${searchTitle} (/)`}
               className="romd-catalog-search"
               data-controller-action="search"
               onClick={openSearch}
@@ -299,7 +299,11 @@ export function AppLayout() {
                 className="romd-catalog-search-label"
                 aria-hidden
               >
-                Search<kbd>/</kbd>
+                <span>
+                  Search
+                  {searchLibrary && <span className="romd-search-library"> {searchLibrary}</span>}
+                </span>
+                <kbd>/</kbd>
               </span>
             </ActionIcon>
             <QuickMenu />
@@ -315,7 +319,7 @@ export function AppLayout() {
       <Modal
         opened={searchOpened}
         onClose={() => setSearchOpened(false)}
-        title="Search games and collections"
+        title={searchTitle}
         size="lg"
         centered
       >
@@ -412,14 +416,10 @@ export function AppLayout() {
       <AppShell.Navbar
         aria-label="Main"
         p="md"
-        hiddenFrom={breakpoint}
+        hiddenFrom="sm"
         inert={!opened}
         data-controller-drawer={opened || undefined}
       >
-        <LibrarySwitcher
-          drawer
-          onChoose={close}
-        />
         <Stack
           component="ul"
           className="romd-plain-list"
