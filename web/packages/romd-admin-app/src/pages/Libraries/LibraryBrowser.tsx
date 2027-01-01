@@ -15,7 +15,13 @@ import {
   Tooltip,
   UnstyledButton,
 } from '@mantine/core';
-import { useElementSize, useHotkeys, useLocalStorage, useMergedRef } from '@mantine/hooks';
+import {
+  useElementSize,
+  useHotkeys,
+  useLocalStorage,
+  useMediaQuery,
+  useMergedRef,
+} from '@mantine/hooks';
 import type { LibraryPreviewCollection, LibraryPreviewTitle } from '@romd/admin-api-client';
 import {
   IconArrowLeft,
@@ -40,6 +46,7 @@ import {
   useInspectorSize,
 } from '../../components/Workspace/useInspectorSelection';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
+import { useAuth } from '../../contexts/AuthContext';
 import { useLibrarySetup } from '../../hooks/api/useLibraryManagement';
 import { useLibraryPreviewStats } from '../../hooks/api/useLibraryPreview';
 import { useManagedSystems } from '../../hooks/api/useManagedSystems';
@@ -59,8 +66,11 @@ import classes from './LibraryBrowser.module.css';
 import { DraftResults } from './LibraryGames';
 import { LibraryHeader } from './LibraryHeader';
 import { LibrarySections } from './LibrarySections';
+import { LiveSelectionBar, LiveSelectionTools } from './LiveSelection';
 import { libraryDirectory, previewPath } from './libraryNavigation';
+import { SavedLibraryViews } from './SavedLibraryViews';
 import { type LibraryBrowserState, useLibraryBrowser } from './useLibraryBrowser';
+import { type LiveSelectionState, useLiveSelection } from './useLiveSelection';
 
 const scopes = [
   {
@@ -84,15 +94,30 @@ function ScopeRail({
   browser,
   shelves,
   arrange,
+  actor,
+  selection,
 }: {
+  actor: string;
+  selection: LiveSelectionState;
   browser: LibraryBrowserState;
   shelves: ReturnType<typeof useLibraryPreviewStats>;
   arrange: string;
 }) {
   const [search, setSearch] = useState('');
-  const { filters, scope } = browser;
+  const { filters } = browser;
+  const compact = useMediaQuery('(max-width: 1050px)');
+  const scope = (value: string) => selection.askBeforeSwitch(() => browser.scope(value));
   const active = filters.collectionId ? `s:${filters.collectionId}` : (filters.coverage ?? 'All');
   const options = shelves.data?.collections ?? [];
+  const saved = actor ? (
+    <SavedLibraryViews
+      actor={actor}
+      browser={browser}
+      compact={compact}
+      shelf={options.find((s) => s.collectionId === filters.collectionId)?.name}
+      onOpen={(definition) => selection.askBeforeSwitch(() => browser.openView(definition))}
+    />
+  ) : null;
   const shown = options.filter((s) =>
     s.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
   );
@@ -113,6 +138,7 @@ function ScopeRail({
             {label}
           </UnstyledButton>
         ))}
+        {!compact && saved}
         <Group
           justify="space-between"
           mt="lg"
@@ -201,14 +227,7 @@ function ScopeRail({
           ]}
           onChange={(v) => v && scope(v)}
         />
-        {active !== 'All' && (
-          <Button
-            variant="subtle"
-            onClick={() => scope('All')}
-          >
-            All games
-          </Button>
-        )}
+        {compact && saved}
       </Group>
     </>
   );
@@ -386,7 +405,19 @@ function ShelfHeading({
 }
 
 export function LibraryBrowser({ libraryId }: { libraryId: string }) {
+  const { user } = useAuth();
+  const actor = user?.roles.includes('Admin') ? user.id : '';
+  return (
+    <LiveBrowser
+      key={`${actor}:${libraryId}`}
+      actor={actor}
+      libraryId={libraryId}
+    />
+  );
+}
+function LiveBrowser({ libraryId, actor }: { libraryId: string; actor: string }) {
   const browser = useLibraryBrowser(libraryId);
+  const selection = useLiveSelection(browser, actor);
   const { params, data, error, filters, order, total, previous, next, start } = browser;
   const shelves = useLibraryPreviewStats(libraryId, 'Live');
   const shelf = shelves.data?.collections.find((s) => s.collectionId === filters.collectionId);
@@ -422,6 +453,7 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
       : (layout[context] ?? (filters.collectionId ? 'grid' : 'list'));
   const size = useInspectorSize(800);
   const toolbar = useElementSize<HTMLDivElement>();
+  const pageTop = useRef<HTMLDivElement>(null);
   const toolbarNode = useRef<HTMLDivElement>(null);
   const toolbarRef = useMergedRef(toolbar.ref, toolbarNode);
   const titles = data?.titles.items ?? [];
@@ -468,7 +500,8 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
   useRestoreCatalogPosition(returnTo, !!data);
   const page = (step: () => void) => {
     step();
-    toolbarNode.current?.scrollIntoView?.({
+    // Scroll to a normal-flow marker. A sticky toolbar is already in view even at row 48.
+    pageTop.current?.scrollIntoView?.({
       block: 'start',
     });
     toolbarNode.current?.focus({
@@ -589,6 +622,8 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
             browser={browser}
             shelves={shelves}
             arrange={tab('collections')}
+            actor={actor}
+            selection={selection}
           />
           <div
             ref={size.ref}
@@ -649,7 +684,9 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
                             component="button"
                             size="sm"
                             ta="left"
-                            onClick={() => browser.scope(`s:${id}`)}
+                            onClick={() =>
+                              selection.askBeforeSwitch(() => browser.scope(`s:${id}`))
+                            }
                           >
                             {shelves.data?.collections.find((s) => s.collectionId === id)?.name ??
                               'View shelf'}
@@ -657,6 +694,20 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
                         ))
                       ) : (
                         <Text size="sm">No shelf yet</Text>
+                      )}
+                      {actor && (
+                        <Button
+                          variant="default"
+                          disabled={selection.busy}
+                          onClick={() => {
+                            selection.range(selected.id, selected.name);
+                            preview.close();
+                          }}
+                        >
+                          {selection.from?.name && selection.from.id !== selected.id
+                            ? 'Through this game'
+                            : 'Select from here'}
+                        </Button>
                       )}
                       <Button
                         component={Link}
@@ -715,6 +766,11 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
                     The library changed. Showing fresh results from the first page.
                   </Text>
                 )}
+                <div
+                  ref={pageTop}
+                  aria-hidden="true"
+                  className={classes.pageTop}
+                />
                 <div
                   className={classes.toolbar}
                   ref={toolbarRef}
@@ -791,6 +847,12 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
                     />
                     {pagination}
                   </Group>
+                  {actor && (
+                    <LiveSelectionTools
+                      browser={browser}
+                      selection={selection}
+                    />
+                  )}
                 </div>
                 {browser.expired || error ? (
                   <Alert
@@ -817,6 +879,10 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
                 ) : (
                   <GameResults
                     library
+                    selectable={!!actor}
+                    selectedIds={selection.checked}
+                    selectionDisabled={!selection.ready}
+                    onToggleSelected={selection.toggle}
                     titles={titles}
                     view={view}
                     isLoading={!data}
@@ -836,6 +902,7 @@ export function LibraryBrowser({ libraryId }: { libraryId: string }) {
                     {pagination}
                   </Group>
                 )}
+                {actor && <LiveSelectionBar selection={selection} />}
               </Stack>
             </InspectorLayout>
           </div>

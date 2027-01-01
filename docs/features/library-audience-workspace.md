@@ -61,6 +61,39 @@ Browsing never changes a shelf or publishes a draft. If the underlying data
 changes between pages, the browser restarts from the first page with your
 filters intact. Use **Refresh games** if the results change again.
 
+### Save a Live view
+
+Choose **Save view** to name the current search, filters and sort order.
+On a phone, open **Saved views** first. A view belongs to you in this
+library. Opening it starts at the first page of today’s matches. It leaves
+your checkboxes alone.
+
+Use the menu beside the view to rename it, replace its filters with the
+ones on screen or delete it. If a shelf, system or filter is no longer
+available, the view explains what changed. Cancel, set the filters you
+want, then choose **Use current filters** and review the replacement.
+
+### Select and review games
+
+- Check individual games in the list or grid. Space toggles a focused
+  checkbox. Shift-click another checkbox to include the range across
+  pages. On a phone, inspect the first game, choose **Select from here**,
+  then inspect the last game and choose **Through this game**.
+- **Select games 49–96** adds just that page. **Select all 222 matches**
+  uses the entire filtered result in the current sort order. Confirm
+  before replacing earlier picks. There is one private Live selection
+  across your libraries. Catalog has a separate selection.
+- **Review selection** shows the original order, with new picks appended
+  once. Unchecking a game moves it to **Excluded**. **Restore** puts it
+  back in its original position. Sorting and narrowing the results leave
+  your selection intact. Choose the count outside the filters to see those
+  games and optionally keep only the matches.
+- If Live changes, review what is still available before starting a new
+  selection. **Clear selection** removes the picks and exclusions. The
+  selection expires 30 minutes after the last edit. Saved views remain.
+
+Reviewing a selection leaves collections, access and publication unchanged.
+
 ## Manage sources
 
 In **Edit library**, choose **Add collections**, or **Add** on a phone.

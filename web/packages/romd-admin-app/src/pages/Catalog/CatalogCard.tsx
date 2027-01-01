@@ -74,31 +74,40 @@ export const CatalogCard = memo(function CatalogCard({
           <CatalogEnrichmentStatus title={title} />
         )}
       </Group>
-      {'systemKey' in title && selectable && (
+      {selectable && (
         <Group
           justify="space-between"
           mt="xs"
-          className={classes.cardActions}
+          className={'systemKey' in title ? classes.cardActions : classes.coverPick}
         >
           <Checkbox
             disabled={selectionDisabled}
             checked={selected}
-            onChange={() => onToggleSelected?.(title.id)}
+            onChange={(e) => {
+              if ('systemKey' in title) onToggleSelected?.(title.id);
+              else
+                onToggleSelected?.(
+                  title.id,
+                  e.nativeEvent instanceof MouseEvent && e.nativeEvent.shiftKey,
+                );
+            }}
             aria-label={`Select ${title.name}`}
           />
-          <CatalogTrackingAction
-            title={title}
-            onAddTo={
-              onAddTo
-                ? (trigger) =>
-                    onAddTo({
-                      trigger,
-                      ...title,
-                      systemLabel: systemName,
-                    })
-                : undefined
-            }
-          />
+          {'systemKey' in title && (
+            <CatalogTrackingAction
+              title={title}
+              onAddTo={
+                onAddTo
+                  ? (trigger) =>
+                      onAddTo({
+                        trigger,
+                        ...title,
+                        systemLabel: systemName,
+                      })
+                  : undefined
+              }
+            />
+          )}
         </Group>
       )}
       {showPreview && (

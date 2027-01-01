@@ -156,6 +156,33 @@ A changed query or sort returns 400. A stale continuation returns 409.
 The browser accepts a count only for the displayed observation and restarts
 once if they disagree. Further conflicts require a manual refresh.
 
+### Private views and Live selections
+
+Admin stores versioned filter and order definitions in
+`/api/me/library-views`. The authenticated administrator owns each view in
+one library. Validate shelf and system references again on read. An
+unsupported definition or missing target requires explicit replacement.
+Exclude pagination, selection and layout from the saved definition.
+
+`/api/me/library-selection` holds one ordered selection per administrator.
+An edit locks the user row, checks the strong revision precondition
+(`"empty"` for the initial selection) and checks the observed Live scope.
+For all matches and ranges, PostgreSQL ranks the browser query in the
+requested order and captures distinct title IDs. Explicit additions are
+limited to 48 IDs. Exclusions retain their positions. The server rechecks
+the generation before committing. A new publication or a change to a
+browse input invalidates edits even at the same count. Clearing or
+explicitly replacing a stale set is allowed.
+
+Reads check expiry and use a repeatable snapshot. The current filter
+determines the outside count across the entire selection. Return checks
+for at most 48 supplied IDs and resolve artwork only for a bounded review
+page. The cursor binds the owner, revision, filter observation and review
+section. A different library can see only the selection summary. After
+30 minutes without an edit the set is unusable. The next successful
+selection write cleans up expired rows. These resources do not mutate
+published membership or enqueue jobs.
+
 ## Individual game picks
 
 Admin `GET /api/libraries/{libraryId}/picks` reads the saved selection and

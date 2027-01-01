@@ -23,3 +23,29 @@
 @container inspector-list (max-width: 760px) { .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .art img + img { display: none; } }
 @container inspector-list (max-width: 500px) { .toolbar > * { width: 100%; justify-content: space-between; } .shelf { padding: 0.75rem; } }
 @media (max-width: 1050px) { .workspace { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; } .rail { display: none; } .mobile { display: flex; } }
+
+.scope { min-width: 0; }
+.mobile > :first-child { min-width: 0; }
+.pickTools { flex-basis: 100%; }
+.basket { position: sticky; bottom: calc(var(--app-shell-footer-offset, 2rem) + 0.75rem); z-index: 7; display: flex; flex-wrap: wrap; align-items: center; gap: var(--mantine-spacing-sm); padding: var(--mantine-spacing-sm); border-radius: var(--mantine-radius-md); border: 1px solid var(--mantine-color-default-border); background: var(--mantine-color-body); box-shadow: var(--mantine-shadow-md); }
+.stackArt { display: flex; }
+.stackArt:empty { display: none; }
+.stackArt img { width: 1.65rem; height: 2.2rem; object-fit: cover; border-radius: 3px; box-shadow: var(--mantine-shadow-xs); }
+.stackArt img + img { margin-inline-start: -0.6rem; }
+.reviewLabel { white-space: pre; }
+.reviewList { list-style: none; margin: 0; padding: 0; }
+.reviewList li { display: grid; align-items: center; grid-template-columns: auto 2rem minmax(0, 1fr) auto; gap: var(--mantine-spacing-xs); border-top: 1px solid var(--mantine-color-default-border); padding-block: var(--mantine-spacing-xs); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.thumb { aspect-ratio: 3/4; }
+@container inspector-list (max-width: 640px) {
+  .stackArt, .reviewLabel { display: none; }
+  .basket { gap: 0.45rem; padding: 0.5rem; bottom: calc(var(--app-shell-footer-offset, 2rem) + 0.25rem); }
+  .basket > a, .basket > button:not(.review):not(:last-child) { order: 3; }
+  .toolbar > .pickTools { justify-content: flex-start; }
+  .pickTools button { padding-inline: 0.375rem; }
+}
+
+.pageTop { scroll-margin-top: var(--app-shell-header-offset, 60px); margin-block-end: calc(-1 * var(--mantine-spacing-sm)); }
+.scope[aria-pressed="true"] { color: var(--mantine-primary-color-light-color); font-weight: 650; }
+.anchor { min-width: 0; flex: 1; }
+.saving { order: 3; margin-inline-start: auto; }
+@container inspector-list (max-width: 500px) { .saving { position: absolute; inset-block-end: 100%; inset-inline-end: 0; padding: 0.25rem; background: var(--mantine-color-body); } }

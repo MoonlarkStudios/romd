@@ -23,7 +23,7 @@ export interface CatalogRowProps {
   onAddTo?: (title: AddToGame) => void;
   selectable?: boolean;
   selected?: boolean;
-  onToggleSelected?: (id: string) => void;
+  onToggleSelected?: (id: string, shift?: boolean) => void;
   showPreview?: boolean;
   previewed?: boolean;
   systemName?: string;
@@ -134,7 +134,14 @@ export const CatalogRow = memo(function CatalogRow({
           <Checkbox
             disabled={selectionDisabled}
             checked={selected}
-            onChange={() => onToggleSelected?.(title.id)}
+            onChange={(e) => {
+              if ('systemKey' in title) onToggleSelected?.(title.id);
+              else
+                onToggleSelected?.(
+                  title.id,
+                  e.nativeEvent instanceof MouseEvent && e.nativeEvent.shiftKey,
+                );
+            }}
             aria-label={`Select ${title.name}`}
           />
         </td>

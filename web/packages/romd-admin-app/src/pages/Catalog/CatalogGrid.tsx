@@ -28,7 +28,7 @@ interface CatalogGridProps {
   hasFilters?: boolean;
   selectable?: boolean;
   selectedIds?: Set<string>;
-  onToggleSelected?: (id: string) => void;
+  onToggleSelected?: (id: string, shift?: boolean) => void;
   preview?: CatalogPreview;
 }
 
@@ -97,20 +97,27 @@ type GameResultsProps =
       systemNames: Map<string, string>;
       library?: false;
     })
-  | (Pick<CatalogGridProps, 'view' | 'isLoading' | 'hasFilters' | 'onResetFilters' | 'preview'> & {
+  | (Pick<
+      CatalogGridProps,
+      | 'view'
+      | 'isLoading'
+      | 'hasFilters'
+      | 'onResetFilters'
+      | 'preview'
+      | 'selectionDisabled'
+      | 'selectedIds'
+      | 'selectable'
+      | 'onToggleSelected'
+    > & {
       library: true;
       titles: LibraryPreviewTitle[];
       systemNames?: never;
       selectAll?: never;
-      selectionDisabled?: never;
       skipLimitReached?: never;
       hasMore?: never;
       onLoadMore?: never;
       isLoadingMore?: never;
-      selectable?: never;
       onAddTo?: never;
-      selectedIds?: never;
-      onToggleSelected?: never;
     });
 
 export function GameResults({
@@ -238,7 +245,7 @@ export function GameResults({
                   <th className={classes.artwork}>Artwork</th>
                 </>
               )}
-              {selectable && <th className={classes.actions}>Actions</th>}
+              {!library && selectable && <th className={classes.actions}>Actions</th>}
             </tr>
           </thead>
           <tbody>

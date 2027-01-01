@@ -29,6 +29,7 @@
 .table tr[aria-current] { box-shadow: inset 3px 0 var(--romd-admin-focus); }
 .table tr[aria-current]:not([data-selected]) { background: var(--romd-portal-overlay); }
 .card[aria-current] .cardImage { border-color: var(--romd-admin-focus); box-shadow: inset 0 0 0 2px var(--romd-admin-focus); }
+.coverPick { position: absolute; inset-block-start: 0; inset-inline-start: 0.5rem; z-index: 2; padding: 0.3rem; background: var(--mantine-color-body); border-radius: var(--mantine-radius-sm); box-shadow: var(--mantine-shadow-xs); }
 .cardActions { width: fit-content; column-gap: var(--mantine-spacing-md); }
 .titleLink:hover { color: var(--mantine-color-anchor); }
 .poster { width: 32px; flex: 0 0 32px; }
