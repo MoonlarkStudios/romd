@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using Romd.Consumer.Application.Libraries;
 using Romd.Consumer.Application.Vfs;
 using Romd.Hosting.Vfs;
 using Shouldly;
@@ -22,9 +23,10 @@ public sealed class VfsBasicAuthenticationTests
         var connectionId = Guid.NewGuid();
         string username = $"romd-{connectionId:N}";
         connections.AuthenticateAsync(username, "test-credential", Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult<AuthenticatedVfsConnection?>(validCredentials ? new(Guid.NewGuid(), connectionId) : null));
+            .Returns(Task.FromResult<AuthenticatedVfsConnection?>(validCredentials ? new(Guid.NewGuid(), connectionId, LibraryId: 17) : null));
         await using var services = new ServiceCollection()
             .AddSingleton(new ConsumerVfsOptions { Enabled = true })
+            .AddScoped<ConsumerLibrarySelection>()
             .AddSingleton(connections)
             .BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services };
@@ -37,6 +39,7 @@ public sealed class VfsBasicAuthenticationTests
         var result = await VfsBasicAuthenticationHandler.AuthenticateRequestAsync(context);
 
         result.Succeeded.ShouldBe(scheme == "https" && validCredentials);
+        services.GetRequiredService<ConsumerLibrarySelection>().RequestedId.ShouldBe(result.Succeeded ? 17 : null);
         if (scheme == "https")
             await connections.Received(1).AuthenticateAsync(username, "test-credential", context.RequestAborted);
         else
