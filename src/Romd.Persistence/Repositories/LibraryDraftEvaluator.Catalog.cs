@@ -54,8 +54,9 @@ public sealed partial class LibraryDraftEvaluator
             input.Follow is null ? 0 : skipped.Count, null);
     }
 
-    private static CatalogSelectionSummary CatalogSummary(PickDestination destination, ResolvedChanges changes) =>
+    private static CatalogSelectionSummary CatalogSummary(PickDestination destination, ResolvedChanges changes, LiveBatch? live) =>
         new(destination.Name, changes.Actions.Values.Count(action => action == "AlreadyPicked"),
             changes.Actions.Values.Count(action => action == "Automatic"),
-            changes.Actions.Values.Count(action => action == "Blocked"));
+            changes.Actions.Values.Count(action => action == "Blocked"),
+            live is null ? 0 : changes.Additions.Count(live.Extra.Contains));
 }

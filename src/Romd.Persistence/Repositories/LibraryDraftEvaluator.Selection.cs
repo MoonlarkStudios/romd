@@ -27,6 +27,15 @@ public sealed partial class LibraryDraftEvaluator
     {
         // Capture before evaluating so a racing import can never mark an old set current.
         var smartVersion = input.IsCollection && input.Sync ? await SmartCollectionState.VersionAsync(context, ct) : null;
+        LiveBatch? live = null;
+        if (input.Catalog?.Live is { } liveSource)
+        {
+            var batchResult = await ResolveLiveBatchAsync(input, liveSource, ct);
+            if (batchResult.IsError)
+                return batchResult.Errors;
+            live = batchResult.Value;
+            input = live.Input;
+        }
         ErrorOr<PickDestination> result = input.Catalog?.Create is { } create
             ? new PickDestination(create.Name.Trim(), input.Revision, [], [], null, CatalogRuleSet.Empty, [], [], create.Behavior)
             : await DestinationAsync(input.TargetId, input.IsCollection, ct);
@@ -74,8 +83,10 @@ public sealed partial class LibraryDraftEvaluator
                 new Page<GameSelectionItem> { Items = [], HasNextPage = false }, null, changes.SavedSkips,
                 input.Pin.Length, input.Restore.Length, changes.Preview, changes.Source?.Preview), write, changes.Source);
 
-        var ordered = await context.Titles.Where(t => selected.Contains(t.Id))
-            .OrderBy(t => t.Name).ThenBy(t => t.Id).Select(t => t.Id).ToArrayAsync(ct);
+        // Live handpicks keep the original basket order, including restored positions.
+        var ordered = live is not null && input.Follow is null ? selected :
+            await context.Titles.Where(t => selected.Contains(t.Id))
+                .OrderBy(t => t.Name).ThenBy(t => t.Id).Select(t => t.Id).ToArrayAsync(ct);
         if (ordered.Length != selected.Length)
             return SelectionInput.Changed();
         write = write with { Add = ordered.Where(changes.Additions.Contains).ToArray() };
@@ -145,6 +156,11 @@ public sealed partial class LibraryDraftEvaluator
             "Leaving" => ordered.Where(changes.Removals.Contains).ToArray(),
             _ => input.Outcome is null ? ordered : impacted.Where(id => reasons![id] == input.Outcome).ToArray()
         };
+        if (live is not null && input.Follow is not null)
+        {
+            // Put the wider catalog matches first in review without changing the collection sort.
+            detail = detail.Where(id => !live.Excluded.Contains(id)).OrderByDescending(live.Extra.Contains).ToArray();
+        }
         int start = 0;
         if (cursor.Value is { } after)
         {
@@ -165,14 +181,14 @@ public sealed partial class LibraryDraftEvaluator
             Items = pageIds.Select(id => new GameSelectionItem(IdCoder.Encode(id), rows[id].Name,
                 systems[rows[id].PlatformId].ToContract(), covers.GetValueOrDefault(id),
                 changes.Removals.Contains(id), changes.Matches.Contains(id), reasons?.GetValueOrDefault(id),
-                changes.Actions.GetValueOrDefault(id))).ToArray(),
+                changes.Actions.GetValueOrDefault(id) ?? (live?.Extra.Contains(id) == true ? "CatalogOnly" : null))).ToArray(),
             HasNextPage = more,
             NextCursor = more ? KeysetCursor.Encode(new IntegerPosition(pageIds[^1]), fingerprint) : null
         };
         return new SelectionPlan(new(write.Add.Length, write.Remove.Length, input.Except.Length, visible, audiences,
             page, input.Catalog is not null && write.Add.Length == 0 ? null : key,
             changes.SavedSkips, input.Pin.Length, input.Restore.Length, changes.Preview, sourcePlan?.Preview,
-            input.Catalog is null ? null : CatalogSummary(destination, changes)), write, sourcePlan);
+            input.Catalog is null ? null : CatalogSummary(destination, changes, live)), write, sourcePlan);
     }
 
     // A changed private note should invalidate a pending collection edit, but

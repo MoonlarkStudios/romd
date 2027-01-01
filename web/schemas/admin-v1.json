@@ -5190,379 +5190,6 @@
         }
       }
     },
-    "/api/me/library-views": {
-      "get": {
-        "tags": [
-          "Libraries"
-        ],
-        "operationId": "ListLibraryViews",
-        "parameters": [
-          {
-            "name": "libraryId",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "maximum": 100,
-              "minimum": 1,
-              "type": "integer",
-              "format": "int32"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PageOfSavedLibraryView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "Libraries"
-        ],
-        "operationId": "SaveLibraryView",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SaveLibraryViewRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "headers": {
-              "Location": {
-                "description": "The created member's address.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "ETag": {
-                "description": "The resource's current validator: its revision in double quotes.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SavedLibraryView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/me/library-views/{viewId}": {
-      "get": {
-        "tags": [
-          "Libraries"
-        ],
-        "operationId": "GetLibraryView",
-        "parameters": [
-          {
-            "name": "viewId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "headers": {
-              "ETag": {
-                "description": "The resource's current validator: its revision in double quotes.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SavedLibraryView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "tags": [
-          "Libraries"
-        ],
-        "operationId": "EditLibraryView",
-        "parameters": [
-          {
-            "name": "viewId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "If-Match",
-            "in": "header",
-            "description": "One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EditLibraryViewRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "headers": {
-              "ETag": {
-                "description": "The resource's current validator: its revision in double quotes.",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SavedLibraryView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "412": {
-            "description": "Precondition Failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "428": {
-            "description": "Precondition Required",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Libraries"
-        ],
-        "operationId": "DeleteLibraryView",
-        "parameters": [
-          {
-            "name": "viewId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "If-Match",
-            "in": "header",
-            "description": "One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "412": {
-            "description": "Precondition Failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "428": {
-            "description": "Precondition Required",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/me/library-selection": {
       "get": {
         "tags": [
@@ -22942,6 +22569,16 @@
                 "$ref": "#/components/schemas/LibraryHandpicks"
               }
             ]
+          },
+          "live": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LiveSelectionSource"
+              }
+            ]
           }
         }
       },
@@ -23035,6 +22672,11 @@
           "blocked": {
             "type": "integer",
             "format": "int32"
+          },
+          "catalogOnly": {
+            "type": "integer",
+            "format": "int32",
+            "default": 0
           }
         }
       },
@@ -25141,27 +24783,6 @@
           "ExportJob"
         ]
       },
-      "EditLibraryViewRequest": {
-        "required": [
-          "name"
-        ],
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "definition": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/LibraryViewDefinition"
-              }
-            ]
-          }
-        }
-      },
       "EditLiveSelectionRequest": {
         "required": [
           "libraryId",
@@ -25178,7 +24799,7 @@
             "$ref": "#/components/schemas/LiveSelectionAction"
           },
           "definition": {
-            "$ref": "#/components/schemas/LibraryViewDefinition"
+            "$ref": "#/components/schemas/LiveSelectionDefinition"
           },
           "observationId": {
             "type": "string"
@@ -29779,7 +29400,18 @@
           }
         }
       },
-      "LibraryViewDefinition": {
+      "LiveSelectionAction": {
+        "enum": [
+          "Include",
+          "Exclude",
+          "Range",
+          "All",
+          "KeepMatching",
+          "Restore",
+          "Clear"
+        ]
+      },
+      "LiveSelectionDefinition": {
         "required": [
           "version",
           "order"
@@ -29835,17 +29467,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "LiveSelectionAction": {
-        "enum": [
-          "Include",
-          "Exclude",
-          "Range",
-          "All",
-          "KeepMatching",
-          "Restore",
-          "Clear"
-        ]
       },
       "LiveSelectionGame": {
         "required": [
@@ -29939,6 +29560,22 @@
           },
           "games": {
             "$ref": "#/components/schemas/PageOfLiveSelectionGame"
+          },
+          "dynamicScope": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CatalogSelectionScope"
+              }
+            ]
+          },
+          "dynamicUnavailableReason": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -29959,6 +29596,22 @@
           "Outside",
           "Excluded"
         ]
+      },
+      "LiveSelectionSource": {
+        "required": [
+          "libraryId",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "libraryId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "ManagedSystem": {
         "required": [
@@ -32007,30 +31660,6 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SavedArtwork"
-            }
-          },
-          "nextCursor": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "hasNextPage": {
-            "type": "boolean"
-          }
-        }
-      },
-      "PageOfSavedLibraryView": {
-        "required": [
-          "items",
-          "hasNextPage"
-        ],
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SavedLibraryView"
             }
           },
           "nextCursor": {
@@ -34301,66 +33930,6 @@
           "matchCount": {
             "type": "integer",
             "format": "int32"
-          }
-        }
-      },
-      "SavedLibraryView": {
-        "required": [
-          "id",
-          "libraryId",
-          "name",
-          "definition",
-          "repairReason",
-          "revision"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "libraryId": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "definition": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/LibraryViewDefinition"
-              }
-            ]
-          },
-          "repairReason": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "revision": {
-            "type": "string"
-          }
-        }
-      },
-      "SaveLibraryViewRequest": {
-        "required": [
-          "libraryId",
-          "name",
-          "definition"
-        ],
-        "type": "object",
-        "properties": {
-          "libraryId": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "definition": {
-            "$ref": "#/components/schemas/LibraryViewDefinition"
           }
         }
       },

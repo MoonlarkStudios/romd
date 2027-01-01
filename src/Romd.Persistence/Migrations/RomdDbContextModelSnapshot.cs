@@ -2862,42 +2862,6 @@ namespace Romd.Persistence.Migrations
                         });
                 });
 
-            modelBuilder.Entity("Romd.Persistence.Entities.LibraryViewEntity", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.Property<string>("Definition")
-                        .IsRequired()
-                        .HasColumnType("jsonb");
-
-                    b.Property<int>("LibraryId")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasMaxLength(80)
-                        .HasColumnType("character varying(80)");
-
-                    b.Property<string>("Revision")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("LibraryId");
-
-                    b.HasIndex("UserId", "LibraryId", "Id");
-
-                    b.ToTable("LibraryViews", "romd");
-                });
-
             modelBuilder.Entity("Romd.Persistence.Entities.LiveSelectionEntity", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -6867,21 +6831,6 @@ namespace Romd.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("SourceLibraryId")
                         .OnDelete(DeleteBehavior.Restrict);
-                });
-
-            modelBuilder.Entity("Romd.Persistence.Entities.LibraryViewEntity", b =>
-                {
-                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
-                        .WithMany()
-                        .HasForeignKey("LibraryId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("Romd.Persistence.Identity.RomdUser", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.LiveSelectionEntity", b =>

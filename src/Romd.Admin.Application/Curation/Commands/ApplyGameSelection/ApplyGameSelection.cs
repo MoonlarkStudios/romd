@@ -22,7 +22,7 @@ public sealed record ApplyGameSelectionCommand(ApplyGameSelectionRequest Request
 
 public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IReferenceCatalogService catalog,
     IAuditContext audit, ILibraryRepository libraries, ICollectionRepository collections, IUnitOfWork unitOfWork,
-    IAdminEventOutbox outbox, TimeProvider clock, CatalogCaptureService captures, ISelectionReceipts receipts,
+    IAdminEventOutbox outbox, TimeProvider clock, CatalogCaptureService captures, ISelectionReceipts receipts, ILiveCuration selections,
     ILogger<ApplyGameSelectionCommandHandler> logger)
     : ICommandHandler<ApplyGameSelectionCommand, LibraryPickSummary>
 {
@@ -79,7 +79,9 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
             // Serialize it with the final review through the end of this transaction.
             if (create is null || input.Catalog?.Handpicks is not null)
                 await libraries.LockSelectionAudiencesAsync(input.TargetId, input.IsCollection && create is null, token);
-            var checkedPlan = await input.PlanAsync(browser, captures, token);
+            if (input.Catalog?.Live is { } live && IdCoder.TryDecode(live.LibraryId, out int sourceLibrary))
+                await libraries.LockSelectionAudiencesAsync(sourceLibrary, false, token);
+            var checkedPlan = await (input with { LockLiveSelection = true }).PlanAsync(browser, captures, token);
             if (checkedPlan.IsError)
                 return checkedPlan.Errors;
             var plan = checkedPlan.Value;
@@ -101,6 +103,9 @@ public sealed class ApplyGameSelectionCommandHandler(ILibraryBrowser browser, IR
                     id = creation.ReadAfterFlush().Id;
                 }
                 var revision = await collections.AppendStagedAsync(id, plan.Write, audit.ActorId, now, token);
+                if (input.Catalog?.Live is { } consumed &&
+                    !await selections.ConsumeStagedAsync(input.ActorId, consumed.Version, token))
+                    return SelectionInput.Changed();
                 var result = new LibraryPickSummary(revision.ToString(), await collections.CountItemsAsync(id, token),
                     create is null ? null : IdCoder.Encode(id));
                 if (create is not null)

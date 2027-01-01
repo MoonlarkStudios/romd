@@ -134,9 +134,8 @@ public sealed class PersistenceBoundaryArchitectureTests
         // Use the parameterized Live query with a fixed window order for server-side range and all-match capture.
         Sql(Persistence + "Repositories/LibraryDraftEvaluator.LiveSelection.cs", "LibraryDraftEvaluator", "CaptureAsync", "CommandText"),
         // Lock the owner, create the selection and append a bounded array in the caller's order.
-        Sql(Persistence + "Repositories/LibraryDraftEvaluator.LiveSelection.cs", "LibraryDraftEvaluator", "EditStagedAsync", "ExecuteSqlInterpolatedAsync", count: 3),
-        // Return the server-generated view ID inside the caller-owned transaction.
-        Sql(Persistence + "Repositories/LibraryDraftEvaluator.Views.cs", "LibraryDraftEvaluator", "SaveViewStagedAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/LibraryDraftEvaluator.LiveSelection.cs", "LibraryDraftEvaluator", "EditStagedAsync", "ExecuteSqlInterpolatedAsync", count: 2),
+        Sql(Persistence + "Repositories/LibraryDraftEvaluator.LiveSelection.cs", "LibraryDraftEvaluator", "LockLiveOwnerAsync", "ExecuteSqlInterpolatedAsync"),
         // Serializes retryable session upserts for one user inside the application-owned transaction.
         Sql(Persistence + "PlayActivityUnitOfWork.cs", "PlayActivityUnitOfWork", "BeginAsync", "ExecuteSqlInterpolatedAsync"),
         // Parameterized account lock serializes Play Later changes inside the caller-owned transaction.

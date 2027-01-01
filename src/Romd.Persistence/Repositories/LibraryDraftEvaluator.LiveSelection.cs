@@ -14,8 +14,25 @@ using Romd.Persistence.Entities;
 
 namespace Romd.Persistence.Repositories;
 
-public sealed partial class LibraryDraftEvaluator
+public sealed partial class LibraryDraftEvaluator : ILiveCuration
 {
+    private sealed record LiveOrigin(LiveSelectionDefinition? Filters, int? SystemId, bool All)
+    {
+        public string? RuleUnavailable => !All || Filters is null
+            ? "Choose Select all matches to make a Dynamic collection."
+            : Filters.CollectionId is not null || Filters.Coverage != LibraryCoverage.All
+                ? "Shelf filters belong to this library. Clear them and select all matches to use a Dynamic rule."
+                : Filters.Completeness != LibraryCompleteness.All || !string.IsNullOrWhiteSpace(Filters.Query)
+                    ? "Clear search and availability, then select all matches to follow a system or genre."
+                    : null;
+
+        public CatalogSelectionScope? Rule => RuleUnavailable is null
+            ? new CatalogSelectionScope(SystemKey: Filters!.SystemKey, Genre: Filters.Genre) : null;
+
+        public static LiveOrigin Read(LiveSelectionEntity selection) =>
+            JsonSerializer.Deserialize<LiveOrigin>(selection.Definition) ?? new(null, null, false);
+    }
+
     private const string EmptyRevision = "empty";
 
     public async Task<ErrorOr<LiveSelectionPage>> InspectAsync(Guid owner, LiveSelectionRead read, CancellationToken ct)
@@ -85,6 +102,7 @@ public sealed partial class LibraryDraftEvaluator
             var title = details.GetValueOrDefault(id) ?? new LibraryPreviewTitle(id, "No longer in Live", "", null);
             return new LiveSelectionGame(row.Position, title, !row.Matches);
         }).ToArray();
+        var origin = LiveOrigin.Read(active);
         return new LiveSelectionPage(revision, library, scope.Value.Name, active.ExpiresAt, count, excluded, elsewhere,
             unavailable, stale, scope.Value.Observation, checkedIds.Select(IdCoder.Encode).ToArray(),
             new Page<LiveSelectionGame>
@@ -92,15 +110,18 @@ public sealed partial class LibraryDraftEvaluator
                 Items = games,
                 HasNextPage = more,
                 NextCursor = more ? KeysetCursor.Encode(new IntegerPosition(page[^1].Position), fingerprint) : null
-            });
+            }, origin.Rule, origin.RuleUnavailable);
     }
+
+    // Serialize edits and Add to against the same private selection, even when it was empty.
+    private Task LockLiveOwnerAsync(Guid owner, CancellationToken ct) =>
+        context.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM romd.\"AspNetUsers\" WHERE \"Id\" = {owner} FOR UPDATE", ct);
 
     public async Task<ErrorOr<LiveSelectionReceipt>> EditStagedAsync(Guid owner, LibraryBrowseFilters filters,
         EditLiveSelectionRequest change, int[] ids, RevisionPrecondition condition, CancellationToken ct)
     {
-        // Lock even the empty state. An old tab cannot append into another tab's replacement.
-        await context.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT 1 FROM romd.\"AspNetUsers\" WHERE \"Id\" = {owner} FOR UPDATE", ct);
+        await LockLiveOwnerAsync(owner, ct);
         var now = clock.GetUtcNow();
         await context.LiveSelections.Where(s => s.ExpiresAt <= now).ExecuteDeleteAsync(ct);
         var active = await context.LiveSelections.SingleOrDefaultAsync(s => s.UserId == owner, ct);
@@ -132,9 +153,10 @@ public sealed partial class LibraryDraftEvaluator
                 return LiveCurationInput.Invalid();
             if (active is not null)
                 await context.LiveSelections.Where(s => s.UserId == owner).ExecuteDeleteAsync(ct);
+            var origin = new LiveOrigin(change.Definition, filters.SystemId, change.Action == LiveSelectionAction.All);
             await context.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO romd."LiveSelections" ("UserId", "LibraryId", "Generation", "Definition", "Revision", "ExpiresAt")
-                VALUES ({owner}, {filters.LibraryId}, {scope.Value.Generation}, {JsonSerializer.Serialize(change.Definition)}::jsonb,
+                VALUES ({owner}, {filters.LibraryId}, {scope.Value.Generation}, {JsonSerializer.Serialize(origin)}::jsonb,
                         {revision}, {expires.ToUnixTimeMilliseconds()})
                 """, ct);
         }
@@ -146,6 +168,12 @@ public sealed partial class LibraryDraftEvaluator
 
         var items = context.LiveSelectionItems.Where(i => i.UserId == owner);
         var rows = BrowseRows(filters);
+        // Rechecking an exception preserves the original rule. Adding new IDs
+        // or trimming the selection turns it into an explicit, ordered list.
+        var previous = active is not null && !change.Replace ? LiveOrigin.Read(active) : null;
+        int? originalSize = previous?.All == true && change.Action is
+            LiveSelectionAction.Include or LiveSelectionAction.Range or LiveSelectionAction.KeepMatching
+            ? await items.CountAsync(ct) : null;
         switch (change.Action)
         {
             case LiveSelectionAction.Exclude:
@@ -180,6 +208,13 @@ public sealed partial class LibraryDraftEvaluator
                 break;
             default:
                 return LiveCurationInput.Invalid();
+        }
+
+        if (originalSize.HasValue && await items.CountAsync(ct) != originalSize)
+        {
+            string updated = JsonSerializer.Serialize(previous! with { All = false });
+            await context.LiveSelections.Where(s => s.UserId == owner).ExecuteUpdateAsync(update =>
+                update.SetProperty(s => s.Definition, updated), ct);
         }
 
         // The write is read-committed. Detect publication, membership and sort changes during capture.

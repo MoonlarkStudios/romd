@@ -785,9 +785,7 @@ public sealed class RomdHostingBoundaryTests
             .Distinct()
             .ToArray();
 
-        libraryHandlerServiceTypes.Length.ShouldBe(30);
-        libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<Romd.Admin.Application.Libraries.Queries.ReadLibraryViews.GetLibraryViewQuery,
-            Romd.Contracts.Management.Libraries.SavedLibraryView>));
+        libraryHandlerServiceTypes.Length.ShouldBe(26);
         libraryHandlerServiceTypes.ShouldContain(typeof(ICommandHandler<Romd.Admin.Application.Libraries.Commands.EditLiveSelection.EditLiveSelectionCommand,
             Romd.Contracts.Management.Libraries.LiveSelectionReceipt>));
         services.ShouldNotResolveService<Romd.Admin.Application.Libraries.ILiveCuration>();

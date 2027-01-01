@@ -37,7 +37,6 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
     public IQueryable<Romd.Persistence.Enrichment.EnrichmentBatchMember> EnrichmentBatchMembers(int[] values) =>
         FromExpression(() => EnrichmentBatchMembers(values));
 
-    public DbSet<LibraryViewEntity> LibraryViews => Set<LibraryViewEntity>();
     public DbSet<LiveSelectionEntity> LiveSelections => Set<LiveSelectionEntity>();
     public DbSet<LiveSelectionItem> LiveSelectionItems => Set<LiveSelectionItem>();
     public DbSet<AdditionalLibraryMembership> AdditionalLibraryMemberships => Set<AdditionalLibraryMembership>();
