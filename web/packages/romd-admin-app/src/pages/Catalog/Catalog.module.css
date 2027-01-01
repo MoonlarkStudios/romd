@@ -73,10 +73,11 @@
 }
 .selectionActions[data-empty] { display: none; }
 .selectionTools { margin-inline-start: auto; }
-.selectionCount { font-variant-numeric: tabular-nums; }
+.selectionCount { color: var(--mantine-primary-color-light-color); font-weight: 600; font-variant-numeric: tabular-nums; }
 @container inspector-list (width < 29rem) {
-  .selectionTools button { padding-inline: var(--mantine-spacing-xs); }
-  .selectionTools [data-position="left"] { display: none; }
+  .selectionTools { width: 100%; gap: 4px; }
+  .selectionTools > button { padding-inline: var(--mantine-spacing-xs); }
+  .selectionTools > button [data-position="left"] { display: none; }
 }
 .table th { position: sticky; top: calc(var(--app-shell-header-offset, 60px) + var(--catalog-toolbar-height, 56px)); z-index: 4; background: var(--mantine-color-body); }
 @media (max-width: 600px) {

@@ -49,6 +49,7 @@ import { type CatalogView, GameResults } from '../Catalog/CatalogGrid';
 import { catalogInspectorId } from '../Catalog/CatalogInspector';
 import { rememberCatalogPosition, useRestoreCatalogPosition } from '../Catalog/catalogNavigation';
 import {
+  compactSystemName,
   GameFilterPills,
   GameLayoutControl,
   GameSearch,
@@ -212,7 +213,7 @@ function ScopeRail({
   );
 }
 
-function BrowserFilters({ browser }: { browser: LibraryBrowserState }) {
+function BrowserFilters({ browser, compact }: { browser: LibraryBrowserState; compact: boolean }) {
   const systems = useManagedSystems();
   const input = useRef<HTMLInputElement>(null);
   useHotkeys([
@@ -223,10 +224,13 @@ function BrowserFilters({ browser }: { browser: LibraryBrowserState }) {
   ]);
   const { filter, filters, search, setSearch, pending, clear } = browser;
   const choices = systems.data?.filter((s) => s.enabled || s.key === filters.systemKey) ?? [];
+  const currentSystem = choices.find((s) => s.key === filters.systemKey);
   const pills = [
     {
       key: 'systemKey',
-      label: choices.find((s) => s.key === filters.systemKey)?.name ?? filters.systemKey,
+      label:
+        (compact && currentSystem ? compactSystemName(currentSystem) : currentSystem?.name) ||
+        filters.systemKey,
     },
     {
       key: 'genre',
@@ -261,6 +265,7 @@ function BrowserFilters({ browser }: { browser: LibraryBrowserState }) {
           busy={pending}
         />
         <GameSystemFilter
+          compact={compact}
           choices={choices}
           value={filters.systemKey}
           onChange={(systemKey) =>
@@ -735,7 +740,10 @@ function LiveBrowser({ libraryId, actor }: { libraryId: string; actor: string })
                     titles={titles}
                   />
                 )}
-                <BrowserFilters browser={browser} />
+                <BrowserFilters
+                  browser={browser}
+                  compact={toolbar.width > 0 && toolbar.width <= 500}
+                />
                 {browser.refreshed && !browser.expired && (
                   <Text
                     role="status"
@@ -880,7 +888,12 @@ function LiveBrowser({ libraryId, actor }: { libraryId: string; actor: string })
                     {pagination}
                   </Group>
                 )}
-                {actor && <LiveSelectionBar selection={selection} />}
+                {actor && (
+                  <LiveSelectionBar
+                    selection={selection}
+                    visibleCount={titles.length}
+                  />
+                )}
               </Stack>
             </InspectorLayout>
           </div>

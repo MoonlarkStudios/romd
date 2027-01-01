@@ -19,6 +19,7 @@ export function StatusBar({ health, coverage, storage, isLoading, isError }: Sta
   return (
     <Box
       component="footer"
+      data-order-footer=""
       style={{
         position: 'fixed',
         bottom: 0,

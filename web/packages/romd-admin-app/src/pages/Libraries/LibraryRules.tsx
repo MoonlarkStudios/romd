@@ -526,6 +526,7 @@ function DraftEditor({ library, onDirtyChange, section, onReload, onTab }: Edito
         )}
       </fieldset>
       <Group
+        data-order-footer=""
         className={editor.summary}
         justify="space-between"
         gap="xs"

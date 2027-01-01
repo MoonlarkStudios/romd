@@ -1,5 +1,7 @@
 import type { CollectionSummary, LibraryAttachmentRequest } from '@romd/admin-api-client';
-import { type DragEvent, useState } from 'react';
+import { useState } from 'react';
+import { moveItem, positionAtLine } from '../../components/Reorder';
+import { useListTransfer } from '../../components/Reorder/useListTransfer';
 import type { LibraryFormState } from './libraryForm';
 
 export const maxShelves = 500;
@@ -34,12 +36,9 @@ export function useShelfPlacement(
   disabled: boolean,
   onChange: (next: LibraryFormState) => void,
   showAll: () => void,
+  filtered: boolean,
 ) {
   const { shelves } = form;
-  const [drag, setDrag] = useState<{
-    source: ShelfSource;
-    form: LibraryFormState;
-  }>();
   const [target, setTarget] = useState<{
     id: string;
     reveal: boolean;
@@ -51,7 +50,6 @@ export function useShelfPlacement(
       index,
     ]),
   );
-  const dragging = !disabled && drag?.form === form ? drag.source : undefined;
 
   function effect(source: ShelfSource) {
     return source.kind === 'collection' && positions.has(source.id) ? 'move' : 'copy';
@@ -98,29 +96,10 @@ export function useShelfPlacement(
     });
   }
 
-  function start(event: DragEvent, source: ShelfSource) {
-    event.dataTransfer.setData(`application/x-romd-${source.kind}`, source.id);
-    event.dataTransfer.effectAllowed = effect(source);
-    setDrag({
-      source,
-      form,
-    });
-  }
+  const transfer = useListTransfer<ShelfSource>(form, disabled || filtered, effect, drop);
 
-  function end() {
-    setDrag(undefined);
-  }
-
-  // Only accept a drag that began in this editor against this exact draft.
-  function drop(event: DragEvent, line: number) {
-    end();
-    if (
-      !dragging ||
-      line < 0 ||
-      line > shelves.length ||
-      event.dataTransfer.getData(`application/x-romd-${dragging.kind}`) !== dragging.id
-    )
-      return;
+  function drop(dragging: ShelfSource, line: number) {
+    if (line < 0 || line > shelves.length) return;
     if (dragging.kind === 'bundle') return add(dragging.ids, line);
 
     const { id } = dragging;
@@ -133,28 +112,20 @@ export function useShelfPlacement(
         ],
         line,
       );
-    const to = line > from ? line - 1 : line;
+    const to = positionAtLine(from, line);
     if (from === to) return;
-    const next = [
-      ...shelves,
-    ];
-    next.splice(to, 0, ...next.splice(from, 1));
     show(id, false);
     onChange({
       ...form,
-      shelves: next,
+      shelves: moveItem(shelves, from, to),
     });
   }
 
   return {
     disabled,
     positions,
-    dragging,
-    effect,
+    transfer,
     planAddition,
-    start,
-    end,
-    drop,
     add,
     show,
     target,

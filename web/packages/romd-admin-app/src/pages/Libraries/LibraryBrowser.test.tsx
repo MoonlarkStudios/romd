@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Route, Routes } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
+import { GameSystemFilter } from '../Catalog/GameBrowserControls';
 import { LibraryWorkspace } from './LibraryWorkspace';
 
 const api = vi.hoisted(() => ({
@@ -437,6 +438,41 @@ it('bounds results to one page and remembers shelf layout independently of Catal
       .getAttribute('href'),
   ).toContain('layout=list');
 });
+it('keeps a short system label searchable by its full name in a compact filter', async () => {
+  render(
+    <GameSystemFilter
+      choices={[
+        {
+          key: 'snes',
+          name: 'Super Nintendo',
+          shortName: 'snes',
+        },
+      ]}
+      compact
+      value="snes"
+      loading={false}
+      failed={false}
+      onChange={vi.fn()}
+    />,
+  );
+  const system = screen.getByRole('combobox', {
+    name: 'System',
+  });
+  expect(system).toHaveValue('SNES');
+  fireEvent.focus(system);
+  fireEvent.click(system);
+  fireEvent.change(system, {
+    target: {
+      value: 'Super Nintendo',
+    },
+  });
+  expect(
+    await screen.findByRole('option', {
+      name: 'SNES',
+    }),
+  ).toBeVisible();
+});
+
 it('accepts abbreviated systems and ignores results from a superseded game search', async () => {
   const slow = Promise.withResolvers<unknown>();
   api.browseLibraryTitles.mockImplementation(({ query }) =>
@@ -1314,6 +1350,84 @@ it('keeps a manual Live basket on cancel and only offers Curated creation', asyn
   expect(api.editLiveSelection).not.toHaveBeenCalled();
 });
 
+it('offers one confirmed replacement when the only match is already selected', async () => {
+  liveMocks();
+  api.countLibraryTitles.mockResolvedValue({
+    data: {
+      observationId: 'live',
+      count: 1,
+    },
+  });
+  api.inspectLiveSelection.mockResolvedValue({
+    data: activeBasket,
+  });
+  open('&find=G00001', 'admin');
+  const replace = await screen.findByRole('button', {
+    name: 'Replace with 1 match',
+  });
+  await waitFor(() => expect(replace).toBeEnabled());
+  expect(
+    screen.getByRole('checkbox', {
+      name: /Select G00001/,
+    }),
+  ).toBeChecked();
+  expect(
+    screen.queryByRole('button', {
+      name: /^(Selected game 1|Select 1 match|Add 1 match)$/,
+    }),
+  ).toBeNull();
+  expect(screen.getByLabelText('Clear selection')).toAppearBefore(
+    screen.getByRole('button', {
+      name: 'Add to…',
+    }),
+  );
+  fireEvent.click(replace);
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(api.editLiveSelection).not.toHaveBeenCalled();
+  fireEvent.click(
+    dialog.getByRole('button', {
+      name: 'Replace selection',
+    }),
+  );
+  await waitFor(() => expect(api.editLiveSelection).toHaveBeenCalledOnce());
+  expect(api.editLiveSelection.mock.calls[0][0].body).toMatchObject({
+    action: 'All',
+    definition: {
+      query: 'G00001',
+    },
+    replace: true,
+  });
+});
+it('can append the only unselected match without replacing earlier picks', async () => {
+  liveMocks();
+  api.countLibraryTitles.mockResolvedValue({
+    data: {
+      observationId: 'live',
+      count: 1,
+    },
+  });
+  api.inspectLiveSelection.mockResolvedValue({
+    data: {
+      ...activeBasket,
+      checkedIds: [],
+      outside: 220,
+    },
+  });
+  open('&find=G00001', 'admin');
+  const append = await screen.findByRole('button', {
+    name: 'Add 1 match',
+  });
+  await waitFor(() => expect(append).toBeEnabled());
+  fireEvent.click(append);
+  await waitFor(() => expect(api.editLiveSelection).toHaveBeenCalledOnce());
+  expect(api.editLiveSelection.mock.calls[0][0].body).toMatchObject({
+    action: 'Include',
+    titleIds: [
+      'a',
+    ],
+    replace: false,
+  });
+});
 it('captures the filter even when all Live matches fit on the first page', async () => {
   liveMocks();
   api.countLibraryTitles.mockResolvedValue({

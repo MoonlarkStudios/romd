@@ -153,6 +153,13 @@
   padding: var(--mantine-spacing-xl) var(--mantine-spacing-md);
 }
 .collections .member { gap: var(--mantine-spacing-xs); }
+.grip { display: none; }
+@media (pointer: fine) {
+  @container (width >= 61rem) {
+    .collections .content[draggable="true"] .grip { display: block; flex: none; color: var(--mantine-color-dimmed); }
+    .collections .content[draggable="true"]:hover .grip { color: var(--mantine-primary-color-light-color); }
+  }
+}
 .collections .content[draggable="true"] {
   cursor: grab;
   user-select: none;

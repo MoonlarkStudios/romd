@@ -1,6 +1,7 @@
-import { ActionIcon, Button, Group, Text, Tooltip } from '@mantine/core';
+import { Button, Group, Text } from '@mantine/core';
 import type { CatalogTitle } from '@romd/admin-api-client';
-import { IconBookmark, IconBookmarkOff, IconPlus, IconX } from '@tabler/icons-react';
+import { IconBookmark, IconBookmarkOff } from '@tabler/icons-react';
+import { SelectionActions } from '../../components/Workspace/SelectionActions';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import classes from './Catalog.module.css';
 import { selectionLimit, type useCatalogSelection } from './useCatalogSelection';
@@ -42,7 +43,6 @@ export function CatalogSelectionActions({
       <Group gap="xs">
         <Text
           size="sm"
-          fw={600}
           className={classes.selectionCount}
           aria-live="polite"
         >
@@ -96,7 +96,8 @@ export function CatalogSelectionActions({
               <Button
                 {...workspaceActionProps}
                 size="xs"
-                variant="default"
+                variant="subtle"
+                color="gray"
                 leftSection={<IconBookmark size={15} />}
                 disabled={disabled || !selected.some((item) => !item.isTracked)}
                 onClick={onTrack}
@@ -106,7 +107,8 @@ export function CatalogSelectionActions({
             )}
             <Button
               size="xs"
-              variant="default"
+              variant="subtle"
+              color="gray"
               leftSection={<IconBookmarkOff size={15} />}
               disabled={disabled || !selected.some((item) => item.isTracked)}
               onClick={onUntrack}
@@ -115,28 +117,12 @@ export function CatalogSelectionActions({
             </Button>
           </>
         )}
-        {bulk && (
-          <Button
-            {...workspaceActionProps}
-            size="xs"
-            leftSection={<IconPlus size={15} />}
-            disabled={disabled || !count || overLimit || (matching != null && !!bulk.error)}
-            onClick={bulk.onAdd}
-          >
-            Add to…
-          </Button>
-        )}
-        <Tooltip label="Clear selection">
-          <ActionIcon
-            aria-label="Clear selection"
-            variant="subtle"
-            color="gray"
-            disabled={!active || busy}
-            onClick={onClear}
-          >
-            <IconX size={16} />
-          </ActionIcon>
-        </Tooltip>
+        <SelectionActions
+          onClear={onClear}
+          clearDisabled={!active || busy}
+          onAdd={bulk?.onAdd}
+          addDisabled={disabled || !count || overLimit || (matching != null && !!bulk?.error)}
+        />
       </Group>
       {bulk?.refreshed && !bulk.error && (
         <Text

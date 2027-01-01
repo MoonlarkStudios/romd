@@ -331,11 +331,6 @@ it('uses the insertion line to commit a touch drag only on release, with cancell
   Object.defineProperty(grip, 'setPointerCapture', {
     value: capture,
   });
-  const previous = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
-  Object.defineProperty(document, 'elementFromPoint', {
-    configurable: true,
-    value: () => second,
-  });
   vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 140));
   vi.spyOn(second, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 70, 320, 70));
   const pointer = {
@@ -353,25 +348,24 @@ it('uses the insertion line to commit a touch drag only on release, with cancell
       clientY: 110,
     });
   }
-  try {
-    drag();
-    expect(capture).toHaveBeenCalledWith(2);
-    expect(first).toHaveAttribute('data-dragging');
-    expect(second).toHaveAttribute('data-drop', 'after');
-    fireEvent.pointerCancel(grip, pointer);
-    expect(second).not.toHaveAttribute('data-drop');
-    drag();
-    expect(changed).not.toHaveBeenCalled();
-    fireEvent.pointerUp(grip, pointer);
-    expect(changed).toHaveBeenCalledTimes(1);
-    expect(changed).toHaveBeenLastCalledWith({
-      ...initial,
-      shelves: [
-        ...initial.shelves,
-      ].reverse(),
-    });
-  } finally {
-    if (previous) Object.defineProperty(document, 'elementFromPoint', previous);
-    else Reflect.deleteProperty(document, 'elementFromPoint');
-  }
+  drag();
+  expect(capture).toHaveBeenCalledWith(2);
+  expect(first).toHaveAttribute('data-dragging');
+  expect(second).toHaveAttribute('data-drop', 'after');
+  fireEvent.pointerCancel(grip, pointer);
+  expect(second).not.toHaveAttribute('data-drop');
+  drag();
+  expect(changed).not.toHaveBeenCalled();
+  fireEvent.pointerUp(grip, {
+    ...pointer,
+    clientX: 24,
+    clientY: 110,
+  });
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenLastCalledWith({
+    ...initial,
+    shelves: [
+      ...initial.shelves,
+    ].reverse(),
+  });
 });

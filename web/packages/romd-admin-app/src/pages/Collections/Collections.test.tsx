@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core';
 import type { CollectionSummary, SystemResource } from '@romd/admin-api-client';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -2125,6 +2125,386 @@ describe('Collections', () => {
     ).toBeEnabled();
   });
 
+  function mockSuccessfulMove(pending?: Promise<void>) {
+    vi.mocked(moveCollectionItem).mockImplementation(async () => {
+      if (pending) await pending;
+      return {
+        data: undefined,
+        request: new Request('http://localhost'),
+        response: new Response(null, {
+          status: 204,
+        }),
+      };
+    });
+  }
+
+  function renderSecondPage(pending?: Promise<void>) {
+    mockGetCollectionDetail.mockResolvedValue({
+      data: collectionPage({
+        ...rpgDetail,
+        itemCount: 52,
+      }),
+    });
+    const items = rpgDetail.items.map((item, i) => ({
+      ...item,
+      sortOrder: 50 + i,
+    }));
+    vi.mocked(listCollectionItems).mockResolvedValue({
+      data: finalPage(items),
+      request: new Request('http://localhost'),
+      response: new Response(),
+    });
+    mockSuccessfulMove(pending);
+    renderCollection('/collections/rpgs?arrange=1', {
+      memberPages: [
+        'more',
+      ],
+    });
+  }
+
+  it('does not reopen Games when a cross-page move completes after leaving the tab', async () => {
+    const save = Promise.withResolvers<void>();
+    renderSecondPage(save.promise);
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Move Chrono Trigger up',
+      }),
+    );
+    expect(moveCollectionItem).toHaveBeenCalledWith({
+      path: {
+        collectionId: 'rpgs',
+        titleId: 't1',
+      },
+      body: {
+        position: 50,
+      },
+    });
+    await userEvent.click(
+      screen.getByRole('tab', {
+        name: 'Used in',
+      }),
+    );
+    expect(
+      screen.getByRole('tab', {
+        name: 'Used in',
+      }),
+    ).toHaveAttribute('aria-selected', 'true');
+    await act(async () => {
+      save.resolve();
+      await save.promise;
+    });
+    await waitFor(() => expect(mockGetCollectionDetail).toHaveBeenCalledTimes(2));
+    expect(
+      screen.getByRole('tab', {
+        name: 'Used in',
+      }),
+    ).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('drags within a later page and sends the full collection position once on release', async () => {
+    renderSecondPage();
+    const grip = await screen.findByRole('button', {
+      name: 'Move Chrono Trigger to position',
+    });
+    expect(grip).toHaveTextContent('51');
+    expect(screen.getByText('51–52 of 52')).toBeVisible();
+    const list = screen.getByRole('list', {
+      name: 'Collection games',
+    });
+    const [first, last] = within(list).getAllByRole('listitem');
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 180));
+    vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 80));
+    vi.spyOn(last, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 80, 320, 100));
+    const pointer = {
+      pointerId: 3,
+      pointerType: 'touch',
+      button: 0,
+      clientX: 15,
+    };
+    function drag() {
+      fireEvent.pointerDown(grip, {
+        ...pointer,
+        clientY: 20,
+      });
+      fireEvent.pointerMove(grip, {
+        ...pointer,
+        clientY: 160,
+      });
+    }
+    drag();
+    expect(last).toHaveAttribute('data-drop', 'after');
+    fireEvent.pointerCancel(grip, pointer);
+    expect(last).not.toHaveAttribute('data-drop');
+    drag();
+    expect(moveCollectionItem).not.toHaveBeenCalled();
+    fireEvent.pointerUp(grip, {
+      ...pointer,
+      clientY: 160,
+    });
+    await waitFor(() =>
+      expect(moveCollectionItem).toHaveBeenCalledWith({
+        path: {
+          collectionId: 'rpgs',
+          titleId: 't1',
+        },
+        body: {
+          position: 52,
+        },
+      }),
+    );
+    await waitFor(() => expect(grip).toBeEnabled());
+    expect(moveCollectionItem).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('moves the single game on the last page to First and returns to the correct page', async () => {
+    const last = {
+      ...rpgDetail.items[0],
+      titleId: 'last',
+      titleName: 'Last game',
+      sortOrder: 50,
+    };
+    const firstPage = {
+      ...rpgDetail,
+      itemCount: 51,
+    };
+    mockGetCollectionDetail.mockResolvedValueOnce({
+      data: collectionPage(firstPage),
+    });
+    mockGetCollectionDetail.mockResolvedValue({
+      data: collectionPage({
+        ...firstPage,
+        items: [
+          {
+            ...last,
+            sortOrder: 0,
+          },
+          ...firstPage.items,
+        ],
+      }),
+    });
+    vi.mocked(listCollectionItems).mockResolvedValue({
+      data: finalPage([
+        last,
+      ]),
+      request: new Request('http://localhost'),
+      response: new Response(),
+    });
+    mockSuccessfulMove();
+    renderCollection('/collections/rpgs?arrange=1', {
+      memberPages: [
+        'next',
+      ],
+    });
+    const position = await screen.findByRole('button', {
+      name: 'Move Last game to position',
+    });
+    expect(position).toHaveTextContent('51');
+    expect(position).not.toHaveAttribute('data-grip');
+    await userEvent.click(position);
+    const dialog = within(await screen.findByRole('dialog'));
+    await userEvent.click(
+      dialog.getByRole('button', {
+        name: 'First',
+      }),
+    );
+    await userEvent.click(
+      dialog.getByRole('button', {
+        name: 'Move game',
+      }),
+    );
+    expect(await screen.findByText(/Last game moved to position 1/)).toBeVisible();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {
+          name: 'Move Last game to position',
+        }),
+      ).toHaveTextContent(/^1$/),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(moveCollectionItem).toHaveBeenCalledWith({
+      path: {
+        collectionId: 'rpgs',
+        titleId: 'last',
+      },
+      body: {
+        position: 1,
+      },
+    });
+    expect(moveCollectionItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a failed move next to the sticky controls and allows retry without leaving Arrange', async () => {
+    vi.mocked(moveCollectionItem).mockRejectedValueOnce(new Error('Order changed. Try again.'));
+    renderCollection('/collections/rpgs?arrange=1');
+    const down = await screen.findByRole('button', {
+      name: 'Move Chrono Trigger down',
+    });
+    await userEvent.click(down);
+    const error = await screen.findByText('Order changed. Try again.');
+    expect(error.closest('[role="alert"]')).toBeVisible();
+    expect(error.closest('[data-order-toolbar]')).toBeVisible();
+    expect(down).toBeEnabled();
+    expect(moveCollectionItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('locks moves and the old Next cursor through reload and recovery without replaying the move', async () => {
+    mockSuccessfulMove();
+    const page = collectionPage({
+      ...rpgDetail,
+      itemCount: 51,
+    });
+    mockGetCollectionDetail.mockResolvedValueOnce({
+      data: {
+        ...page,
+        items: {
+          ...page.items,
+          hasNextPage: true,
+          nextCursor: 'old',
+        },
+      },
+    });
+    renderCollection('/collections/rpgs?arrange=1');
+    const grip = await screen.findByRole('button', {
+      name: 'Move Chrono Trigger to position',
+    });
+    const nextPage = screen.getByRole('button', {
+      name: 'Next page',
+    });
+    expect(nextPage).toBeEnabled();
+    const refresh = Promise.withResolvers<unknown>();
+    mockGetCollectionDetail.mockReturnValueOnce(refresh.promise);
+    grip.focus();
+    fireEvent.keyDown(grip, {
+      key: 'ArrowUp',
+    });
+    expect(moveCollectionItem).not.toHaveBeenCalled();
+    fireEvent.keyDown(grip, {
+      key: 'End',
+    });
+    await waitFor(() => expect(mockGetCollectionDetail).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(grip).toBeDisabled());
+    expect(nextPage).toBeDisabled();
+    expect(moveCollectionItem).toHaveBeenCalledWith({
+      path: {
+        collectionId: 'rpgs',
+        titleId: 't1',
+      },
+      body: {
+        position: 2,
+      },
+    });
+    refresh.resolve({
+      error: {
+        detail: 'Temporarily unavailable',
+      },
+    });
+    expect(await screen.findByText(/Could not refresh these games/)).toBeVisible();
+    expect(grip).toBeDisabled();
+    expect(nextPage).toBeDisabled();
+    expect(listCollectionItems).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('button', {
+        name: 'Move Final Fantasy VI up',
+      }),
+    ).toBeDisabled();
+    mockGetCollectionDetail.mockResolvedValueOnce({
+      data: {
+        ...page,
+        items: {
+          ...page.items,
+          items: [
+            ...rpgDetail.items,
+          ].reverse(),
+          hasNextPage: true,
+          nextCursor: 'fresh',
+        },
+      },
+    });
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Retry',
+      }),
+    );
+    await waitFor(() => expect(grip).toBeEnabled());
+    expect(grip).toHaveTextContent('2');
+    expect(nextPage).toBeEnabled();
+    expect(moveCollectionItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers only precise full-collection moves for filtered rule matches', async () => {
+    mockGetCollectionDetail.mockResolvedValue({
+      data: collectionPage({
+        ...rpgDetail,
+        itemCount: 200,
+      }),
+    });
+    vi.mocked(listCollectionItems).mockResolvedValue({
+      data: finalPage(
+        rpgDetail.items.map((item, i) => ({
+          ...item,
+          isAutomatic: true,
+          sortOrder: i ? 175 : 19,
+        })),
+      ),
+      request: new Request('http://localhost'),
+      response: new Response(),
+    });
+    mockSuccessfulMove();
+    renderCollection('/collections/rpgs?membership=automatic&arrange=1');
+    const position = await screen.findByRole('button', {
+      name: 'Move Chrono Trigger to position',
+    });
+    expect(position).not.toHaveAttribute('data-grip');
+    expect(position).toHaveTextContent('Move');
+    expect(screen.getByText(/Clear filters to drag/)).toBeVisible();
+    fireEvent.keyDown(position, {
+      key: 'End',
+    });
+    expect(moveCollectionItem).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('combobox', {
+        name: 'Membership',
+      }),
+    ).toHaveValue('Rule match');
+    expect(
+      screen.queryByRole('button', {
+        name: 'Move Chrono Trigger down',
+      }),
+    ).toBeNull();
+    await userEvent.click(position);
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.getByLabelText('Move to position')).toHaveValue('');
+    expect(
+      dialog.getByRole('button', {
+        name: 'Move game',
+      }),
+    ).toBeDisabled();
+    await userEvent.click(
+      dialog.getByRole('button', {
+        name: 'Last',
+      }),
+    );
+    await userEvent.click(
+      dialog.getByRole('button', {
+        name: 'Move game',
+      }),
+    );
+    await waitFor(() =>
+      expect(moveCollectionItem).toHaveBeenCalledWith({
+        path: {
+          collectionId: 'rpgs',
+          titleId: 't1',
+        },
+        body: {
+          position: 200,
+        },
+      }),
+    );
+    expect(moveCollectionItem).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(position).toBeEnabled());
+  });
+
   it('opens 30,000 games without draining pages and moves one title by absolute position', async () => {
     const detail = collectionPage({
       ...rpgDetail,
@@ -2149,11 +2529,7 @@ describe('Collections', () => {
         },
       ]),
     } as never);
-    vi.mocked(moveCollectionItem).mockResolvedValue({
-      response: {
-        status: 204,
-      },
-    } as never);
+    mockSuccessfulMove();
     renderCollection('/collections/rpgs');
     expect(await screen.findByText('30,000 games')).toBeVisible();
     expect(
@@ -2170,7 +2546,7 @@ describe('Collections', () => {
     expect(mockSearchCatalog).not.toHaveBeenCalled();
     await userEvent.click(
       screen.getByRole('button', {
-        name: 'Next',
+        name: 'Next page',
       }),
     );
     expect(await screen.findByText('Last game')).toBeVisible();
@@ -2185,7 +2561,7 @@ describe('Collections', () => {
     );
     await userEvent.click(
       screen.getByRole('button', {
-        name: 'Previous',
+        name: 'Previous page',
       }),
     );
     await userEvent.click(

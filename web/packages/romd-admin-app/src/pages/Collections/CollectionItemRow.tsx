@@ -1,26 +1,10 @@
-import {
-  ActionIcon,
-  Button,
-  Group,
-  Modal,
-  NumberInput,
-  Stack,
-  Text,
-  Textarea,
-  Tooltip,
-} from '@mantine/core';
+import { ActionIcon, Button, Group, Modal, Stack, Text, Textarea, Tooltip } from '@mantine/core';
 import type { CollectionItem } from '@romd/admin-api-client';
-import {
-  IconArrowDown,
-  IconArrowUp,
-  IconNote,
-  IconPin,
-  IconSortAscendingNumbers,
-  IconTrash,
-} from '@tabler/icons-react';
+import { IconArrowDown, IconArrowUp, IconNote, IconPin, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { GameCover } from '../../components/GameCover';
+import { MoveToPosition, ReorderHandle, type ReorderList } from '../../components/Reorder';
 import { titleSectionPath } from '../../components/Title/titleSections';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useUpdateCollectionItemNote } from '../../hooks/api/useCollectionManagement';
@@ -105,7 +89,9 @@ type MemberProps = {
   canReview: boolean;
   managed: boolean;
   busy: boolean;
-  arranging: boolean;
+  order?: ReorderList;
+  pageIndex: number;
+  filtered: boolean;
   onMove: (item: CollectionItem, position: number) => Promise<void>;
   decide: (decision: Decision) => void;
 };
@@ -120,28 +106,56 @@ export function CollectionItemRow({
   canReview,
   managed,
   busy,
-  arranging,
+  order,
+  pageIndex,
+  filtered,
   onMove,
   decide,
 }: MemberProps) {
   const [noteOpen, setNoteOpen] = useState(false);
-  const [position, setPosition] = useState<number | string>();
-  const [moveError, setMoveError] = useState<string>();
+  const [moving, setMoving] = useState(false);
+  const row = order?.row(pageIndex);
   const location = useLocation();
   const name = item.titleName;
+
+  function nudge(direction: -1 | 1) {
+    const target = pageIndex + direction;
+    if (order && !order.disabled && target >= 0 && target < order.size) {
+      order.move(pageIndex, target);
+      return;
+    }
+    // At a page boundary the adjacent game is outside this list.
+    void onMove(item, index + 1 + direction).catch(() => undefined);
+  }
   return (
-    <li className={classes.member}>
-      <Text
-        size="sm"
-        c="dimmed"
-        className={classes.rank}
-      >
-        {index + 1}
-      </Text>
+    <li
+      {...row}
+      className={row ? `${classes.member} ${row.className}` : classes.member}
+    >
+      {order ? (
+        <ReorderHandle
+          order={order}
+          showGrip={!filtered && order.size > 1}
+          index={pageIndex}
+          position={filtered ? undefined : index + 1}
+          name={name}
+          onClick={() => setMoving(true)}
+          disabled={busy}
+        />
+      ) : filtered ? null : (
+        <Text
+          size="sm"
+          c="dimmed"
+          className={classes.rank}
+        >
+          {index + 1}
+        </Text>
+      )}
       <GameCover url={item.posterUrl} />
       <div className={classes.memberName}>
         <Text
           component={Link}
+          className={classes.gameName}
           to={titleSectionPath(item.titleId)}
           size="sm"
           fw={600}
@@ -155,7 +169,7 @@ export function CollectionItemRow({
             c="dimmed"
           >
             {systemName}
-            {!managed && (item.isAutomatic ? ' · Automatic' : ' · Handpicked')}
+            {!managed && (item.isAutomatic ? ' · Rule match' : ' · Handpicked')}
           </Text>
           {canReview && (
             <GameExplanation
@@ -177,12 +191,12 @@ export function CollectionItemRow({
           </Text>
         )}
       </div>
-      {canEdit && (
+      {canEdit && !(order && filtered) && (
         <Group
           gap={4}
           className={classes.memberActions}
         >
-          {arranging ? (
+          {order ? (
             <>
               <ActionIcon
                 variant="subtle"
@@ -190,7 +204,7 @@ export function CollectionItemRow({
                 size="lg"
                 disabled={index <= 0 || busy}
                 aria-label={`Move ${name} up`}
-                onClick={() => void onMove(item, index).catch(() => undefined)}
+                onClick={() => nudge(-1)}
               >
                 <IconArrowUp size={17} />
               </ActionIcon>
@@ -200,86 +214,10 @@ export function CollectionItemRow({
                 size="lg"
                 disabled={index + 1 >= total || busy}
                 aria-label={`Move ${name} down`}
-                onClick={() => void onMove(item, index + 2).catch(() => undefined)}
+                onClick={() => nudge(1)}
               >
                 <IconArrowDown size={17} />
               </ActionIcon>
-              <Button
-                variant="light"
-                {...workspaceActionProps}
-                disabled={busy}
-                aria-label={`Move ${name} to position`}
-                leftSection={<IconSortAscendingNumbers size={16} />}
-                onClick={() => {
-                  setMoveError(undefined);
-                  setPosition(index + 1);
-                }}
-              >
-                Move to…
-              </Button>
-              {position !== undefined && (
-                <Modal
-                  opened
-                  onClose={() => {
-                    if (!busy) setPosition(undefined);
-                  }}
-                  centered
-                  title={`Move ${name}`}
-                >
-                  <form
-                    onSubmit={async (event) => {
-                      event.preventDefault();
-                      if (
-                        typeof position !== 'number' ||
-                        !Number.isInteger(position) ||
-                        position < 1 ||
-                        position > total
-                      ) {
-                        setMoveError(`Choose a position from 1 to ${total}.`);
-                        return;
-                      }
-                      try {
-                        await onMove(item, position);
-                        setPosition(undefined);
-                      } catch (e) {
-                        setMoveError(e instanceof Error ? e.message : 'Could not move this game.');
-                      }
-                    }}
-                  >
-                    <Stack>
-                      <NumberInput
-                        data-autofocus
-                        label="Move to position"
-                        description={`Choose 1–${total.toLocaleString()} in the full collection.`}
-                        min={1}
-                        max={total}
-                        allowDecimal={false}
-                        value={position ?? ''}
-                        disabled={busy}
-                        error={moveError}
-                        onChange={setPosition}
-                        onFocus={(event) => event.currentTarget.select()}
-                      />
-                      <Group justify="flex-end">
-                        <Button
-                          variant="subtle"
-                          disabled={busy}
-                          onClick={() => setPosition(undefined)}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          {...workspaceActionProps}
-                          loading={busy}
-                          type="submit"
-                        >
-                          Move game
-                        </Button>
-                      </Group>
-                    </Stack>
-                  </form>
-                </Modal>
-              )}
             </>
           ) : (
             <>
@@ -359,6 +297,17 @@ export function CollectionItemRow({
             </>
           )}
         </Group>
+      )}
+      {order && moving && (
+        <MoveToPosition
+          name={name}
+          position={filtered ? undefined : index + 1}
+          total={total}
+          noun="game"
+          onMove={(to) => onMove(item, to)}
+          onClose={() => setMoving(false)}
+          disabled={busy}
+        />
       )}
     </li>
   );

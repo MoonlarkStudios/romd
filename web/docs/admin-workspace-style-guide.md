@@ -39,6 +39,34 @@ Back navigation uses a subtle gray button, zero padding, and `IconArrowLeft`
 at size 15. Relationship removal uses `IconUnlink` at size 17 with an accessible
 `Detach …` label, from either side of the relationship.
 
+Catalog and Live use `components/Workspace/SelectionActions` for Clear and
+**Add to…**. Show the selection count beside these actions. Keep a short result
+list above the bar so the selected row stays visible on a phone.
+
+## Drag, drop and reorder
+
+Use the numbered grip in `components/Reorder` where the user controls a saved
+order. The grip is the drag target for mouse, pen and touch. Leave the rest of
+the row available for scrolling, links and fields. A line previews the insertion
+point. Releasing outside the list or pressing Escape cancels the move. The
+arrow keys move one row, and Home and End move within the displayed page.
+Clicking or tapping the grip opens **Move to position** for a full-list position.
+
+Give `useReorder` stable IDs in display order and a scope that changes with
+the page or filter. Put the row props on direct children of the list. Mark
+sticky controls above or below it with `data-order-toolbar` or
+`data-order-footer` so they stay outside the drop area. Keep the caller in
+charge of saving and feedback. Collection games save immediately, shelves
+change the library draft and disc edits wait for **Save correction**.
+Disable dragging when a filter hides part of the order. Only show an absolute
+rank when it is known.
+
+Use `useListTransfer` for moving between two lists in the same editor. Pair
+a draggable source with an explicit action such as **+ Shelf** for keyboard
+and touch. Keep pickers for unordered sets. Use `components/FileDrop/FileDrop`
+for external files, with a browse button and the destination's validation.
+Use single-file mode for a DAT catalog and reject a multi-file drop as a whole.
+
 ## Adding or refining a workspace
 
 Start from these shared rules. Keep content-specific layouts (catalog/results

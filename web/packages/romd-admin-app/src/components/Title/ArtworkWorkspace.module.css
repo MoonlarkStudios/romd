@@ -1,6 +1,5 @@
 .header { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .heading { composes: sectionHeading from '../../components/Workspace/Workspace.module.css'; }
-.dropzone { border: 1px dashed var(--mantine-primary-color-filled); border-radius: 12px; padding: 24px; background: var(--mantine-color-default); }
 .browser { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; }
 .sources { display: flex; flex-direction: column; gap: 8px; }
 .source { border: 1px solid var(--mantine-color-default-border); border-radius: 8px; padding: 12px; text-align: left; }

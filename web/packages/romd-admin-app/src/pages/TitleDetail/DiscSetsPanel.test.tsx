@@ -229,6 +229,118 @@ describe('DiscSetsPanel', () => {
       ),
     );
   });
+  it('keeps manual ordinals until a real move and submits only the reordered disc fields on save', async () => {
+    render(<DiscSetsFixture />);
+    await openSet();
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Correct membership and order',
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Ordinal for member 2'), {
+      target: {
+        value: '4',
+      },
+    });
+    fireEvent.keyDown(
+      screen.getByRole('button', {
+        name: 'Move disc-2 to position',
+      }),
+      {
+        key: 'End',
+      },
+    );
+    expect(screen.getByLabelText('Ordinal for member 2')).toHaveValue('4');
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Add disc',
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Source entry for member 3'), {
+      target: {
+        value: 'disc-3',
+      },
+    });
+    fireEvent.keyDown(
+      screen.getByRole('button', {
+        name: 'Move disc-3 to position',
+      }),
+      {
+        key: 'Home',
+      },
+    );
+    expect(screen.getByLabelText('Source entry for member 1')).toHaveValue('disc-3');
+    expect(updateAdminDiscSet).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Save correction',
+      }),
+    );
+    await waitFor(() =>
+      expect(updateAdminDiscSet).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            decision: 'correct',
+            members: [
+              {
+                entryKey: 'disc-3',
+                ordinal: 1,
+              },
+              {
+                entryKey: 'disc-1',
+                ordinal: 2,
+              },
+              {
+                entryKey: 'disc-2',
+                ordinal: 3,
+              },
+            ],
+          }),
+        }),
+      ),
+    );
+  });
+
+  it('locks every correction field and exit while a move saves and recovers after a conflict', async () => {
+    const saving = Promise.withResolvers<Awaited<ReturnType<typeof updateAdminDiscSet>>>();
+    vi.mocked(updateAdminDiscSet).mockReturnValueOnce(saving.promise);
+    render(<DiscSetsFixture />);
+    await openSet();
+    const action = (name: string) =>
+      screen.getByRole('button', {
+        name,
+      });
+    fireEvent.click(action('Correct membership and order'));
+    fireEvent.keyDown(action('Move disc-2 to position'), {
+      key: 'Home',
+    });
+    fireEvent.click(action('Save correction'));
+    await waitFor(() => expect(action('Close correction')).toBeDisabled());
+    for (const field of [
+      'Set name',
+      'Expected disc count (blank means unknown)',
+      'Decision reason',
+      'Source entry for member 1',
+      'Ordinal for member 1',
+    ]) {
+      expect(screen.getByLabelText(field)).toBeDisabled();
+    }
+    expect(action('Move disc-2 to position')).toBeDisabled();
+    saving.resolve({
+      data: undefined,
+      error: {
+        title: 'Conflict',
+      },
+      request: new Request('http://localhost'),
+      response: new Response(null, {
+        status: 412,
+      }),
+    });
+    await screen.findByText('This set changed. Reload before saving your correction.');
+    expect(action('Move disc-2 to position')).toBeEnabled();
+    expect(screen.getByLabelText('Source entry for member 1')).toHaveValue('disc-2');
+    expect(action('Close correction')).toBeEnabled();
+  });
   it('persists reordered membership as a correction', async () => {
     render(<DiscSetsFixture />);
     await openSet();

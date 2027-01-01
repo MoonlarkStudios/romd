@@ -11,10 +11,11 @@ import {
   Text,
 } from '@mantine/core';
 import type { LiveSelectionPage } from '@romd/admin-api-client';
-import { IconCheck, IconChevronRight, IconListCheck, IconPlus, IconX } from '@tabler/icons-react';
+import { IconCheck, IconChevronRight, IconListCheck } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { ArtworkFrame } from '../../components/ArtworkFrame';
+import { SelectionActions } from '../../components/Workspace/SelectionActions';
 import { BulkAddTo } from './BulkAddTo';
 import classes from './LibraryBrowser.module.css';
 import type { LibraryBrowserState } from './useLibraryBrowser';
@@ -31,8 +32,10 @@ export function LiveSelectionTools({
   const ids = data?.titles.items.map((t) => t.id) ?? [];
   // On a single page the one action still needs an all-matches capture for Dynamic.
   // With a basket, keep the option to append the page instead of replacing it.
-  const showPage = total !== ids.length || s.occupied;
-  const allChecked = ids.every((id) => s.checked.has(id));
+  const singlePage = total === ids.length;
+  const unchecked = ids.filter((id) => !s.checked.has(id)).length;
+  const allChecked = !unchecked;
+  const showPage = !singlePage || (s.local && !s.basket?.stale && !allChecked);
   const range = start
     ? `${start.toLocaleString()}–${(start + ids.length - 1).toLocaleString()}`
     : 'on this page';
@@ -92,8 +95,9 @@ export function LiveSelectionTools({
               disabled={s.busy || allChecked}
               onClick={() => s.change('Include', ids)}
             >
-              {allChecked ? 'Selected' : 'Select'}{' '}
-              {ids.length === 1 && start ? `game ${start.toLocaleString()}` : `games ${range}`}
+              {singlePage
+                ? `Add ${unchecked} ${unchecked === 1 ? 'match' : 'matches'}`
+                : `${allChecked ? 'Selected' : 'Select'} ${ids.length === 1 && start ? `game ${start.toLocaleString()}` : `games ${range}`}`}
             </Button>
           )}
           {s.saving && (
@@ -114,7 +118,11 @@ export function LiveSelectionTools({
               disabled={s.busy}
               onClick={() => s.change('All')}
             >
-              {total === 1 ? 'Select 1 match' : `Select all ${total.toLocaleString()} matches`}
+              {singlePage && s.occupied
+                ? `Replace with ${total.toLocaleString()} ${total === 1 ? 'match' : 'matches'}`
+                : total === 1
+                  ? 'Select 1 match'
+                  : `Select all ${total.toLocaleString()} matches`}
             </Button>
           )}
         </>
@@ -123,7 +131,13 @@ export function LiveSelectionTools({
   );
 }
 
-export function LiveSelectionBar({ selection: s }: { selection: LiveSelectionState }) {
+export function LiveSelectionBar({
+  selection: s,
+  visibleCount,
+}: {
+  selection: LiveSelectionState;
+  visibleCount: number;
+}) {
   const { basket: b, confirm, section, history, details } = s;
   const next = details.data?.games.nextCursor;
   // The review always refers to the exact revision that opened it, even after a refetch.
@@ -132,26 +146,20 @@ export function LiveSelectionBar({ selection: s }: { selection: LiveSelectionSta
     setAdding(undefined);
     s.finishAddition(saved);
   }
-  const add = (
-    <Button
-      size="sm"
-      px="sm"
-      leftSection={<IconPlus size={16} />}
-      disabled={s.busy || !b?.selected || b.stale || !s.local || s.reviewingChange}
-      onClick={() => {
-        s.close();
-        setAdding(b);
-      }}
-    >
-      Add to…
-    </Button>
-  );
+  const addition = {
+    addDisabled: s.busy || !b?.selected || b.stale || !s.local || s.reviewingChange,
+    onAdd: () => {
+      s.close();
+      setAdding(b);
+    },
+  };
   const count = `${(b?.selected ?? 0).toLocaleString()} selected`;
   return (
     <>
       {b && s.occupied && (
         <div
           className={classes.basket}
+          data-short={visibleCount <= 3 || undefined}
           aria-busy={s.saving}
         >
           {s.local ? (
@@ -211,21 +219,11 @@ export function LiveSelectionBar({ selection: s }: { selection: LiveSelectionSta
                   {b.excluded.toLocaleString()} excluded
                 </Anchor>
               )}
-              <Button
-                variant="subtle"
-                color="gray"
-                size="compact-sm"
-                ms="auto"
-                className={classes.clear}
-                aria-label="Clear selection"
-                title="Clear selection"
-                onClick={() => s.change('Clear')}
-                disabled={s.busy}
-              >
-                <IconX size={16} />
-                <span className={classes.reviewLabel}> Clear selection</span>
-              </Button>
-              {add}
+              <SelectionActions
+                {...addition}
+                onClear={() => s.change('Clear')}
+                clearDisabled={s.busy}
+              />
             </>
           ) : (
             <Text size="sm">
@@ -276,7 +274,7 @@ export function LiveSelectionBar({ selection: s }: { selection: LiveSelectionSta
               >
                 {b.libraryName} · Live · Expires 30 minutes after your last edit
               </Text>
-              {add}
+              <SelectionActions {...addition} />
             </Group>
             {b.stale && (
               <Alert

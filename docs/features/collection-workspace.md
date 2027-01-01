@@ -21,7 +21,7 @@ for rules, audience impact, library placement and preview.
 ## Manage the saved selection
 
 Open a collection in **Games**. The list loads up to 50 games at a time.
-Search by title or filter **Membership** to **Handpicked** or **Automatic**.
+Search by title or filter **Membership** to **Handpicked** or **Rule match**.
 **Why?** explains how a game joined. **Edit details & artwork** changes the
 collection's name, description and cover for drafts using it.
 
@@ -34,10 +34,15 @@ collection's name, description and cover for drafts using it.
   automatic membership unchanged. The note goes away if the game leaves,
   including during a Dynamic refresh. Pin the game explicitly to keep it
   and its note.
-- Choose **Arrange** to move a game up or down. **Move to…** takes a
-  position in the entire collection, even during a search. Enter a number,
-  choose **Move game**, then **Done** to leave Arrange. This order applies
-  to the collection's draft shelves.
+- Choose **Arrange** to drag a numbered grip on this page. The line marks
+  where the game will land. Press Escape or release outside the list to
+  cancel. With the grip focused, use the arrow keys, Home or End within
+  the page. The up and down buttons also work across page boundaries.
+- Select the grip to enter a position in the entire collection or choose
+  **First** or **Last**. When a search or filter hides games, choose
+  **Move** beside a result to set its position in the full collection.
+  Confirm with **Move game**. Each move saves immediately and updates
+  draft shelves. **Done** leaves Arrange.
 
 Open **Rules** to review all selected games, handpicks, exceptions,
 pending updates and matches for each saved rule. Search by name or system.

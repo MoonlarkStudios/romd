@@ -14,12 +14,17 @@ import type { Ref } from 'react';
 import classes from './Catalog.module.css';
 import type { CatalogView } from './CatalogGrid';
 
+export function compactSystemName(system: { shortName: string; name: string }) {
+  return system.shortName?.toUpperCase() || system.name;
+}
+
 export function GameSystemFilter({
   choices,
   value,
   onChange,
   loading,
   failed,
+  compact,
   className,
 }: {
   choices: {
@@ -31,6 +36,7 @@ export function GameSystemFilter({
   onChange: (value: string | null) => void;
   loading: boolean;
   failed: boolean;
+  compact?: boolean;
   className?: string;
 }) {
   const aliases = new Map(
@@ -46,7 +52,7 @@ export function GameSystemFilter({
       placeholder="All systems"
       data={choices.map((s) => ({
         value: s.key,
-        label: s.name,
+        label: compact && value === s.key ? compactSystemName(s) : s.name,
       }))}
       filter={({ options, search }) =>
         options.filter(
@@ -69,24 +75,30 @@ export function GameSearch({
   onChange,
   busy,
   inputRef,
+  disabled,
   label = 'Search titles',
+  placeholder = 'Search by title name…',
 }: {
   value: string;
   onChange: (value: string) => void;
   busy: boolean;
   inputRef?: Ref<HTMLInputElement>;
+  disabled?: boolean;
   label?: string;
+  placeholder?: string;
 }) {
   return (
     <TextInput
       className={classes.search}
       label={label}
       ref={inputRef}
-      placeholder="Search by title name…"
+      disabled={disabled}
+      placeholder={placeholder}
       rightSection={
         value ? (
           <CloseButton
             aria-label="Clear search"
+            disabled={disabled}
             onClick={() => onChange('')}
             size="sm"
           />

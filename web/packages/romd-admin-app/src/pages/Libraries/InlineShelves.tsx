@@ -7,7 +7,6 @@ import {
   Modal,
   MultiSelect,
   NativeSelect,
-  NumberInput,
   Stack,
   Text,
   Title,
@@ -24,22 +23,21 @@ import {
   IconBooks,
   IconDots,
   IconEye,
-  IconGripVertical,
   IconPlus,
   IconStar,
   IconStarFilled,
   IconUnlink,
 } from '@tabler/icons-react';
-import {
-  type ComponentProps,
-  type DragEvent,
-  type RefObject,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type DragEvent, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { useDraft, useDraftGuard } from '../../components/Administration/DraftGuard';
+import {
+  insertionLine,
+  MoveToPosition,
+  moveItem,
+  ReorderHandle,
+  useReorder,
+} from '../../components/Reorder';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useLibraryPreviewStats } from '../../hooks/api/useLibraryPreview';
 import classes from './InlineShelves.module.css';
@@ -72,6 +70,10 @@ const filters = [
     label: 'Becoming empty',
   },
 ];
+
+export function shelfFilter(params: URLSearchParams) {
+  return filters.find((f) => f.value === params.get('placements'))?.value ?? 'all';
+}
 
 function matches(filter: string, row?: LibraryPreviewCollection) {
   if (filter === 'all') return true;
@@ -213,88 +215,6 @@ function AddShelves({
   );
 }
 
-function MoveShelf({
-  name,
-  index,
-  size,
-  close,
-  move,
-  disabled,
-}: {
-  name: string;
-  index: number;
-  size: number;
-  close: () => void;
-  move: (to: number) => void;
-  disabled: boolean;
-}) {
-  const [position, setPosition] = useState<number | string>(index + 1);
-  useDraft(position !== index + 1, 'This shelf has not moved yet.');
-  return (
-    <Modal
-      opened
-      centered
-      size="sm"
-      radius="lg"
-      title="Move shelf"
-      onClose={close}
-    >
-      <Stack>
-        <NumberInput
-          label={`Position for ${name}`}
-          data-autofocus
-          allowDecimal={false}
-          min={1}
-          max={size}
-          value={position}
-          onChange={setPosition}
-        />
-        <Group justify="space-between">
-          <Button
-            variant="subtle"
-            size="compact-sm"
-            onClick={() => setPosition(1)}
-          >
-            First
-          </Button>
-          <Button
-            variant="subtle"
-            size="compact-sm"
-            onClick={() => setPosition(size)}
-          >
-            Last
-          </Button>
-        </Group>
-        <Group justify="flex-end">
-          <Button
-            variant="default"
-            onClick={close}
-          >
-            Cancel
-          </Button>
-          <Button
-            {...workspaceActionProps}
-            disabled={
-              disabled ||
-              typeof position !== 'number' ||
-              !Number.isInteger(position) ||
-              position < 1 ||
-              position > size ||
-              position === index + 1
-            }
-            onClick={() => {
-              close();
-              move(Number(position) - 1);
-            }}
-          >
-            Move shelf
-          </Button>
-        </Group>
-      </Stack>
-    </Modal>
-  );
-}
-
 interface Props {
   placement?: ShelfPlacement;
   libraryId: string;
@@ -345,7 +265,7 @@ export function InlineShelves({
       if (!bundle.skippedCollectionIds?.includes(id)) sources.add(id);
     }
   }
-  const filter = filters.find((f) => f.value === params.get('placements'))?.value ?? 'all';
+  const filter = shelfFilter(params);
   const attached = new Set(shelves.map((shelf) => shelf.collectionId));
   const filtered = filter !== 'all';
   const canAppend =
@@ -390,11 +310,13 @@ export function InlineShelves({
   );
   const movingRow = details.find((row) => row.id === moving);
   const reorderable = !filtered && shelves.length > 1;
-  const focusAfterMove = useRef<{
-    id: string;
-    index: number;
-  } | null>(null);
-  const list = useRef<HTMLOListElement>(null);
+  const order = useReorder({
+    ids: rows.map((row) => row.id),
+    scope: libraryId,
+    disabled: disabled || !reorderable,
+    onMove: move,
+  });
+  const list = order.listRef;
   const target = placement?.target;
   const handled = useRef<typeof target>(undefined);
   useEffect(() => {
@@ -428,26 +350,8 @@ export function InlineShelves({
     disabled,
     filtered,
     byId,
+    list,
   ]);
-  useEffect(() => {
-    if (disabled || !focusAfterMove.current) return;
-    const { id, index } = focusAfterMove.current;
-    focusAfterMove.current = null;
-    if (shelves[index]?.collectionId !== id) return;
-    const grip = document.getElementById(`shelf-move-${id}`);
-    if (document.activeElement === document.body || document.activeElement === grip) {
-      grip?.focus({
-        preventScroll: true,
-      });
-      grip?.scrollIntoView?.({
-        block: 'nearest',
-      });
-    }
-  }, [
-    disabled,
-    shelves,
-  ]);
-
   function save(next: Shelf[]) {
     if (!disabled)
       onChange({
@@ -458,45 +362,33 @@ export function InlineShelves({
   function move(from: number, to: number) {
     if (disabled || !reorderable || from === to || from < 0 || to < 0 || to >= shelves.length)
       return;
-    const next = [
-      ...shelves,
-    ];
-    next.splice(to, 0, ...next.splice(from, 1));
-    focusAfterMove.current = {
-      id: details[from].id,
-      index: to,
-    };
-    announce(`${details[from].name} moved to position ${to + 1} of ${next.length}`);
-    save(next);
+    announce(`${details[from].name} moved to position ${to + 1} of ${shelves.length}`);
+    save(moveItem(shelves, from, to));
   }
-  const drag = useShelfDrag(list, shelves, move, disabled || !reorderable);
+  const transfer = placement?.transfer;
+  const dragging = !filtered && !disabled ? transfer?.dragging : undefined;
+  const accepting = !!dragging;
+  const dropHint =
+    dragging?.kind === 'bundle'
+      ? `Drop to add ${dragging.ids.length} ${dragging.ids.length === 1 ? 'shelf' : 'shelves'}`
+      : dragging?.kind === 'collection'
+        ? placement?.positions.has(dragging.id)
+          ? 'Drop to move this shelf'
+          : 'Drop to add this shelf'
+        : form.bundles.length
+          ? 'Drag a collection or bundle here'
+          : 'Drag a collection here';
 
-  const [sourceLine, setSourceLine] = useState<number>();
-  const accepting = !!placement?.dragging && !filtered && !disabled;
-  const bundleSize =
-    accepting && placement?.dragging?.kind === 'bundle' ? placement.dragging.ids.length : 0;
-  const dropHint = bundleSize
-    ? `Drop to add ${bundleSize} ${bundleSize === 1 ? 'shelf' : 'shelves'}`
-    : form.bundles.length
-      ? 'Drag a collection or bundle here'
-      : 'Drag a collection here';
-  const line = accepting ? sourceLine : drag.line;
-  useEffect(() => {
-    if (!accepting) setSourceLine(undefined);
-  }, [
-    accepting,
-  ]);
-
-  function dropLine(event: DragEvent) {
+  function dropLine(event: DragEvent<HTMLElement>) {
+    if (!accepting || !(event.target instanceof Element)) return;
+    if (
+      event.target.closest('[data-shelf-append]') ||
+      (!shelves.length && event.target === event.currentTarget)
+    )
+      return shelves.length;
     const element = list.current;
-    if (!element || !shelves.length) return 0;
-    const rect = element.getBoundingClientRect();
-    if (event.clientY < rect.top) return 0;
-    if (event.clientY > rect.bottom) return shelves.length;
-    const row = (event.target as Element).closest('li');
-    if (!row || row.parentElement !== element) return shelves.length;
-    const bounds = row.getBoundingClientRect();
-    return Number(row.dataset.index) + Number(event.clientY >= bounds.top + bounds.height / 2);
+    if (!element?.contains(event.target)) return;
+    return insertionLine(element, event.clientY, event.target);
   }
 
   function setFilter(value: string) {
@@ -520,25 +412,7 @@ export function InlineShelves({
       tabIndex={-1}
       aria-labelledby="shelves-title"
       data-accepts={accepting || undefined}
-      onDragOver={(event) => {
-        if (!accepting || !placement?.dragging) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = placement.effect(placement.dragging);
-        setSourceLine(dropLine(event));
-      }}
-      onDragLeave={(event) => {
-        if (
-          !(event.relatedTarget instanceof Node) ||
-          !event.currentTarget.contains(event.relatedTarget)
-        )
-          setSourceLine(undefined);
-      }}
-      onDrop={(event) => {
-        setSourceLine(undefined);
-        if (!accepting) return;
-        event.preventDefault();
-        placement?.drop(event, dropLine(event));
-      }}
+      {...transfer?.target(dropLine)}
     >
       <Group
         justify="space-between"
@@ -597,7 +471,10 @@ export function InlineShelves({
         </Group>
       )}
       {!shelves.length ? (
-        <div className={classes.empty}>
+        <div
+          data-shelf-append
+          className={classes.empty}
+        >
           <IconBooks size={28} />
           <Text
             size="sm"
@@ -610,7 +487,7 @@ export function InlineShelves({
             c="dimmed"
           >
             {canAppend
-              ? bundleSize || form.bundles.length
+              ? accepting || form.bundles.length
                 ? dropHint
                 : 'Drag a collection here or choose + Shelf.'
               : 'Choose Add shelf to display games this audience can access.'}
@@ -651,40 +528,24 @@ export function InlineShelves({
                 .filter(Boolean)
                 .join(' · ');
               const starLabel = isFeatured ? `Unfeature ${name}` : `Feature ${name} on Home`;
+              const attrs = order.row(index, transfer?.line);
               return (
                 <li
-                  className={classes.row}
+                  {...attrs}
+                  className={`${attrs.className} ${classes.row}`}
                   key={id}
                   data-index={index}
-                  data-dragging={drag.active === index || undefined}
-                  data-drop={
-                    line === index
-                      ? 'before'
-                      : line === rows.length && index === rows.length - 1
-                        ? 'after'
-                        : undefined
-                  }
                 >
                   {reorderable ? (
-                    <Tooltip
-                      label="Drag, use ↑ ↓ or choose a position"
-                      openDelay={400}
-                    >
-                      <ActionIcon
-                        variant="subtle"
-                        color="gray"
-                        size="lg"
-                        id={`shelf-move-${id}`}
-                        className={classes.handle}
-                        aria-label={`Move ${name} to position`}
-                        aria-keyshortcuts="ArrowUp ArrowDown Home End"
-                        disabled={disabled}
-                        {...drag.handle(index, () => setMoving(id))}
-                      >
-                        <IconGripVertical size={16} />
-                        <span>{index + 1}</span>
-                      </ActionIcon>
-                    </Tooltip>
+                    <ReorderHandle
+                      order={order}
+                      id={`shelf-move-${id}`}
+                      name={name}
+                      index={index}
+                      position={index + 1}
+                      disabled={disabled}
+                      onClick={() => setMoving(id)}
+                    />
                   ) : (
                     <span className={classes.rank}>{index + 1}</span>
                   )}
@@ -836,6 +697,7 @@ export function InlineShelves({
           </ol>
           {canAppend && (
             <div
+              data-shelf-append
               className={classes.drop}
               aria-hidden="true"
             >
@@ -879,112 +741,16 @@ export function InlineShelves({
         />
       )}
       {movingRow && (
-        <MoveShelf
+        <MoveToPosition
           name={movingRow.name}
-          index={movingRow.index}
-          size={shelves.length}
-          close={() => setMoving(undefined)}
-          move={(to) => move(movingRow.index, to)}
+          position={movingRow.index + 1}
+          total={shelves.length}
+          noun="shelf"
+          onClose={() => setMoving(undefined)}
+          onMove={(to) => order.move(movingRow.index, to - 1)}
           disabled={disabled || !reorderable}
         />
       )}
     </section>
   );
-}
-
-// Only the grip captures the pointer. Tap it for an exact position, or drag
-// past a row midpoint. Moving over the list never writes to the draft.
-function useShelfDrag(
-  list: RefObject<HTMLOListElement | null>,
-  shelves: Shelf[],
-  move: (from: number, to: number) => void,
-  disabled: boolean,
-) {
-  const start = useRef<{
-    y: number;
-    pointer: number;
-    shelves: Shelf[];
-  } | null>(null);
-  const [target, setTarget] = useState<{
-    from: number;
-    line: number;
-  }>();
-  const dragged = useRef(false);
-  function cancel() {
-    start.current = null;
-    setTarget(undefined);
-  }
-  function handle(index: number, open: () => void): ComponentProps<'button'> {
-    return {
-      onClick: (event) => {
-        if (!disabled && (!dragged.current || event.detail === 0)) open();
-      },
-      onKeyDown: (event) => {
-        if (event.key === 'Escape') {
-          cancel();
-          return;
-        }
-        if (start.current || disabled) return;
-        const to: Record<string, number> = {
-          ArrowUp: index - 1,
-          ArrowDown: index + 1,
-          Home: 0,
-          End: shelves.length - 1,
-        };
-        if (!Object.hasOwn(to, event.key)) return;
-        event.preventDefault();
-        move(index, to[event.key]);
-      },
-      onPointerDown: (event) => {
-        if (disabled || event.button !== 0 || start.current) return;
-        dragged.current = false;
-        start.current = {
-          y: event.clientY,
-          pointer: event.pointerId,
-          shelves,
-        };
-        event.currentTarget.setPointerCapture(event.pointerId);
-      },
-      onPointerMove: (event) => {
-        const el = list.current;
-        const origin = start.current;
-        if (!el || !origin || origin.pointer !== event.pointerId) return;
-        if (disabled || origin.shelves !== shelves) return cancel();
-        if (!dragged.current && Math.abs(origin.y - event.clientY) < 5) return;
-        dragged.current = true;
-        const rect = el.getBoundingClientRect();
-        const y = event.clientY;
-        if (y < rect.top + 24) el.scrollTop -= 12;
-        if (y > rect.bottom - 24) el.scrollTop += 12;
-        const hit = document
-          .elementFromPoint(
-            rect.left + rect.width / 2,
-            Math.max(rect.top + 2, Math.min(y, rect.bottom - 2)),
-          )
-          ?.closest('li');
-        if (!hit || hit.parentElement !== el) return;
-        const bounds = hit.getBoundingClientRect();
-        const line = Number(hit.dataset.index) + Number(y >= bounds.top + bounds.height / 2);
-        if (target?.line !== line)
-          setTarget({
-            from: index,
-            line,
-          });
-      },
-      onPointerUp: (event) => {
-        if (start.current?.pointer !== event.pointerId) return;
-        if (start.current.shelves === shelves && target) {
-          move(index, target.line > index ? target.line - 1 : target.line);
-        }
-        cancel();
-      },
-      onPointerCancel: cancel,
-      onLostPointerCapture: cancel,
-    };
-  }
-  return {
-    active: target?.from,
-    line: target?.line,
-    handle,
-  };
 }

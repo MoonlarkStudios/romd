@@ -16,6 +16,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconDots,
+  IconGripVertical,
   IconLayersLinked,
   IconPlus,
   IconStack2,
@@ -134,7 +135,7 @@ function ReviewRemoval({
         )}
         {!!lost.length && (
           <Checkbox
-            label={lost.length === 1 ? 'Keep the shelf' : 'Keep all ' + lost.length + ' shelves'}
+            label={lost.length === 1 ? 'Keep the shelf' : `Keep all ${lost.length} shelves`}
             checked={keep}
             onChange={(e) => setKeep(e.currentTarget.checked)}
             description="A shelf only shows games this audience can still access."
@@ -196,7 +197,7 @@ export function CollectionRow({
           'added directly',
         ]
       : []),
-    ...sourcePaths(form, id, bundle?.id).map((b) => 'in ' + b),
+    ...sourcePaths(form, id, bundle?.id).map((b) => `in ${b}`),
   ];
   const active = !skipped || remaining.length > 0;
   const kind = item?.isSystem ? 'System' : collectionBehaviorLabel(item?.behavior);
@@ -248,9 +249,7 @@ export function CollectionRow({
         (bundle
           ? `Skip this collection from ${bundle.name} in ${library.name} only. `
           : `Remove this direct link from ${library.name}. `) +
-        (remaining.length
-          ? 'Still ' + remaining.join(' · ') + '.'
-          : 'Other libraries stay unchanged.'),
+        (remaining.length ? `Still ${remaining.join(' · ')}.` : 'Other libraries stay unchanged.'),
       next,
     });
   };
@@ -259,25 +258,28 @@ export function CollectionRow({
     <div
       className={`${classes.row} ${classes.member}`}
       data-dragging={
-        (placement?.dragging?.kind === 'collection' && placement.dragging.id === id) || undefined
+        (placement?.transfer.dragging?.kind === 'collection' &&
+          placement.transfer.dragging.id === id) ||
+        undefined
       }
     >
       {(review || bundle) && (
         <article
           className={classes.content}
           aria-label={name}
-          draggable={draggable}
-          onDragStart={
-            draggable
-              ? (e) =>
-                  placement.start(e, {
-                    kind: 'collection',
-                    id,
-                  })
-              : undefined
-          }
-          onDragEnd={placement?.end}
+          {...placement?.transfer.source(
+            {
+              kind: 'collection',
+              id,
+            },
+            draggable,
+          )}
         >
+          <IconGripVertical
+            className={classes.grip}
+            size={16}
+            aria-hidden
+          />
           <SourceArt
             covers={
               item?.coverUrl
@@ -392,8 +394,8 @@ export function CollectionRow({
             <ActionIcon
               variant="subtle"
               color="gray"
-              aria-label={`Options for ${name}${bundle ? ' in ' + bundle.name : ''}`}
-              id={bundle ? undefined : 'linked-source-' + id}
+              aria-label={`Options for ${name}${bundle ? ` in ${bundle.name}` : ''}`}
+              id={bundle ? undefined : `linked-source-${id}`}
             >
               <IconDots size={18} />
             </ActionIcon>
@@ -444,27 +446,29 @@ function BundleRow({
       <div
         className={classes.row}
         data-dragging={
-          (placement?.dragging?.kind === 'bundle' && placement.dragging.id === bundle.id) ||
+          (placement?.transfer.dragging?.kind === 'bundle' &&
+            placement.transfer.dragging.id === bundle.id) ||
           undefined
         }
       >
         <UnstyledButton
-          className={classes.content + ' ' + classes.expand}
-          draggable={plan?.allowed ?? false}
-          onDragStart={
-            placement && plan?.allowed
-              ? (e) =>
-                  placement.start(e, {
-                    kind: 'bundle',
-                    id: bundle.id,
-                    ids: plan.missing,
-                  })
-              : undefined
-          }
-          onDragEnd={placement?.end}
+          className={`${classes.content} ${classes.expand}`}
+          {...placement?.transfer.source(
+            {
+              kind: 'bundle',
+              id: bundle.id,
+              ids: plan?.missing ?? [],
+            },
+            !!plan?.allowed,
+          )}
           aria-expanded={open}
           onClick={() => toggle(!open)}
         >
+          <IconGripVertical
+            className={classes.grip}
+            size={16}
+            aria-hidden
+          />
           <SourceArt
             bundle
             covers={covers}
@@ -631,7 +635,7 @@ export function SourceCards(props: Props) {
                   variant="subtle"
                   color="gray"
                   size="compact-sm"
-                  aria-label={'Remove ' + name}
+                  aria-label={`Remove ${name}`}
                   onClick={() =>
                     review({
                       name,

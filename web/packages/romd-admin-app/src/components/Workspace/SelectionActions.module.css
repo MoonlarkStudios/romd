@@ -1,0 +1,9 @@
+.add { padding-inline: var(--mantine-spacing-sm); }
+@container inspector-list (max-width: 23rem) {
+  .add { padding-inline: var(--mantine-spacing-xs); }
+  .add [data-position="left"] { display: none; }
+}
+@media (pointer: coarse) {
+  .clear, .add { min-block-size: 2.75rem; }
+  .clear { min-inline-size: 2.75rem; }
+}

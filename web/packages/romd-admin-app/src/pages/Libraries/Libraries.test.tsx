@@ -663,6 +663,40 @@ describe('Library sources and audience limits', () => {
     ).toBeVisible();
   });
 
+  it('ignores drops over shelf controls instead of appending a shelf', async () => {
+    setup(0, linked);
+    const source = await screen.findByRole('article', {
+      name: 'Arcade Essentials',
+    });
+    const dataTransfer = {
+      setData: vi.fn(),
+      getData: () => 'arcade',
+      dropEffect: '',
+    };
+    const target = screen.getByRole('button', {
+      name: 'Add shelf',
+    });
+    fireEvent.dragStart(source, {
+      dataTransfer,
+    });
+    expect(
+      fireEvent.dragOver(target, {
+        dataTransfer,
+      }),
+    ).toBe(true);
+    fireEvent.drop(target, {
+      dataTransfer,
+    });
+    expect(
+      within(
+        screen.getByRole('list', {
+          name: 'Shelf order',
+        }),
+      ).getAllByRole('listitem'),
+    ).toHaveLength(1);
+    expect(updateLibrarySetup).not.toHaveBeenCalled();
+  });
+
   it('inserts at the drop line and moves a previously placed source without losing its star', async () => {
     setup(0, linked);
     const source = await screen.findByRole('article', {

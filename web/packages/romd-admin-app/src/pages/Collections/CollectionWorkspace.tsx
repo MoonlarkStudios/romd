@@ -113,10 +113,6 @@ function CollectionEditor() {
   const count = detail.itemCount ?? detail.items.length;
   const names = placements.data?.filter((p) => p.hasShelf || p.direct || p.bundleNames?.length);
   const audienceNames = names?.map((p) => p.name).join(', ');
-  const shelfNames = names
-    ?.filter((p) => p.hasShelf)
-    .map((p) => p.name)
-    .join(', ');
   return (
     <div className={classes.page}>
       <Button
@@ -366,9 +362,10 @@ function CollectionEditor() {
       {tab === 'games' && (
         <CollectionGames
           collection={detail}
+          refreshing={collection.fetchStatus !== 'idle'}
+          stale={collection.isRefetchError}
           canEdit={canEdit}
           canReview={permissions.canManageUsers && !detail.isSystem}
-          shelves={shelfNames}
         />
       )}
       {tab === 'audiences' && <CollectionAudiences collectionId={collectionId} />}

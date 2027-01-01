@@ -69,7 +69,9 @@ filters intact. Use **Refresh games** if the results change again.
   then inspect the last game and choose **Through this game**.
 - **Select games 49–96** adds just that page. **Select all 222 matches**
   uses the entire filtered result in the current sort order. Confirm
-  before replacing earlier picks. There is one private Live selection
+  before replacing earlier picks. When one game matches, **Add 1 match**
+  keeps earlier picks. **Replace with 1 match** keeps just that game
+  after confirmation. There is one private Live selection
   across your libraries. Catalog has a separate selection.
 - **Review selection** shows the original order, with new picks appended
   once. Unchecking a game moves it to **Excluded**. **Restore** puts it
@@ -265,7 +267,8 @@ it in **Shelves**. Dragging it again moves the existing shelf.
 **Add shelf** also lets you display a collection using games that the
 audience can already access. Adding a shelf alone grants no access.
 
-Drag a numbered handle to reorder. You can also select the handle to enter
+Drag a numbered handle to the line where the shelf should land. Press
+Escape or release outside the list to cancel. Select the handle to enter
 a position, or focus it and use the arrow keys, Home or End. Select a star
 to feature a shelf on Home. Home shows the first five starred shelves
 with visible games, in shelf order. Choose **Remove shelf only** in the

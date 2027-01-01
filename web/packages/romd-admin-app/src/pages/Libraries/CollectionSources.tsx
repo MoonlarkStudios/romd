@@ -13,7 +13,7 @@ import { useDraftGuard } from '../../components/Administration/DraftGuard';
 import { useCollections } from '../../hooks/api/useCollectionManagement';
 import { BundlePicker } from './BundlePicker';
 import classes from './BundlePicker.module.css';
-import { InlineShelves } from './InlineShelves';
+import { InlineShelves, shelfFilter } from './InlineShelves';
 import workspace from './Libraries.module.css';
 import type { LibraryFormState } from './libraryForm';
 import { SourceCards } from './SourceCards';
@@ -86,18 +86,25 @@ export function CollectionSources({
   }, [
     disabled,
   ]);
-  const placement = useShelfPlacement(form, byId, disabled || !query.data, savePlacement, () => {
-    if (!params.has('placements')) return;
-    const next = new URLSearchParams(params);
-    next.delete('placements');
-    guard.navigateWithinEditor(() =>
-      setParams(next, {
-        state,
-        replace: true,
-        preventScrollReset: true,
-      }),
-    );
-  });
+  const placement = useShelfPlacement(
+    form,
+    byId,
+    disabled || !query.data,
+    savePlacement,
+    () => {
+      if (!params.has('placements')) return;
+      const next = new URLSearchParams(params);
+      next.delete('placements');
+      guard.navigateWithinEditor(() =>
+        setParams(next, {
+          state,
+          replace: true,
+          preventScrollReset: true,
+        }),
+      );
+    },
+    shelfFilter(params) !== 'all',
+  );
   const count =
     form.bundles.length +
     form.sourceCollectionIds.length +
@@ -238,7 +245,7 @@ export function CollectionSources({
             },
           ].map(({ tab, label, description, icon: Icon }) => (
             <UnstyledButton
-              className={classes.link + ' ' + classes.row}
+              className={`${classes.link} ${classes.row}`}
               key={tab}
               onClick={() => onTab(tab)}
             >

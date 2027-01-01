@@ -13,9 +13,9 @@ import {
   Title,
   Tooltip,
 } from '@mantine/core';
-import { Dropzone } from '@mantine/dropzone';
-import { IconArchive, IconFiles, IconFolderPlus, IconUpload, IconX } from '@tabler/icons-react';
+import { IconArchive, IconUpload, IconX } from '@tabler/icons-react';
 import { useRef } from 'react';
+import { FileDrop } from '../../components/FileDrop/FileDrop';
 import workspace from '../../components/Workspace/Workspace.module.css';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
@@ -33,7 +33,6 @@ const fileKinds: Record<FileKind, string> = {
 };
 
 export function StagePanel(props: ReturnType<typeof useImportSession>) {
-  const openFiles = useRef<(() => void) | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const platforms = usePlatforms();
   const { origin, selectedSystem } = props;
@@ -65,56 +64,16 @@ export function StagePanel(props: ReturnType<typeof useImportSession>) {
           </Text>
         )}
         {!locked && (
-          <Dropzone
+          <FileDrop
+            testId="import-dropzone"
+            icon={IconArchive}
+            label="Files to import"
+            title={
+              staged.length ? 'Drop more files here' : 'Drop ROMs, archives, or DAT catalogs here'
+            }
             onDrop={props.addFiles}
-            openRef={openFiles}
-            activateOnClick={false}
-            activateOnKeyboard={false}
-            enablePointerEvents
-            data-testid="import-dropzone"
-          >
-            <Stack
-              align="center"
-              justify="center"
-              gap="sm"
-              py="sm"
-            >
-              {staged.length === 0 && (
-                <IconArchive
-                  size={28}
-                  stroke={1.5}
-                  color="var(--mantine-primary-color-filled)"
-                  aria-hidden
-                />
-              )}
-              <Text ta="center">
-                {staged.length
-                  ? 'Drop more files here'
-                  : 'Drop ROMs, archives, or DAT catalogs here'}
-              </Text>
-              <Group
-                gap="xs"
-                justify="center"
-              >
-                <Button
-                  {...workspaceActionProps}
-                  variant="default"
-                  leftSection={<IconFiles size={16} />}
-                  onClick={() => openFiles.current?.()}
-                >
-                  Browse files
-                </Button>
-                <Button
-                  {...workspaceActionProps}
-                  variant="default"
-                  leftSection={<IconFolderPlus size={16} />}
-                  onClick={() => folderInputRef.current?.click()}
-                >
-                  Browse folder
-                </Button>
-              </Group>
-            </Stack>
-          </Dropzone>
+            onBrowseFolder={() => folderInputRef.current?.click()}
+          />
         )}
         <input
           ref={folderInputRef}

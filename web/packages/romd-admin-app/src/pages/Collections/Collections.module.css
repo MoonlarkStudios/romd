@@ -24,13 +24,20 @@
 .tabsList { composes: tabsList from "../../components/Workspace/Workspace.module.css"; }
 .tab { composes: tab from "../../components/Workspace/Workspace.module.css"; }
 .sectionHeading { composes: sectionHeading from "../../components/Workspace/Workspace.module.css"; }
-.gameSearch { flex: 1 1 16rem; }
-.memberFilter { flex: 0 1 10rem; }
+.gameFilters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--mantine-spacing-xs); }
+.gameFilters > :only-child { grid-column: 1 / -1; }
+.pageTop { composes: pageTop from "../Libraries/LibraryBrowser.module.css"; }
+.gameToolbar { composes: toolbar from "../Libraries/LibraryBrowser.module.css"; }
+.range { composes: range from "../Libraries/LibraryBrowser.module.css"; }
+.gameToolbar + .list { margin-top: calc(-1 * var(--mantine-spacing-sm)); border-top: 0; }
 .member, .usageRow { padding-block: var(--mantine-spacing-sm); border-bottom: 1px solid var(--mantine-color-default-border); }
 .member { display: flex; align-items: center; gap: var(--mantine-spacing-sm); }
 .rank { min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
 .memberName { min-width: 0; overflow-wrap: anywhere; flex: 1; }
 .memberActions { flex-shrink: 0; }
+.member[data-order-row] { scroll-margin-block-start: calc(var(--app-shell-header-offset, 60px) + 5rem); }
+.memberName .gameName { color: inherit; text-decoration: none; }
+.memberName .gameName:is(:hover, :focus-visible) { color: var(--mantine-primary-color-light-color); text-decoration: underline; text-underline-offset: 0.18em; }
 .usageBody { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto; align-items: center; gap: var(--mantine-spacing-sm); }
 .usageRow { display: grid; gap: var(--mantine-spacing-sm); }
 @media (max-width: 900px) {
@@ -38,9 +45,16 @@
 }
 @media (max-width: 650px) {
   .member { flex-wrap: wrap; gap: var(--mantine-spacing-xs); }
-  .memberName { flex-basis: 55%; }
+  .member:not([data-order-row]) .memberName { flex-basis: 55%; }
+  .member[data-order-row] { flex-wrap: nowrap; }
   .memberActions { margin-left: auto; }
   .rank { min-width: 2em; }
-  .memberFilter { flex-grow: 1; }
+  .gameFilters { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
   .usageBody > :first-child, .usageBody > :last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 28em) {
+  .member[data-order-row] .memberActions { flex-direction: column; }
+}
+@media (max-width: 22em) {
+  .gameFilters { grid-template-columns: minmax(0, 1fr); }
 }

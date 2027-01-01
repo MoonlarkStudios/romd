@@ -45,7 +45,7 @@ function show() {
   );
 }
 
-/** Mantine's FileInput renders a button; the hidden input beside it receives the files. */
+/** The upload zone’s hidden input receives files from the native picker. */
 function fileInput() {
   const input = document.querySelector<HTMLInputElement>('input[type="file"]');
   if (!input) throw new Error('Missing file input');

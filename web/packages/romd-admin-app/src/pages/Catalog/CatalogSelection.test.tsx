@@ -173,6 +173,11 @@ it('keeps loaded selections fixed when another page arrives and clears only afte
   fireEvent.click(screen.getByText('Load More'));
   expect(await screen.findByLabelText('Select Coast Drive')).not.toBeChecked();
   expect(actions().getByText('2 selected')).toBeVisible();
+  expect(actions().getByLabelText('Clear selection')).toAppearBefore(
+    actions().getByRole('button', {
+      name: 'Add to…',
+    }),
+  );
   fireEvent.click(actions().getByText('Add to…'));
   expect(review).toHaveBeenLastCalledWith(
     expect.objectContaining({
