@@ -7,7 +7,7 @@ import {
   IconListCheck,
   IconPlus,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { useDraftGuard } from '../../components/Administration/DraftGuard';
 import { useCollections } from '../../hooks/api/useCollectionManagement';
@@ -17,6 +17,7 @@ import { InlineShelves } from './InlineShelves';
 import workspace from './Libraries.module.css';
 import type { LibraryFormState } from './libraryForm';
 import { SourceCards } from './SourceCards';
+import { useShelfPlacement } from './shelfPlacement';
 
 function limitsSummary(form: LibraryFormState) {
   return [
@@ -65,6 +66,38 @@ export function CollectionSources({
       c,
     ]),
   );
+  // The fieldset is disabled during autosave. Keep keyboard users on the
+  // same action after adding or starring a shelf unless they moved focus.
+  const restoreFocus = useRef<HTMLButtonElement | null>(null);
+  function savePlacement(next: LibraryFormState) {
+    const active = document.activeElement;
+    restoreFocus.current =
+      active instanceof HTMLButtonElement && active.matches('[data-shelf-action]') ? active : null;
+    onChange(next);
+  }
+  useEffect(() => {
+    if (disabled) return;
+    const button = restoreFocus.current;
+    restoreFocus.current = null;
+    if (button?.isConnected && document.activeElement === document.body)
+      button.focus({
+        preventScroll: true,
+      });
+  }, [
+    disabled,
+  ]);
+  const placement = useShelfPlacement(form, byId, disabled || !query.data, savePlacement, () => {
+    if (!params.has('placements')) return;
+    const next = new URLSearchParams(params);
+    next.delete('placements');
+    guard.navigateWithinEditor(() =>
+      setParams(next, {
+        state,
+        replace: true,
+        preventScrollReset: true,
+      }),
+    );
+  });
   const count =
     form.bundles.length +
     form.sourceCollectionIds.length +
@@ -147,6 +180,7 @@ export function CollectionSources({
             />
           ) : count ? (
             <SourceCards
+              placement={placement}
               byId={byId}
               library={library}
               form={form}
@@ -177,12 +211,13 @@ export function CollectionSources({
           )}
         </Stack>
         <InlineShelves
+          placement={placement}
           libraryId={library.id}
           form={form}
           byId={byId}
           eligible={eligible}
           disabled={disabled || !query.data}
-          onChange={onChange}
+          onChange={savePlacement}
         />
         <div className={`${classes.list} ${classes.preferences}`}>
           {[

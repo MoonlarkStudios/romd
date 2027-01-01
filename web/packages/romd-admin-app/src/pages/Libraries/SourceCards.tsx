@@ -5,7 +5,6 @@ import {
   Group,
   Menu,
   Modal,
-  NativeSelect,
   Stack,
   Text,
   UnstyledButton,
@@ -13,13 +12,13 @@ import {
 import type { CollectionSummary, Library, LibraryBundle } from '@romd/admin-api-client';
 import {
   IconBooks,
+  IconCheck,
   IconChevronDown,
   IconChevronRight,
-  IconDeviceGamepad2,
   IconDots,
   IconLayersLinked,
+  IconPlus,
   IconStack2,
-  IconStarFilled,
 } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -27,6 +26,7 @@ import { collectionBehaviorLabel } from '../Collections/collectionBehavior';
 import classes from './BundlePicker.module.css';
 import { draftDelta, useDraftPreview } from './LibraryGames';
 import { type LibraryFormState, toConfiguration } from './libraryForm';
+import { maxShelves, newShelf, type ShelfPlacement } from './shelfPlacement';
 
 export function sourcePaths(form: LibraryFormState, id: string, except?: string) {
   return form.bundles
@@ -49,6 +49,7 @@ export function SourceArt({ bundle, covers }: { bundle?: boolean; covers: string
         covers.slice(0, 3).map((url) => (
           <img
             key={url}
+            draggable={false}
             src={url}
             alt=""
             loading="lazy"
@@ -70,6 +71,8 @@ type Edit = {
   next: LibraryFormState;
 };
 type Props = {
+  placement?: ShelfPlacement;
+  existing?: Set<string>;
   library: Library;
   byId: Map<string, CollectionSummary>;
   form: LibraryFormState;
@@ -166,6 +169,8 @@ export function CollectionRow({
   eligible,
   onChange,
   review,
+  placement,
+  existing,
   id,
   bundle,
 }: Props & {
@@ -175,8 +180,15 @@ export function CollectionRow({
 }) {
   const item = byId.get(id);
   const name = item?.name ?? 'Unavailable collection';
-  const shelf = form.shelves.find((s) => s.collectionId === id);
-  const display = shelf?.isFeatured ? 'featured' : shelf ? 'shelf' : 'games';
+  const shelf = !placement && form.shelves.find((s) => s.collectionId === id);
+  const position = placement?.positions.get(id);
+  const full = position === undefined && form.shelves.length >= maxShelves;
+  const draggable =
+    !!placement &&
+    !!item &&
+    !placement.disabled &&
+    !full &&
+    !bundle?.skippedCollectionIds?.includes(id);
   const skipped = bundle?.skippedCollectionIds?.includes(id);
   const remaining = [
     ...(bundle && form.sourceCollectionIds.includes(id)
@@ -189,37 +201,20 @@ export function CollectionRow({
   const active = !skipped || remaining.length > 0;
   const kind = item?.isSystem ? 'System' : collectionBehaviorLabel(item?.behavior);
   const total = (item?.itemCount ?? 0).toLocaleString();
-  const detail = [
-    skipped ? 'Skipped here' : kind,
-    active &&
-      item &&
-      (eligible?.[id] != null
-        ? `${eligible[id].toLocaleString()} of ${total} eligible`
-        : `${total} ${item.itemCount === 1 ? 'game' : 'games'}`),
-    remaining.length > 0 && (skipped ? 'Still ' : 'Also ') + remaining.join(' · '),
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const updateDisplay = (value: string) => {
-    const placement = {
-      collectionId: id,
-      isFeatured: value === 'featured',
-      confirmSmart: item?.behavior === 'Smart',
-    };
-    const shelves =
-      value === 'games'
-        ? form.shelves.filter((s) => s !== shelf)
-        : shelf
-          ? form.shelves.map((s) => (s === shelf ? placement : s))
-          : [
-              ...form.shelves,
-              placement,
-            ];
-    onChange({
-      ...form,
-      shelves,
-    });
-  };
+  const detail = (compact = false) =>
+    [
+      skipped ? 'Skipped here' : kind,
+      active &&
+        item &&
+        (eligible?.[id] != null
+          ? compact
+            ? `${eligible[id].toLocaleString()} / ${total}`
+            : `${eligible[id].toLocaleString()} of ${total} eligible`
+          : `${total} ${item.itemCount === 1 ? 'game' : 'games'}`),
+      remaining.length > 0 && (skipped ? 'Still ' : 'Also ') + remaining.join(' · '),
+    ]
+      .filter(Boolean)
+      .join(' · ');
   const remove = () => {
     const next = bundle
       ? {
@@ -259,20 +254,20 @@ export function CollectionRow({
       next,
     });
   };
-  const Action =
-    display === 'games' ? IconDeviceGamepad2 : display === 'shelf' ? IconBooks : IconStarFilled;
+  const context = bundle ? ` via ${bundle.name}` : '';
   return (
-    <div className={classes.row + ' ' + classes.member}>
-      {!review && !bundle ? (
-        <Text
-          size="xs"
-          c="dimmed"
-          className={classes.description}
+    <div
+      className={`${classes.row} ${classes.member}`}
+      data-dragging={placement?.dragging === id || undefined}
+    >
+      {(review || bundle) && (
+        <article
+          className={classes.content}
+          aria-label={name}
+          draggable={draggable}
+          onDragStart={draggable ? (e) => placement.start(e, id) : undefined}
+          onDragEnd={placement?.end}
         >
-          Display in {library.name}
-        </Text>
-      ) : (
-        <div className={classes.content}>
           <SourceArt
             covers={
               item?.coverUrl
@@ -293,44 +288,74 @@ export function CollectionRow({
               size="xs"
               c="dimmed"
             >
-              {detail}
+              <span className={classes.fullDetail}>{detail()}</span>
+              {placement && (
+                <span
+                  aria-hidden
+                  className={classes.shortDetail}
+                >
+                  {detail(true)}
+                </span>
+              )}
             </Text>
           </div>
-        </div>
+        </article>
       )}
-      {active && (
-        <NativeSelect
-          className={classes.display}
-          classNames={{
-            input: classes.displayInput,
-          }}
-          data-display={display}
-          size="sm"
-          aria-label={`${name} display in ${library.name}${bundle ? ' via ' + bundle.name : ''}`}
-          value={display}
-          onChange={(event) => updateDisplay(event.currentTarget.value)}
-          leftSection={
-            <Action
-              size={16}
-              className={display === 'featured' ? classes.icon : undefined}
-            />
+      {active && placement && !skipped && item && (
+        <Button
+          data-shelf-action
+          className={classes.place}
+          size="compact-sm"
+          variant="subtle"
+          color={position === undefined ? undefined : 'gray'}
+          disabled={placement.disabled || full}
+          leftSection={position === undefined ? <IconPlus size={15} /> : <IconCheck size={15} />}
+          aria-label={
+            position === undefined
+              ? `Add ${name} as a shelf${context}`
+              : `Show ${name} at shelf ${position + 1}${context}`
           }
-          data={[
-            {
-              label: 'Games only',
-              value: 'games',
-            },
-            {
-              label: 'Browsable shelf',
-              value: 'shelf',
-            },
-            {
-              label: 'Featured on Home',
-              value: 'featured',
-            },
-          ]}
-        />
+          onClick={() =>
+            position === undefined
+              ? placement.add([
+                  id,
+                ])
+              : placement.show(id, true)
+          }
+        >
+          {position === undefined ? 'Shelf' : `Shelf ${position + 1}`}
+        </Button>
       )}
+      {!placement &&
+        active &&
+        item &&
+        (existing?.has(id) ? (
+          <Text
+            size="xs"
+            c="dimmed"
+          >
+            Already on Shelves
+          </Text>
+        ) : (
+          <Checkbox
+            className={classes.also}
+            aria-label={`Also add ${name} as a shelf${context}`}
+            label="Also add as a shelf"
+            description={item.behavior === 'Smart' ? 'Updates automatically' : undefined}
+            checked={!!shelf}
+            onChange={() =>
+              onChange({
+                ...form,
+                shelves: shelf
+                  ? form.shelves.filter((s) => s !== shelf)
+                  : [
+                      ...form.shelves,
+                      newShelf(item),
+                    ],
+              })
+            }
+          />
+        ))}
       {skipped && (
         <Button
           size="compact-sm"
@@ -394,11 +419,12 @@ function BundleRow({
   review: (edit: Edit) => void;
 }) {
   const [open, toggle] = useState(false);
-  const { form, onChange, byId } = props;
+  const { form, onChange, byId, placement } = props;
   const covers = [
     ...new Set(bundle.collectionIds.flatMap((id) => byId.get(id)?.coverUrl ?? [])),
   ].slice(0, 3);
   const active = bundle.collectionIds.filter((id) => !bundle.skippedCollectionIds?.includes(id));
+  const missing = active.filter((id) => !placement?.positions.has(id));
   const next = {
     ...form,
     bundles: form.bundles.filter((b) => b.id !== bundle.id),
@@ -457,6 +483,20 @@ function BundleRow({
             >
               Edit shared bundle
             </Menu.Item>
+            {placement && (
+              <Menu.Item
+                leftSection={<IconBooks size={16} />}
+                disabled={
+                  placement.disabled ||
+                  !missing.length ||
+                  form.shelves.length + missing.length > maxShelves ||
+                  missing.some((id) => !byId.has(id))
+                }
+                onClick={() => placement.add(missing)}
+              >
+                {missing.length ? 'Add all as shelves' : 'All on Shelves'}
+              </Menu.Item>
+            )}
             <Menu.Item
               onClick={() =>
                 onChange({

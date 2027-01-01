@@ -30,7 +30,14 @@ import {
   IconStarFilled,
   IconUnlink,
 } from '@tabler/icons-react';
-import { type ComponentProps, type RefObject, useEffect, useRef, useState } from 'react';
+import {
+  type ComponentProps,
+  type DragEvent,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { useDraft, useDraftGuard } from '../../components/Administration/DraftGuard';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
@@ -39,10 +46,10 @@ import classes from './InlineShelves.module.css';
 import workspace from './Libraries.module.css';
 import type { LibraryFormState } from './libraryForm';
 import { previewPath } from './libraryNavigation';
+import { maxShelves, newShelf, type ShelfPlacement } from './shelfPlacement';
 
 type Shelf = LibraryAttachmentRequest;
 type Sources = Map<string, CollectionSummary>;
-const maxShelves = 500;
 const filters = [
   {
     value: 'all',
@@ -132,8 +139,9 @@ function AddShelves({
     ]),
   ];
   const available = maxShelves - shelves.length;
-  const dynamic = selected.filter((id) => byId.get(id)?.behavior === 'Smart');
-  const invalid = selected.some((id) => !byId.has(id) || current.has(id));
+  const chosen = selected.flatMap((id) => byId.get(id) ?? []);
+  const dynamic = chosen.filter((item) => item.behavior === 'Smart');
+  const invalid = chosen.length !== selected.length || selected.some((id) => current.has(id));
   return (
     <Modal
       opened
@@ -175,7 +183,7 @@ function AddShelves({
             c="dimmed"
           >
             Dynamic shelves update this draft automatically.{' '}
-            {dynamic.map((id) => byId.get(id)?.name).join(' · ')}
+            {dynamic.map((item) => item.name).join(' · ')}
           </Text>
         )}
         {invalid && <Text role="alert">The available shelves changed. Check your selection.</Text>}
@@ -192,15 +200,7 @@ function AddShelves({
             onClick={() => {
               save([
                 ...shelves,
-                ...selected.map((collectionId) => ({
-                  collectionId,
-                  isFeatured: false,
-                  ...(byId.get(collectionId)?.behavior === 'Smart'
-                    ? {
-                        confirmSmart: true,
-                      }
-                    : {}),
-                })),
+                ...chosen.map(newShelf),
               ]);
               close();
             }}
@@ -296,6 +296,7 @@ function MoveShelf({
 }
 
 interface Props {
+  placement?: ShelfPlacement;
   libraryId: string;
   form: LibraryFormState;
   byId: Sources;
@@ -304,7 +305,15 @@ interface Props {
   onChange: (next: LibraryFormState) => void;
 }
 
-export function InlineShelves({ libraryId, form, byId, eligible, disabled, onChange }: Props) {
+export function InlineShelves({
+  placement,
+  libraryId,
+  form,
+  byId,
+  eligible,
+  disabled,
+  onChange,
+}: Props) {
   const [params, setParams] = useSearchParams();
   const { pathname, search, state } = useLocation();
   const guard = useDraftGuard();
@@ -339,6 +348,12 @@ export function InlineShelves({ libraryId, form, byId, eligible, disabled, onCha
   const filter = filters.find((f) => f.value === params.get('placements'))?.value ?? 'all';
   const attached = new Set(shelves.map((shelf) => shelf.collectionId));
   const filtered = filter !== 'all';
+  const canAppend =
+    !filtered &&
+    shelves.length < maxShelves &&
+    [
+      ...sources,
+    ].some((id) => byId.has(id) && !attached.has(id));
   // Eligible counts include missing games when allowed, but Home only shows owned games.
   const needsStats =
     filtered ||
@@ -380,6 +395,38 @@ export function InlineShelves({ libraryId, form, byId, eligible, disabled, onCha
     index: number;
   } | null>(null);
   const list = useRef<HTMLOListElement>(null);
+  const target = placement?.target;
+  const handled = useRef<typeof target>(undefined);
+  useEffect(() => {
+    if (!target || target === handled.current || disabled || filtered) return;
+    handled.current = target;
+    const element = document.getElementById(`shelf-star-${target.id}`);
+    const row = element?.closest('li');
+    if (!row || !element || !list.current) return;
+    if (target.reveal) {
+      element.focus({
+        preventScroll: true,
+      });
+      row.scrollIntoView?.({
+        block: 'center',
+      });
+    } else {
+      // Keep the page (and the source row on a phone) steady for repeated additions.
+      const bounds = row.getBoundingClientRect();
+      const viewport = list.current.getBoundingClientRect();
+      if (bounds.bottom > viewport.bottom)
+        list.current.scrollTop += bounds.bottom - viewport.bottom;
+      else if (bounds.top < viewport.top) list.current.scrollTop += bounds.top - viewport.top;
+    }
+    announce(
+      `${byId.get(target.id)?.name ?? 'Collection'} at shelf ${Number(row.dataset.index) + 1}`,
+    );
+  }, [
+    target,
+    disabled,
+    filtered,
+    byId,
+  ]);
   useEffect(() => {
     if (disabled || !focusAfterMove.current) return;
     const { id, index } = focusAfterMove.current;
@@ -422,6 +469,27 @@ export function InlineShelves({ libraryId, form, byId, eligible, disabled, onCha
   }
   const drag = useShelfDrag(list, shelves, move, disabled || !reorderable);
 
+  const [sourceLine, setSourceLine] = useState<number>();
+  const accepting = !!placement?.dragging && !filtered && !disabled;
+  const line = accepting ? sourceLine : drag.line;
+  useEffect(() => {
+    if (!accepting) setSourceLine(undefined);
+  }, [
+    accepting,
+  ]);
+
+  function dropLine(event: DragEvent) {
+    const element = list.current;
+    if (!element || !shelves.length) return 0;
+    const rect = element.getBoundingClientRect();
+    if (event.clientY < rect.top) return 0;
+    if (event.clientY > rect.bottom) return shelves.length;
+    const row = (event.target as Element).closest('li');
+    if (!row || row.parentElement !== element) return shelves.length;
+    const bounds = row.getBoundingClientRect();
+    return Number(row.dataset.index) + Number(event.clientY >= bounds.top + bounds.height / 2);
+  }
+
   function setFilter(value: string) {
     const next = new URLSearchParams(params);
     if (value === 'all') next.delete('placements');
@@ -442,6 +510,26 @@ export function InlineShelves({ libraryId, form, byId, eligible, disabled, onCha
       id="library-shelves"
       tabIndex={-1}
       aria-labelledby="shelves-title"
+      data-accepts={accepting || undefined}
+      onDragOver={(event) => {
+        if (!accepting || !placement?.dragging) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = attached.has(placement.dragging) ? 'move' : 'copy';
+        setSourceLine(dropLine(event));
+      }}
+      onDragLeave={(event) => {
+        if (
+          !(event.relatedTarget instanceof Node) ||
+          !event.currentTarget.contains(event.relatedTarget)
+        )
+          setSourceLine(undefined);
+      }}
+      onDrop={(event) => {
+        setSourceLine(undefined);
+        if (!accepting) return;
+        event.preventDefault();
+        placement?.drop(event, dropLine(event));
+      }}
     >
       <Group
         justify="space-between"
@@ -512,7 +600,9 @@ export function InlineShelves({ libraryId, form, byId, eligible, disabled, onCha
             size="sm"
             c="dimmed"
           >
-            Choose Browsable shelf or Featured on Home to show a collection here.
+            {canAppend
+              ? 'Drag a collection here or choose + Shelf.'
+              : 'Choose Add shelf to display games this audience can access.'}
           </Text>
         </div>
       ) : filtered && !current ? (
@@ -557,9 +647,9 @@ export function InlineShelves({ libraryId, form, byId, eligible, disabled, onCha
                   data-index={index}
                   data-dragging={drag.active === index || undefined}
                   data-drop={
-                    drag.line === index
+                    line === index
                       ? 'before'
-                      : drag.line === rows.length && index === rows.length - 1
+                      : line === rows.length && index === rows.length - 1
                         ? 'after'
                         : undefined
                   }
@@ -652,6 +742,8 @@ export function InlineShelves({ libraryId, form, byId, eligible, disabled, onCha
                   </div>
                   <Tooltip label={isFeatured ? 'Remove from Home' : 'Feature on Home'}>
                     <ActionIcon
+                      id={`shelf-star-${id}`}
+                      data-shelf-action
                       aria-label={starLabel}
                       aria-pressed={isFeatured}
                       disabled={disabled}
@@ -731,11 +823,20 @@ export function InlineShelves({ libraryId, form, byId, eligible, disabled, onCha
               );
             })}
           </ol>
+          {canAppend && (
+            <div
+              className={classes.drop}
+              aria-hidden="true"
+            >
+              <IconBooks size={17} /> Drag a collection here
+            </div>
+          )}
           <Text
             size="xs"
             c="dimmed"
             className={classes.hint}
           >
+            {shelves.length === maxShelves && 'Shelf limit reached. '}
             {reorderable && 'Drag to reorder. '}Home shows the first 5 starred shelves with games.
           </Text>
         </>

@@ -89,9 +89,9 @@ For a narrower audience, try building a library of SNES games.
 3. Open **Libraries → New library**, name it **Living room** and choose
    **Create draft**. In **Edit library**, choose **Add collections…**.
    Find and check your SNES collection.
-4. Pick **Games only** to include the games, **Browsable shelf** to let
-   people browse the collection or **Featured on Home** to promote it too.
-   Check the predicted game count and choose **Add 1 to draft**.
+4. Check the predicted game count and choose **Add 1 to draft**.
+   To let people browse the SNES collection, drag it to **Shelves** or
+   choose **+ Shelf**. Select its star to feature it on Home.
 5. Open **Audience limits**. New libraries start with tracked games only.
    Set the maximum age and decide how to handle unrated games. **Flag for
    review** keeps them hidden. Choose the **owned games in draft**

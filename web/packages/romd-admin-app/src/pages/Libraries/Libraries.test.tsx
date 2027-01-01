@@ -523,7 +523,7 @@ describe('Library sources and audience limits', () => {
     );
   }
 
-  it('opens directly on display choices after Use in library, without applying the selection', async () => {
+  it('opens directly on shelf choices after Use in library, without applying the selection', async () => {
     const router = setup();
     await act(async () => {
       await router.navigate('/libraries/kids?tab=sources&addCollection=coop');
@@ -539,10 +539,10 @@ describe('Library sources and audience limits', () => {
       }),
     ).toBeChecked();
     expect(
-      picker.getByRole('combobox', {
-        name: 'Couch Co-op display in Kids',
+      picker.getByRole('checkbox', {
+        name: 'Also add Couch Co-op as a shelf',
       }),
-    ).toHaveValue('games');
+    ).not.toBeChecked();
     expect(
       picker.getByRole('button', {
         name: 'Show all',
@@ -556,6 +556,266 @@ describe('Library sources and audience limits', () => {
     );
     await waitFor(() => expect(router.state.location.search).toBe('?tab=sources'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('keeps an existing starred shelf when adding a second path to its games', async () => {
+    setup(0, linked);
+    const picker = await openPicker();
+    await userEvent.click(
+      await picker.findByRole('checkbox', {
+        name: 'Couch Co-op',
+      }),
+    );
+    expect(picker.getByText('Already on Shelves')).toBeVisible();
+    expect(
+      picker.queryByRole('checkbox', {
+        name: 'Also add Couch Co-op as a shelf',
+      }),
+    ).toBeNull();
+    await picker.findByText(/distinct games after limits/);
+    await userEvent.click(
+      picker.getByRole('button', {
+        name: 'Add 1 to draft',
+      }),
+    );
+    await screen.findByText('Saved to draft');
+    expect(lastWrite()?.body.shelves).toEqual(linked.shelves);
+    expect(lastWrite()?.body.sourceCollectionIds).toEqual([
+      'arcade',
+      'coop',
+    ]);
+  });
+
+  it('drops only the current editor drag into an empty shelf list and saves once on release', async () => {
+    setup();
+    const source = await screen.findByRole('article', {
+      name: 'Arcade Essentials',
+    });
+    const target = screen.getByRole('region', {
+      name: 'Shelves',
+    });
+    const dataTransfer = {
+      setData: vi.fn(),
+      getData: () => 'arcade',
+      effectAllowed: '',
+      dropEffect: '',
+    };
+    fireEvent.drop(target, {
+      dataTransfer,
+    });
+    fireEvent.dragStart(source, {
+      dataTransfer,
+    });
+    fireEvent.dragOver(target, {
+      dataTransfer,
+    });
+    expect(dataTransfer.dropEffect).toBe('copy');
+    expect(target).toHaveAttribute('data-accepts');
+    fireEvent.dragEnd(source, {
+      dataTransfer,
+    });
+    fireEvent.drop(target, {
+      dataTransfer,
+    });
+    expect(target).not.toHaveAttribute('data-accepts');
+    expect(updateLibrarySetup).not.toHaveBeenCalled();
+    fireEvent.dragStart(source, {
+      dataTransfer,
+    });
+    fireEvent.dragOver(target, {
+      dataTransfer,
+    });
+    expect(updateLibrarySetup).not.toHaveBeenCalled();
+    fireEvent.drop(target, {
+      dataTransfer,
+    });
+    fireEvent.dragEnd(source, {
+      dataTransfer,
+    });
+    await screen.findByText('Saved to draft');
+    expect(updateLibrarySetup).toHaveBeenCalledTimes(1);
+    expect(lastWrite()).toMatchObject({
+      headers: {
+        'If-Match': '"revision-1"',
+      },
+      body: {
+        sourceCollectionIds: [
+          'arcade',
+        ],
+        shelves: [
+          {
+            collectionId: 'arcade',
+            isFeatured: false,
+            confirmSmart: true,
+          },
+        ],
+      },
+    });
+    expect(
+      screen.getByRole('button', {
+        name: 'Show Arcade Essentials at shelf 1',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', {
+        name: 'Feature Arcade Essentials on Home',
+      }),
+    ).toBeVisible();
+  });
+
+  it('inserts at the drop line and moves a previously placed source without losing its star', async () => {
+    setup(0, linked);
+    const source = await screen.findByRole('article', {
+      name: 'Arcade Essentials',
+    });
+    const dataTransfer = {
+      setData: vi.fn(),
+      getData: () => 'arcade',
+      dropEffect: '',
+    };
+    const target = screen.getByRole('list', {
+      name: 'Shelf order',
+    });
+    const first = within(target).getByRole('listitem');
+    fireEvent.dragStart(source, {
+      dataTransfer,
+    });
+    fireEvent.dragOver(first, {
+      dataTransfer,
+    });
+    expect(first).toHaveAttribute('data-drop', 'before');
+    fireEvent.drop(first, {
+      dataTransfer,
+    });
+    await screen.findByText('Saved to draft');
+    expect(lastWrite()?.body.shelves?.map((item) => item.collectionId)).toEqual([
+      'arcade',
+      'coop',
+    ]);
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: /Weekend.*Bundle/,
+      }),
+    );
+    const coop = screen.getByRole('article', {
+      name: 'Couch Co-op',
+    });
+    const move = {
+      ...dataTransfer,
+      getData: () => 'coop',
+    };
+    const top = within(target).getAllByRole('listitem')[0];
+    fireEvent.dragStart(coop, {
+      dataTransfer: move,
+    });
+    fireEvent.dragOver(top, {
+      dataTransfer: move,
+    });
+    expect(move.dropEffect).toBe('move');
+    fireEvent.drop(top, {
+      dataTransfer: move,
+    });
+    await waitFor(() => expect(updateLibrarySetup).toHaveBeenCalledTimes(2));
+    expect(lastWrite()?.body).toMatchObject({
+      bundles: linked.bundles,
+      sourceCollectionIds: linked.sourceCollectionIds,
+      shelves: [
+        ...linked.shelves,
+        {
+          collectionId: 'arcade',
+          isFeatured: false,
+        },
+      ],
+    });
+    expect(replaceLibraryAttachments).not.toHaveBeenCalled();
+  });
+
+  it('adds missing bundle shelves in order, skipping local exclusions and preserving existing placements', async () => {
+    setup(0, {
+      ...linked,
+      bundles: [
+        {
+          ...bundle,
+          collectionIds: [
+            'skip',
+            'arcade',
+            'coop',
+            'racing',
+          ],
+          skippedCollectionIds: [
+            'skip',
+          ],
+        },
+      ],
+    });
+    vi.mocked(listCollections).mockResolvedValue({
+      data: finalPage(
+        [
+          'arcade',
+          'coop',
+          'racing',
+          'skip',
+        ].map((id) => ({
+          id,
+          name: id,
+          behavior: 'Curated',
+        })),
+      ),
+    } as never);
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Options for Weekend',
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole('menuitem', {
+        name: 'Add all as shelves',
+      }),
+    );
+    await screen.findByText('Saved to draft');
+    expect(updateLibrarySetup).toHaveBeenCalledTimes(1);
+    expect(lastWrite()?.body.shelves).toEqual([
+      ...linked.shelves,
+      {
+        collectionId: 'arcade',
+        isFeatured: false,
+      },
+      {
+        collectionId: 'racing',
+        isFeatured: false,
+      },
+    ]);
+    expect(lastWrite()?.body.bundles?.[0].skippedCollectionIds).toEqual([
+      'skip',
+    ]);
+    expect(lastWrite()?.body.sourceCollectionIds).toEqual(linked.sourceCollectionIds);
+  });
+
+  it('reveals a shelf from a filtered list without saving a new placement', async () => {
+    const router = setup(0, {
+      ...linked,
+      shelves: [
+        {
+          collectionId: 'arcade',
+          isFeatured: false,
+        },
+      ],
+    });
+    await act(async () => {
+      await router.navigate('/libraries/kids?tab=sources&placements=empty');
+    });
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Show Arcade Essentials at shelf 1',
+      }),
+    );
+    expect(router.state.location.search).toBe('?tab=sources');
+    expect(
+      await screen.findByRole('button', {
+        name: 'Feature Arcade Essentials on Home',
+      }),
+    ).toHaveFocus();
+    expect(updateLibrarySetup).not.toHaveBeenCalled();
   });
 
   it('reorders and undoes a shelf inline with the saved collection choices and current revision', async () => {
@@ -731,11 +991,10 @@ describe('Library sources and audience limits', () => {
     expect(weekend).not.toBeChecked();
     expect(await picker.findByText(/Couch Co-op · Curated · 18 games/)).toBeVisible();
     await userEvent.click(weekend);
-    await userEvent.selectOptions(
-      await picker.findByRole('combobox', {
-        name: 'Couch Co-op display in Kids via Weekend',
+    await userEvent.click(
+      await picker.findByRole('checkbox', {
+        name: 'Also add Couch Co-op as a shelf via Weekend',
       }),
-      'shelf',
     );
     await userEvent.click(
       picker.getByRole('button', {
@@ -743,11 +1002,10 @@ describe('Library sources and audience limits', () => {
       }),
     );
     expect(picker.getByText(/Skipped here.*Still added directly/)).toBeVisible();
-    await userEvent.selectOptions(
-      picker.getByRole('combobox', {
-        name: 'Arcade Essentials display in Kids via Weekend',
+    await userEvent.click(
+      picker.getByRole('checkbox', {
+        name: 'Also add Arcade Essentials as a shelf via Weekend',
       }),
-      'shelf',
     );
     expect(updateLibrarySetup).not.toHaveBeenCalled();
     await userEvent.type(picker.getByRole('searchbox'), 'Couch');
@@ -756,11 +1014,10 @@ describe('Library sources and audience limits', () => {
         name: 'Couch Co-op',
       }),
     );
-    const direct = picker.getByRole('combobox', {
-      name: 'Couch Co-op display in Kids',
+    const direct = picker.getByRole('checkbox', {
+      name: 'Also add Couch Co-op as a shelf',
     });
-    expect(direct).toHaveValue('shelf');
-    await userEvent.selectOptions(direct, 'featured');
+    expect(direct).toBeChecked();
     const editedBundle = {
       ...bundle,
       skippedCollectionIds: [
@@ -770,11 +1027,12 @@ describe('Library sources and audience limits', () => {
     const shelves = [
       {
         collectionId: 'coop',
-        isFeatured: true,
+        isFeatured: false,
       },
       {
         collectionId: 'arcade',
         isFeatured: false,
+        confirmSmart: true,
       },
     ];
     expect(await picker.findByText(/10 distinct games after limits/)).toBeVisible();
@@ -878,11 +1136,16 @@ describe('Library sources and audience limits', () => {
 
   it('keeps the editor, saved display and undo action when a publication review is cancelled', async () => {
     const router = setup();
-    await userEvent.selectOptions(
-      await screen.findByRole('combobox', {
-        name: 'Arcade Essentials display in Kids',
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Add Arcade Essentials as a shelf',
       }),
-      'featured',
+    );
+    await screen.findByText('Saved to draft');
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Feature Arcade Essentials on Home',
+      }),
     );
     await screen.findByText('Saved to draft');
     await userEvent.click(
@@ -908,10 +1171,10 @@ describe('Library sources and audience limits', () => {
       }),
     ).toBeVisible();
     expect(
-      screen.getByRole('combobox', {
-        name: 'Arcade Essentials display in Kids',
+      screen.getByRole('button', {
+        name: 'Unfeature Arcade Essentials',
       }),
-    ).toHaveValue('featured');
+    ).toHaveAttribute('aria-pressed', 'true');
     expect(getLibrary).not.toHaveBeenCalled();
     expect(materializeLibrary).not.toHaveBeenCalled();
   });
@@ -952,16 +1215,23 @@ describe('Library sources and audience limits', () => {
         name: /Weekend.*Bundle/,
       }),
     );
-    const direct = screen.getByRole('combobox', {
-      name: 'Arcade Essentials display in Kids',
+    const via = screen.getByRole('button', {
+      name: 'Add Arcade Essentials as a shelf via Weekend',
     });
-    const via = screen.getByRole('combobox', {
-      name: 'Arcade Essentials display in Kids via Weekend',
-    });
-    expect(direct).toHaveValue('games');
-    await userEvent.selectOptions(via, 'featured');
+    await userEvent.click(via);
     await screen.findByText('Saved to draft');
-    expect(direct).toHaveValue('featured');
+    const direct = screen.getByRole('button', {
+      name: 'Show Arcade Essentials at shelf 2',
+    });
+    expect(via).toHaveAccessibleName('Show Arcade Essentials at shelf 2 via Weekend');
+    await userEvent.click(direct);
+    const star = screen.getByRole('button', {
+      name: 'Feature Arcade Essentials on Home',
+    });
+    expect(star).toHaveFocus();
+    expect(updateLibrarySetup).toHaveBeenCalledTimes(1);
+    await userEvent.click(star);
+    await screen.findByText('Saved to draft');
     expect(lastWrite()?.body.shelves).toEqual([
       {
         collectionId: 'coop',
@@ -1076,12 +1346,12 @@ describe('Library sources and audience limits', () => {
           status: 412,
         },
       } as never);
-    const display = await screen.findByRole('combobox', {
-      name: 'Arcade Essentials display in Kids',
+    const place = await screen.findByRole('button', {
+      name: 'Add Arcade Essentials as a shelf',
     });
-    await userEvent.selectOptions(display, 'shelf');
+    await userEvent.click(place);
     expect(await screen.findByText('Could not save draft')).toBeVisible();
-    expect(display).toHaveValue('shelf');
+    expect(place).toHaveAccessibleName('Show Arcade Essentials at shelf 1');
     await userEvent.click(
       screen.getByRole('button', {
         name: 'Retry save',
@@ -1091,8 +1361,8 @@ describe('Library sources and audience limits', () => {
     expect(lastWrite()?.headers).toEqual({
       'If-Match': '"revision-1"',
     });
-    expect(display).toHaveValue('shelf');
-    expect(display).toBeDisabled();
+    expect(place).toHaveAccessibleName('Show Arcade Essentials at shelf 1');
+    expect(place).toBeDisabled();
     await userEvent.click(
       screen.getByRole('button', {
         name: 'Reload saved setup',
@@ -1100,18 +1370,18 @@ describe('Library sources and audience limits', () => {
     );
     await waitFor(() =>
       expect(
-        screen.getByRole('combobox', {
-          name: 'Arcade Essentials display in Kids',
+        screen.getByRole('button', {
+          name: 'Add Arcade Essentials as a shelf',
         }),
-      ).toHaveValue('games'),
+      ).toBeEnabled(),
     );
     expect(updateLibrarySetup).toHaveBeenCalledTimes(2);
   });
 
   it('rechecks a local shelf edit against a changed shared bundle before saving it', async () => {
     setup(0, linked);
-    const display = await screen.findByRole('combobox', {
-      name: 'Arcade Essentials display in Kids',
+    const place = await screen.findByRole('button', {
+      name: 'Add Arcade Essentials as a shelf',
     });
     vi.mocked(updateLibrarySetup).mockResolvedValueOnce({
       error: {
@@ -1157,7 +1427,7 @@ describe('Library sources and audience limits', () => {
         items: [],
       }),
     } as never);
-    await userEvent.selectOptions(display, 'shelf');
+    await userEvent.click(place);
     expect(await screen.findByText('No change to game access')).toBeVisible();
     expect(updateLibrarySetup).toHaveBeenCalledTimes(1);
     await userEvent.click(

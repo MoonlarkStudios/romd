@@ -76,7 +76,14 @@
 
 .link:hover, .choice:hover, .expand:hover { background: var(--mantine-color-default-hover); }
 .choice { padding-block: 0; }
-.choice[data-chosen] { background: var(--mantine-primary-color-light); }
+.choice[data-chosen], .choice[data-chosen] + .member {
+  background: var(--mantine-primary-color-light);
+}
+.choice[data-chosen] + .member {
+  padding-block-start: 0;
+  padding-inline-start: calc(var(--mantine-spacing-md) + 1.25rem + var(--mantine-spacing-sm));
+}
+.choice[data-chosen]:has(+ .member) .option { padding-block-end: var(--mantine-spacing-xs); }
 
 .options {
   max-block-size: min(48dvh, 30rem);
@@ -84,10 +91,9 @@
   overscroll-behavior: contain;
 }
 
-.display { max-inline-size: 12.5rem; }
 .summary {
   position: sticky;
-  bottom: 0;
+  bottom: var(--romd-admin-status-bar-height, 0px);
   z-index: 1;
   background: var(--mantine-color-body);
   border-top: 1px solid var(--mantine-color-default-border);
@@ -97,7 +103,12 @@
 @media (max-width: 38em) {
   .row { padding-inline: var(--mantine-spacing-sm); gap: var(--mantine-spacing-xs); }
   .member { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
-  .member .display { grid-column: 1 / -1; grid-row: 2; inline-size: 100%; max-inline-size: none; }
+  .member .also { grid-column: 1 / -1; grid-row: 2; }
+  .choice[data-chosen] + .member {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline-start: calc(var(--mantine-spacing-sm) + 1.25rem + var(--mantine-spacing-xs));
+  }
+  .choice[data-chosen] + .member .also { grid-row: auto; }
   .member .art { width: 2.25rem; }
   .member .content:only-child { grid-column: 1 / -1; }
   .member > button { min-height: 2.25rem; }
@@ -118,6 +129,8 @@
 .composition {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  /* Reserve room for the library header and sticky draft controls. */
+  --library-list-height: clamp(18rem, 100dvh - 30rem, 36rem);
   grid-template-areas:
     "collections shelves"
     "options shelves";
@@ -128,7 +141,7 @@
 
 .collections { grid-area: collections; min-width: 0; }
 .collections > ul {
-  max-block-size: min(60dvh, 36rem);
+  max-block-size: var(--library-list-height);
   overflow-y: auto;
 }
 .composition > section { grid-area: shelves; }
@@ -140,21 +153,27 @@
   padding: var(--mantine-spacing-xl) var(--mantine-spacing-md);
 }
 .collections .member { gap: var(--mantine-spacing-xs); }
-.collections .displayInput {
-  cursor: pointer;
-  background: transparent;
-  border-color: transparent;
+.collections .content[draggable="true"] {
+  cursor: grab;
+  user-select: none;
 }
-.collections .displayInput[data-display='featured'] {
-  color: var(--mantine-primary-color-light-color);
+.collections .member[data-dragging] {
+  background: var(--mantine-primary-color-light);
 }
-.collections .displayInput:hover, .collections .displayInput:focus-visible {
-  background: var(--mantine-color-default-hover);
-  border-color: var(--mantine-color-default-border);
+.place {
+  min-inline-size: 6rem;
+  min-block-size: 2.25rem;
+  padding-inline: var(--mantine-spacing-xs);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse) {
+  .collections .place { min-block-size: 2.75rem; }
 }
 @container (width < 61rem) {
   .composition {
     grid-template-columns: minmax(0,1fr);
+    --library-list-height: min(60dvh, 36rem);
     grid-template-areas: "collections" "shelves" "options";
     grid-template-rows: auto;
   }
@@ -162,11 +181,22 @@
 }
 @container (width < 38rem) {
   .collections .member { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
-  .collections .display { grid-column: 1 / -1; grid-row: 2; inline-size: 100%; max-inline-size: none; }
-  .collections .displayInput { border-color: var(--mantine-color-default-border); }
   .collections .members { padding-inline-start: var(--mantine-spacing-sm); }
+  .collections .place { min-inline-size: 0; padding-inline: 4px; }
 }
 
+.shortDetail { display: none; }
+@container (width < 24rem) {
+  .collections .member .art { display: none; }
+  .collections .shortDetail { display: inline; }
+  .collections .fullDetail {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
 @container (width < 27rem) {
   .jump + button .addLabel { display: none; }
 }

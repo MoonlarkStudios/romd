@@ -79,20 +79,15 @@ tracking and rating settings in place. A fresh server's starter library
 has broader settings. Check [Your first library](first-library.md) before
 sharing it.
 
-### Choose display while adding
+### Add games and optional shelves
 
-Choose a display for each selected collection. Expand a selected bundle
-to configure each member. You can change these choices later in **Edit
-library**.
+Each new collection supplies eligible games. Check **Also add as a shelf**
+to let people browse that collection in order. Expand a bundle to choose
+individual members. An existing shelf keeps its position and star, even
+when the same collection arrives through several paths.
 
-| Display | What people get after publication |
-| --- | --- |
-| **Games only** | Eligible games appear in the library. This is the default for new sources. |
-| **Browsable shelf** | People can also open the collection and browse its eligible games in order. |
-| **Featured on Home** | The shelf can also appear on Home. The first five populated featured shelves appear in library order. |
-
-A collection has one display and one position per library even if it
-arrives through several bundles or a direct link. Check the change in
+New shelves start unstarred. You can [arrange and feature them](#arrange-collections)
+after adding the collections. Check the change in
 eligible games, then choose **Add … to draft**. Each game counts once.
 A library supports up to 500 distinct collections, 100 bundles and 500
 shelves.
@@ -101,8 +96,8 @@ shelves.
 
 To share a lineup, [create a bundle](collection-workspace.md#group-collections-in-a-bundle)
 and add it to each library. Later additions to the bundle enter each
-linked draft as **Games only** unless the collection already has a shelf
-there. Use **Edit shared bundle** to change the lineup for everyone who
+linked draft as game sources. Existing shelves keep their position and
+star. Use **Edit shared bundle** to change the lineup for everyone who
 follows it.
 
 To change only this library, expand the bundle.
@@ -111,6 +106,8 @@ To change only this library, expand the bundle.
   saved member. **Restore** brings that contribution back. Another bundle
   or a direct link can still supply the same collection. Look for **Also**
   or **Still** to see another path.
+- **Add all as shelves** in the bundle menu appends the missing shelves
+  in bundle order. It skips excluded members and preserves existing shelves.
 - **Stop following bundle** removes this bundle's contribution.
   **Unpack as direct collections** keeps its active members as individual
   links. Future edits to those collections still reach the draft.
@@ -208,15 +205,19 @@ when updating setup. Exception decisions require their own review.
 ## Arrange collections
 
 Open **Edit library**. **Shelves** sits beside **Collections** on a wide
-screen and below it on a phone. Selecting **Browsable shelf** or **Featured
-on Home** on a collection adds it to this list. **Add shelf** also lets you
-display a collection using games that the audience can already access.
-Adding a shelf alone grants no access.
+screen and below it on a phone. Drag a collection by its name or cover to
+the desired position in **Shelves**, or choose **+ Shelf** to append it.
+The collection stays in the source list. Choose its shelf number to find
+it in **Shelves**. Dragging it again moves the existing shelf.
+
+**Add shelf** also lets you display a collection using games that the
+audience can already access. Adding a shelf alone grants no access.
 
 Drag a numbered handle to reorder. You can also select the handle to enter
 a position, or focus it and use the arrow keys, Home or End. Select a star
-to feature a shelf on Home. Choose **Remove shelf only** in the shelf menu
-to hide it while keeping its game source. Changes save to the draft.
+to feature a shelf on Home. Home shows the first five starred shelves
+with visible games, in shelf order. Choose **Remove shelf only** in the
+shelf menu to hide it while keeping its game source. Changes save to the draft.
 Use **Undo** to reverse the last saved edit.
 
 Use **Show shelves** on longer lists to find empty or newly visible shelves.

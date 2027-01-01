@@ -46,9 +46,7 @@ export function CollectionPreview({ collection }: { collection: CollectionDetail
   if (!shelves.length)
     return (
       <div className={classes.panel}>
-        <Text c="dimmed">
-          Choose Browsable shelf or Featured on Home in a library to preview this collection.
-        </Text>
+        <Text c="dimmed">Add this collection to Shelves in a library to preview it here.</Text>
         <Button
           component={Link}
           to={`?${collectionTab(params, 'audiences')}`}

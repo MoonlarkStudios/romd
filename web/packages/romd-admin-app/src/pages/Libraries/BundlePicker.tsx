@@ -249,16 +249,8 @@ export function BundlePicker({
     ),
   ]);
   const originals = new Set(form.shelves.map((row) => row.collectionId));
-  const displayById = new Map(
-    placements.map((row) => [
-      row.collectionId,
-      row,
-    ]),
-  );
   const shelves = [
-    ...form.shelves.flatMap((row) =>
-      active.has(row.collectionId) ? (displayById.get(row.collectionId) ?? []) : row,
-    ),
+    ...form.shelves,
     ...placements.filter((row) => active.has(row.collectionId) && !originals.has(row.collectionId)),
   ];
   const next = {
@@ -306,6 +298,7 @@ export function BundlePicker({
     details.every((item) => item.isSuccess && !item.isFetching);
   const preview = useDraftPreview(library, toConfiguration(next), ready);
   const rowProps = {
+    existing: originals,
     form: next,
     eligible: preview.data?.eligibleByCollection,
     library,
@@ -654,7 +647,7 @@ export function BundlePicker({
               c="dimmed"
               size="sm"
             >
-              New collections supply games. Choose which shelves to show in this draft.
+              Collections add games. You can also give each collection a shelf.
             </Text>
           ) : preview.isError ? (
             <Alert color="orange">

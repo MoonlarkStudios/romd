@@ -208,8 +208,9 @@ Live. Use **Check visibility** on a draft shelf to compare the two.
 
 Choose **Use in library…** and search by name. This opens **Edit library**
 with the collection ready to add, or opens the existing lineup when the
-library already uses it. [Choose display](library-audience-workspace.md#choose-display-while-adding)
-and check the game count. For a new draft choose **New library…**.
+library already uses it. Check the game count and
+[choose whether to add a shelf](library-audience-workspace.md#add-games-and-optional-shelves).
+For a new draft choose **New library…**.
 You can also select multiple rows in **All collections** and choose
 **Build library from …**.
 

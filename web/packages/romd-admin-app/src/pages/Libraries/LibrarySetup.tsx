@@ -171,7 +171,8 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
                 })
               }
             >
-              Choose Browsable shelf or Featured on Home to let people browse it after publication.
+              Choose + Shelf to let people browse it after publication. Star the shelf to feature it
+              on Home.
               {library.configuration.sourceCollectionIds.length > 1 && (
                 <Button
                   variant="subtle"
