@@ -272,6 +272,8 @@ export function MembershipDialog({
   const [account, setAccount] = useState(change.account);
   const [library, setLibrary] = useState(change.library);
   const [review, setReview] = useState(0);
+  // A previous dialog can leave a cached set while the new request is in flight.
+  // Only freeze a review after this dialog has received its own read.
   const access = useUserLibraryAccess(account?.id);
   const mutation = useChangeLibraryAccess();
   const title =
@@ -299,7 +301,7 @@ export function MembershipDialog({
             library={library}
             choose={setAccount}
           />
-        ) : !access.data ? (
+        ) : !access.data || !access.isFetchedAfterMount || access.isError ? (
           access.isError ? (
             <Alert color="red">
               {access.error.message}{' '}
@@ -495,7 +497,9 @@ function MembershipReview({
         They’ll need to sign in again.{' '}
         {removing
           ? `WebDAV connections to ${library.name} will be revoked.`
-          : 'Existing WebDAV connections stay with their original library.'}
+          : access.memberships.length
+            ? 'Existing WebDAV connections stay with their original library.'
+            : 'WebDAV connections created without a library will be revoked.'}
       </Text>
       {mutation.isError && (
         <Alert color={stale ? 'yellow' : 'red'}>

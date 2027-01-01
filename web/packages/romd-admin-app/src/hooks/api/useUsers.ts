@@ -57,6 +57,12 @@ export const userKeys = {
       'detail',
       userId,
     ] as const,
+  memberships: (userId?: string) =>
+    [
+      ...userKeys.all,
+      'memberships',
+      userId,
+    ] as const,
   lists: () =>
     [
       ...userKeys.all,
@@ -252,11 +258,8 @@ export function useAssignUserRole() {
 
 export function useUserLibraryAccess(userId?: string) {
   return useQuery({
-    queryKey: [
-      ...userKeys.all,
-      'memberships',
-      userId,
-    ],
+    queryKey: userKeys.memberships(userId),
+    refetchOnMount: 'always',
     enabled: !!userId,
     staleTime: 0,
     queryFn: async ({ signal }) => {
@@ -303,6 +306,7 @@ export function useChangeLibraryAccess() {
       return response.data;
     },
     onSettled: (access, error) => {
+      if (access) client.setQueryData(userKeys.memberships(access.userId), access);
       if (access || (error instanceof ApiClientError && error.status === 412)) {
         void client.invalidateQueries({
           queryKey: userKeys.all,

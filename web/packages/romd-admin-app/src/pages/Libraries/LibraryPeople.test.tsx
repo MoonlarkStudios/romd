@@ -276,3 +276,89 @@ it('recognizes secondary members and previews additive access without moving the
     },
   });
 });
+
+it('reads current access before reviewing an immediate re-add from People', async () => {
+  const empty = {
+    userId: member.id,
+    email: member.email,
+    memberships: [],
+    revision: 'removed',
+  };
+  vi.mocked(changeLibraryAccess).mockResolvedValue({
+    data: empty,
+  } as Awaited<ReturnType<typeof changeLibraryAccess>>);
+  render(<LibraryPeople library={library} />);
+  await userEvent.click(
+    await screen.findByRole('button', {
+      name: 'Manage member@example.com',
+    }),
+  );
+  await userEvent.click(
+    await screen.findByRole('menuitem', {
+      name: 'Remove from this library',
+    }),
+  );
+  const confirm = await screen.findByRole('button', {
+    name: 'Remove access',
+  });
+  vi.mocked(listUsers).mockImplementation(
+    async (options) =>
+      ({
+        data: finalPage(
+          options?.query?.libraryId
+            ? []
+            : [
+                {
+                  ...member,
+                  libraryId: null,
+                },
+              ],
+        ),
+      }) as Awaited<ReturnType<typeof listUsers>>,
+  );
+  await userEvent.click(confirm);
+  await screen.findByText('No one belongs to this library yet.');
+  // Another admin adds Family after the roster refresh, before the next review.
+  vi.mocked(getUserLibraryAccess).mockResolvedValue({
+    data: {
+      ...empty,
+      revision: 'latest',
+      memberships: [
+        {
+          libraryId: 'family',
+          name: 'Family',
+          state: 'Available',
+          isStarting: true,
+        },
+      ],
+    },
+  } as Awaited<ReturnType<typeof getUserLibraryAccess>>);
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Add person',
+    }),
+  );
+  await userEvent.click(
+    await screen.findByRole('button', {
+      name: member.email,
+    }),
+  );
+  expect((await screen.findByText('Family')).closest('li')).toHaveTextContent('Starting');
+  await userEvent.click(
+    screen.getByRole('button', {
+      name: 'Add access',
+    }),
+  );
+  expect(changeLibraryAccess).toHaveBeenLastCalledWith({
+    path: {
+      userId: member.id,
+    },
+    headers: {
+      'If-Match': '"latest"',
+    },
+    body: {
+      action: 'Add',
+      libraryId: 'kids',
+    },
+  });
+});
