@@ -10,7 +10,6 @@ import argparse
 import json
 from pathlib import Path
 import re
-import time
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
@@ -153,14 +152,8 @@ class CdQualification(chd.Qualification):
         library = json.loads(body)['id']
         self.api.call(chd.ADMIN_HOST, f'/api/libraries/{library}/materialize', method='POST', expect=(202,))
         chd.start_in_fixture_library(self.api, library)
-        deadline = time.monotonic()+600
-        while True:
-            status, _, body = self.api.call(chd.CONSUMER_HOST, f'/api/titles/{self.title_id}', expect=None)
-            if status == 200:
-                title = json.loads(body)
-                break
-            chd.require(time.monotonic()<deadline and status in (403,404,503), 'consumer library did not publish')
-            time.sleep(2)
+        _, _, body = self.api.call(chd.CONSUMER_HOST, f'/api/titles/{self.title_id}')
+        title = json.loads(body)
         releases = title.get('releases') or []
         chd.require(len(releases) == 1, 'expected one fixture release')
         self.release_id = releases[0]['id']

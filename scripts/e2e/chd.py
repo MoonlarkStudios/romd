@@ -1150,10 +1150,22 @@ class Api:
 
 def start_in_fixture_library(api, library_id):
     """Use the published fixture for unscoped downloads, preserving earlier memberships."""
+    # The first publication changes the access revision even without another admin edit.
+    deadline = time.monotonic() + 600
+    while True:
+        library = api.json(ADMIN_HOST, f'/api/libraries/{library_id}')
+        if library['lastMaterializedAt'] and library['needsMaterialization'] is False:
+            break
+        require(time.monotonic() < deadline, 'The fixture library did not publish')
+        time.sleep(2)
     user = api.json(ADMIN_HOST, '/api/me')['id']
     path = f'/api/users/{user}/library-access'
     access = api.json(ADMIN_HOST, path)
     for action in ('Add', 'SetStarting'):
+        if action == 'SetStarting':
+            current = api.json(ADMIN_HOST, path)
+            require(current['memberships'] == access['memberships'], 'Memberships changed during sign-in')
+            access = current
         _, _, body = api.call(ADMIN_HOST, path, method='PATCH', headers=(f'If-Match: "{access["revision"]}"',),
                               payload={'action': action, 'libraryId': library_id})
         api.forget(ADMIN_HOST)  # Each change revokes the session.
@@ -1751,14 +1763,7 @@ class Qualification:
         library_id = json.loads(body)['id']
         self.api.call(ADMIN_HOST, f'/api/libraries/{library_id}/materialize', method='POST', expect=(202,))
         start_in_fixture_library(self.api, library_id)
-        deadline = time.monotonic() + 600
-        while True:
-            status, _, _ = self.api.call(CONSUMER_HOST, f'/api/titles/{self.title_id}', expect=None)
-            if status == 200:
-                break
-            # The library is unavailable until its first publication completes.
-            require(status in (403, 404, 503) and time.monotonic() < deadline, f'consumer title lookup returned {status}')
-            time.sleep(2)
+        self.api.call(CONSUMER_HOST, f'/api/titles/{self.title_id}')
         release_id, consumer = self.consumer_formats()
         consumer_chd = consumer.get('chd') or {}
         require(consumer_chd.get('state') == 'available' and consumer_chd.get('contentGrant')
