@@ -63,7 +63,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             (context, repository, token) => NoteHandler(context, repository)
                 .HandleAsync(new UpdateCollectionItemNoteCommand(CollectionId, 21, "Keep this one"), token),
             (context, repository, token) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 20), token),
+                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 20, ExpectedAutomatic: true), token),
             ct);
 
         note.IsError.ShouldBeFalse();
@@ -86,7 +86,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
     }
 
     [Fact]
-    public async Task DynamicHandpick_ReleaseThenSkip_PreservesPositionAndNoteUntilExplicitSkip()
+    public async Task DynamicHandpick_ConcurrentReleases_PreservePositionAndNoteUntilExplicitSkip()
     {
         await SeedAsync();
         await using var db = _database.CreateContext();
@@ -95,9 +95,18 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         await db.Collections.ExecuteUpdateAsync(set => set.SetProperty(c => c.CatalogRulesJson, json)
             .SetProperty(c => c.Behavior, Romd.Domain.Collections.CollectionBehavior.Smart));
         var store = Repository(db);
-        var removal = RemoveHandler(db, store);
-        (await removal.HandleAsync(new(CollectionId, 21))).IsError.ShouldBeFalse();
-        var released = Ordered(await LoadAsync(default));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var release = new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false);
+        var (first, second) = await InterleaveAsync(
+            (context, repository, ct) => RemoveHandler(context, repository).HandleAsync(release, ct),
+            (context, repository, ct) => RemoveHandler(context, repository).HandleAsync(release, ct),
+            timeout.Token);
+        first.IsError.ShouldBeFalse();
+        second.FirstError.ShouldBe(CollectionErrors.MembershipChanged());
+
+        var after = await LoadAsync(default);
+        JsonSerializer.Deserialize<CatalogRuleSet>(after.CatalogRulesJson!)!.Skipped.ShouldBeEmpty();
+        var released = Ordered(after);
         AssertSeededItemsPreserved(released);
         released[0].FollowsRule.ShouldBeTrue();
         released[1].FollowsRule.ShouldBeFalse();
@@ -108,7 +117,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         automatic.Note.ShouldBe("Play first");
         automatic.FollowsRule.ShouldBeTrue();
 
-        (await removal.HandleAsync(new(CollectionId, 21))).IsError.ShouldBeFalse();
+        (await RemoveHandler(db, store).HandleAsync(new(CollectionId, 21, ExpectedAutomatic: true))).IsError.ShouldBeFalse();
         await db.Titles.Where(t => t.Id == 22).ExecuteUpdateAsync(set => set.SetProperty(t => t.HasLocalPayload, true));
         await RefreshAsync();
         var skipped = await LoadAsync(default);
@@ -135,7 +144,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         var missing = CollectionErrors.NotFound();
         (await move.HandleAsync(new(CollectionId, 21, 2))).FirstError.ShouldBe(missing);
         (await AddHandler(db, store).HandleAsync(new(CollectionId, 22, null))).FirstError.ShouldBe(missing);
-        (await RemoveHandler(db, store).HandleAsync(new(CollectionId, 21))).FirstError.ShouldBe(missing);
+        (await RemoveHandler(db, store).HandleAsync(new(CollectionId, 21, ExpectedAutomatic: false))).FirstError.ShouldBe(missing);
         (await NoteHandler(db, store).HandleAsync(new(CollectionId, 21, "Changed"))).FirstError.ShouldBe(missing);
         (await ReorderHandler(db, store).HandleAsync(new(CollectionId, [20, 21]))).FirstError.ShouldBe(missing);
         (await DetailsHandler(db, store).HandleAsync(new(CollectionId, "Changed", null, null, null))).FirstError.ShouldBe(missing);
@@ -281,7 +290,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
 
         var (removal, addition) = await InterleaveAsync(
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21), ct),
+                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false), ct),
             (context, repository, ct) => AddHandler(context, repository)
                 .HandleAsync(new AddTitleToCollectionCommand(CollectionId, 22, "added"), ct),
             timeout.Token);
@@ -306,7 +315,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             (context, repository, ct) => AddHandler(context, repository)
                 .HandleAsync(new AddTitleToCollectionCommand(CollectionId, 22, null), ct),
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21), ct),
+                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false), ct),
             timeout.Token);
 
         addition.IsError.ShouldBeFalse();
@@ -412,9 +421,9 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
 
         var (first, second) = await InterleaveAsync(
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21), ct),
+                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false), ct),
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21), ct),
+                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false), ct),
             timeout.Token);
 
         first.IsError.ShouldBeFalse();
@@ -432,7 +441,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
 
         var (removal, note) = await InterleaveAsync(
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21), ct),
+                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false), ct),
             (context, repository, ct) => NoteHandler(context, repository)
                 .HandleAsync(new UpdateCollectionItemNoteCommand(CollectionId, 21, "Too late"), ct),
             timeout.Token);
@@ -511,7 +520,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             if (remove)
             {
                 var removal = await RemoveHandler(competingContext, Repository(competingContext))
-                    .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 22), timeout.Token);
+                    .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 22, ExpectedAutomatic: false), timeout.Token);
                 removal.IsError.ShouldBeFalse();
             }
             else

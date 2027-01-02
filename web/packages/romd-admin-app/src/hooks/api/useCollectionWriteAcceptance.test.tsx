@@ -204,6 +204,7 @@ it.each([
     returned = await result.current.write.mutateAsync({
       collectionId: previous.id,
       titleId: 'existing',
+      expectedAutomatic: false,
       note: 'Updated note',
     });
   });

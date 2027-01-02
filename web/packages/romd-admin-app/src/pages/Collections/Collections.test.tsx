@@ -48,6 +48,7 @@ vi.mock('@romd/admin-api-client', async () => {
     listLibraryPreviewTitles: vi.fn(),
     listLibraries: vi.fn(),
     createCollectionItem: vi.fn(),
+    deleteCollectionItem: vi.fn(),
     updateCollection: vi.fn(),
     updateCollectionItemNote: vi.fn(),
     moveCollectionItem: vi.fn(),
@@ -67,6 +68,7 @@ import {
   applyGameSelection,
   createCollection,
   createCollectionItem,
+  deleteCollectionItem,
   getCollection,
   getCollectionItem,
   getLibrary,
@@ -2002,30 +2004,23 @@ describe('Collections', () => {
     expect(screen.queryByText('Some changes could not be saved')).toBeNull();
   });
 
-  it('explains automatic membership before releasing a Dynamic handpick without audience access', async () => {
+  it('requires a refresh when another contributor already released a Dynamic handpick', async () => {
     permissions.canManageUsers = false;
     mockGetCollectionDetail.mockResolvedValue({
       data: collectionPage({
         ...rpgDetail,
         behavior: 'Smart',
       }),
-      error: undefined,
     });
-    render(
-      <Routes>
-        <Route
-          path="/collections/:collectionId"
-          element={<CollectionWorkspace />}
-        />
-      </Routes>,
-      {
-        routerOptions: {
-          initialEntries: [
-            '/collections/rpgs',
-          ],
-        },
+    vi.mocked(deleteCollectionItem).mockResolvedValueOnce({
+      error: {
+        detail: 'Membership changed.',
       },
-    );
+      response: new Response(null, {
+        status: 409,
+      }),
+    } as never);
+    renderCollection('/collections/rpgs');
     await userEvent.click(
       await screen.findByRole('button', {
         name: 'Remove Chrono Trigger',
@@ -2038,12 +2033,76 @@ describe('Collections', () => {
     );
     expect(dialog.getByText(/stays in place as an automatic game/)).toBeVisible();
     expect(dialog.getByText(/note stays only if/)).toBeVisible();
-    expect(
-      dialog.getByRole('button', {
-        name: 'Release handpick',
-      }),
-    ).toBeEnabled();
+    const release = dialog.getByRole('button', {
+      name: 'Release handpick',
+    });
+    await userEvent.click(release);
+    expect(await dialog.findByText('Membership changed.')).toBeVisible();
+    expect(release).toBeDisabled();
+    expect(deleteCollectionItem).toHaveBeenCalledWith({
+      path: {
+        collectionId: 'rpgs',
+        titleId: 't1',
+      },
+      query: {
+        expectedAutomatic: false,
+      },
+    });
     expect(previewGameSelection).not.toHaveBeenCalled();
+
+    mockGetCollectionDetail.mockResolvedValue({
+      data: collectionPage({
+        ...rpgDetail,
+        behavior: 'Smart',
+        items: [
+          {
+            ...rpgDetail.items[0],
+            isAutomatic: true,
+          },
+          rpgDetail.items[1],
+        ],
+      }),
+    });
+    await userEvent.click(
+      dialog.getByRole('button', {
+        name: 'Refresh collection',
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Skip Chrono Trigger',
+      }),
+    );
+    const skip = within(
+      await screen.findByRole('dialog', {
+        name: 'Skip Chrono Trigger?',
+      }),
+    );
+    vi.mocked(deleteCollectionItem).mockResolvedValueOnce({
+      data: collectionPage({
+        ...rpgDetail,
+        items: [
+          rpgDetail.items[1],
+        ],
+        itemCount: 1,
+      }),
+    } as never);
+    await userEvent.click(
+      skip.getByRole('button', {
+        name: 'Skip game',
+      }),
+    );
+    await waitFor(() =>
+      expect(deleteCollectionItem).toHaveBeenLastCalledWith({
+        path: {
+          collectionId: 'rpgs',
+          titleId: 't1',
+        },
+        query: {
+          expectedAutomatic: true,
+        },
+      }),
+    );
   });
 
   it('keeps rejected contributor picks selected without exposing audience data', async () => {

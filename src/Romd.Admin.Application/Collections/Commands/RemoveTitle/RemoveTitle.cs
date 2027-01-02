@@ -10,7 +10,8 @@ namespace Romd.Admin.Application.Collections.Commands.RemoveTitle;
 
 public sealed record RemoveTitleFromCollectionCommand(
     int CollectionId,
-    int TitleId
+    int TitleId,
+    bool ExpectedAutomatic
 ) : ICommand<CollectionDetail>;
 
 public sealed class RemoveTitleFromCollectionCommandHandler(IReferenceCatalogService referenceCatalog,
@@ -30,9 +31,14 @@ public sealed class RemoveTitleFromCollectionCommandHandler(IReferenceCatalogSer
             if (collection is null)
                 return CollectionErrors.NotFound();
 
-            // Match the reviewed Release action. A matching handpick keeps its position
-            // and note. Removing an automatic game instead records a lasting skip.
-            if (collection.Behavior != CollectionBehavior.Smart ||
+            // Check ownership under the lock so a retried release can never become a skip.
+            var item = collection.Items.SingleOrDefault(i => i.TitleId == command.TitleId);
+            if (item is null)
+                return CollectionErrors.TitleNotInCollection();
+            if (item.FollowsRule != command.ExpectedAutomatic)
+                return CollectionErrors.MembershipChanged();
+
+            if (item.FollowsRule || collection.Behavior != CollectionBehavior.Smart ||
                 !await collectionRepository.TryUnpinStagedAsync(command.CollectionId, command.TitleId, token))
             {
                 if (!collection.RemoveItem(command.TitleId))

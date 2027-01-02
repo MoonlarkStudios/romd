@@ -272,7 +272,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var cursor = (await first.Content.ReadFromJsonAsync<LibraryEvaluation>(json)).ShouldNotBeNull().Page.NextCursor;
         cursor.ShouldNotBeNull();
         var before = (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{path}/publication/review", json)).ShouldNotBeNull();
-        using var removeProspective = await admin.DeleteAsync($"/api/collections/{night.PublicId}/items/{IdCoder.Encode(11)}");
+        using var removeProspective = await admin.DeleteAsync($"/api/collections/{night.PublicId}/items/{IdCoder.Encode(11)}?expectedAutomatic=false");
         removeProspective.EnsureSuccessStatusCode();
         var after = (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{path}/publication/review", json)).ShouldNotBeNull();
         after.Revision.ShouldBe(before.Revision);
@@ -287,7 +287,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         string childPath = $"/api/libraries/{child.Id}";
         var review = (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{childPath}/publication/review", json)).ShouldNotBeNull();
         review.ProjectedGames.ShouldBe(62);
-        using var edit = await admin.DeleteAsync($"/api/collections/{Shelves[0].PublicId}/items/{IdCoder.Encode(1)}");
+        using var edit = await admin.DeleteAsync($"/api/collections/{Shelves[0].PublicId}/items/{IdCoder.Encode(1)}?expectedAutomatic=false");
         edit.EnsureSuccessStatusCode();
         var current = (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{childPath}/publication/review", json)).ShouldNotBeNull();
         current.Revision.ShouldNotBe(review.Revision);
@@ -360,7 +360,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         using var cycle = await admin.PatchAsJsonAsync(path, new UpdateLibraryRequest(original.Name,
             converted with { LibraryInputs = [new(child.Id, LibrarySourceMode.LiveRules)] }), json);
         cycle.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        using var remove = await admin.DeleteAsync($"/api/collections/{Shelves[0].PublicId}/items/{IdCoder.Encode(8)}");
+        using var remove = await admin.DeleteAsync($"/api/collections/{Shelves[0].PublicId}/items/{IdCoder.Encode(8)}?expectedAutomatic=false");
         remove.EnsureSuccessStatusCode();
         (await Review()).ProjectedGames.ShouldBe(7);
         using var stale = await admin.PostAsync($"{childPath}/materialize?reviewedRevision={before.Revision}", null);

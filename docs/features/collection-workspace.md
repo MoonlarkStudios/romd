@@ -32,6 +32,8 @@ collection's name, description and cover for drafts using it.
   membership if it still matches a rule. It keeps its position and note.
   Choose **Skip** on the automatic game to keep it out. A handpick that
   no longer matches leaves the collection when you release it.
+  If another editor changed the membership, choose **Refresh collection**
+  and check the new status before deciding whether to skip the game.
 - A **Note** is private to the admin workspace. Writing a note leaves
   automatic membership unchanged. The note goes away if the game leaves,
   including during a Dynamic refresh. Pin the game explicitly to keep it
@@ -76,10 +78,11 @@ Check the directory or **Rules** for status. **Waiting for refresh**
 keeps the last complete list available. **Refresh failed** keeps it too.
 The worker retries automatically. While a system rebuild blocks some
 collections, it continues refreshing collections on healthy systems.
-Choose **Review and retry** to inspect
-the changes and retry immediately. Publication waits for a current result
-when game access depends on this collection. The worker never publishes
-access. A shelf alone does not block publication.
+Choose **Review and retry** to inspect the changes and retry immediately.
+A pending or failed refresh blocks publication for any library that uses
+this collection for game access or as a shelf, even if the shelf grants no
+access. Once the refresh succeeds, review and publish each library. Live
+stays unchanged until you publish.
 
 Choose **Switch to Curated** and review **Save as Curated** to keep the
 last complete list. Rules remain and future changes wait for review. If

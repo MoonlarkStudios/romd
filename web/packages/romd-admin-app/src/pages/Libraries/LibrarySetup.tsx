@@ -64,6 +64,11 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
         )}
       </div>
     );
+  const inherited = !!(
+    library.configuration?.sourceLibraryId ||
+    library.configuration?.libraryInputs?.length ||
+    library.configuration?.inheritCollections
+  );
   const onTab = (tab: string | null) => {
     if (!tab || tab === active) return;
     if (tab === 'preview') {
@@ -193,12 +198,15 @@ export function LibrarySetup({ libraryId }: { libraryId: string }) {
               )}
             </Alert>
           )}
-        {library.configuration && library.configuration.titleSelectionMode !== 'Builder' ? (
+        {library.configuration &&
+        (inherited || library.configuration.titleSelectionMode !== 'Builder') ? (
           <Alert
             color="orange"
-            title="This library needs a new draft"
+            title="Rebuild this library"
           >
-            Build a new library with collections to edit game access.
+            {inherited
+              ? 'This library inherits games or shelves. Create a new library with collections and bundles, then review its shelves and audience limits before moving people.'
+              : 'Create a new library with collections to edit game access.'}
             <Button
               component={Link}
               variant="subtle"

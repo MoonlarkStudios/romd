@@ -36,7 +36,7 @@ public sealed class CollectionItemEntity : EntityBase, ICreatableEntity
     }
 
     public CollectionItem ToDomain() =>
-        CollectionItem.Rehydrate(Id, CollectionId, TitleId, SortOrder, Note, AddedAt);
+        CollectionItem.Rehydrate(Id, CollectionId, TitleId, SortOrder, Note, AddedAt, FollowsRule);
 
     public static CollectionItemEntity FromDomain(CollectionItem domain) =>
         new()
@@ -45,6 +45,7 @@ public sealed class CollectionItemEntity : EntityBase, ICreatableEntity
             CollectionId = domain.CollectionId,
             TitleId = domain.TitleId,
             SortOrder = domain.SortOrder,
+            FollowsRule = domain.FollowsRule,
             Note = domain.Note,
             AddedAt = domain.AddedAt
         };

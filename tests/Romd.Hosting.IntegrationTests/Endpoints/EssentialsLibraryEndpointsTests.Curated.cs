@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -30,6 +31,45 @@ namespace Romd.Hosting.IntegrationTests.Endpoints;
 
 public sealed partial class EssentialsLibraryEndpointsTests
 {
+    [Fact]
+    public async Task Contributor_ReplayedReleaseCannotSkipAnAutomaticGame()
+    {
+        await using var fixture = await DeliveryFixture.CreateAsync();
+        await using var host = fixture.CreateAdminHost();
+        var actor = Guid.NewGuid();
+        await SeedAsync(fixture, actor);
+        using var contributor = host.CreateClient().WithTestUser(actor, roles: [RomdRoleType.Contributor]);
+        await using var db = fixture.CreateSetupDbContext();
+        var shelf = Shelves[0];
+        await db.Collections.Where(c => c.Id == shelf.Id).ExecuteUpdateAsync(set => set
+            .SetProperty(c => c.Behavior, Romd.Domain.Collections.CollectionBehavior.Smart)
+            .SetProperty(c => c.CatalogRulesJson, """{"Filters":[{"PlatformId":1,"LocalFilesOnly":false}],"Skipped":[]}"""));
+
+        string item = $"/api/collections/{shelf.PublicId}/items/{IdCoder.Encode(8)}";
+        string release = $"{item}?expectedAutomatic=false";
+        string skip = $"{item}?expectedAutomatic=true";
+        using var missing = await contributor.DeleteAsync(item);
+        missing.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var invalid = await contributor.DeleteAsync($"{item}?expectedAutomatic=unknown");
+        invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var staleSkip = await contributor.DeleteAsync(skip);
+        staleSkip.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var first = await contributor.DeleteAsync(release);
+        first.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var replay = await contributor.DeleteAsync(release);
+        replay.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        var member = await db.CollectionItems.AsNoTracking().SingleAsync(i => i.CollectionId == shelf.Id && i.TitleId == 8);
+        member.FollowsRule.ShouldBeTrue();
+        member.Note.ShouldBe(PrivateNote);
+        var rules = await db.Collections.Where(c => c.Id == shelf.Id).Select(c => c.CatalogRulesJson).SingleAsync();
+        JsonSerializer.Deserialize<Romd.Domain.Libraries.CatalogRuleSet>(rules!)!.Skipped.ShouldBeEmpty();
+
+        using var confirmedSkip = await contributor.DeleteAsync(skip);
+        confirmedSkip.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await db.CollectionItems.AnyAsync(i => i.CollectionId == shelf.Id && i.TitleId == 8)).ShouldBeFalse();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

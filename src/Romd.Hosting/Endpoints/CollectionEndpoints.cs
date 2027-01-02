@@ -71,7 +71,7 @@ public static class CollectionEndpoints
         group.MapDelete("{collectionId}/items/{titleId}", RemoveItem)
             .WithName("DeleteCollectionItem")
             .Produces<CollectionDetail>()
-            .ProducesProblems(StatusCodes.Status404NotFound)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict)
             .RequireAuthorization(AuthorizationPolicies.RequireContributor);
 
         group.MapPut("{collectionId}/items/{titleId}/position", MoveItem)
@@ -224,10 +224,11 @@ public static class CollectionEndpoints
 
     private static async Task<IResult> RemoveItem(Sqid collectionId,
         Sqid titleId,
+        [FromQuery] bool expectedAutomatic,
         ICommandHandler<RemoveTitleFromCollectionCommand, CollectionDetail> handler,
         CancellationToken ct)
     {
-        var command = new RemoveTitleFromCollectionCommand(collectionId, titleId);
+        var command = new RemoveTitleFromCollectionCommand(collectionId, titleId, expectedAutomatic);
         var result = await handler.HandleAsync(command, ct);
 
         return result.Match(

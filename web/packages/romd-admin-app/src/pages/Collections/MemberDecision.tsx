@@ -6,7 +6,11 @@ import {
 } from '@romd/admin-api-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
-import { collectionKeys, useRemoveCollectionItem } from '../../hooks/api/useCollectionManagement';
+import {
+  ApiClientError,
+  collectionKeys,
+  useRemoveCollectionItem,
+} from '../../hooks/api/useCollectionManagement';
 import { invalidateLibraries } from '../../hooks/api/useLibraryManagement';
 import { applySelection, previewSelection } from '../Libraries/useLibraryPicks';
 
@@ -126,6 +130,9 @@ export function MemberDecision({
   });
   const remove = useRemoveCollectionItem();
   const saving = submit.isPending || remove.isPending;
+  const stale =
+    remove.error instanceof ApiClientError &&
+    (remove.error.status === 409 || remove.error.status === 404);
   const error = review.error ?? submit.error ?? remove.error;
   const result = review.data?.result;
   const unpin = action === 'Remove' && result?.removeCount === 0;
@@ -192,6 +199,19 @@ export function MemberDecision({
         {error && (
           <Alert color="red">
             {error.message}
+            {stale && (
+              <Button
+                variant="subtle"
+                onClick={() => {
+                  void cache.invalidateQueries({
+                    queryKey: collectionKeys.all,
+                  });
+                  close();
+                }}
+              >
+                Refresh collection
+              </Button>
+            )}
             {canReview && (
               <Button
                 variant="subtle"
@@ -216,7 +236,7 @@ export function MemberDecision({
           <Button
             {...workspaceActionProps}
             loading={saving}
-            disabled={canReview && (!review.data || review.isFetching || !!error)}
+            disabled={stale || (canReview && (!review.data || review.isFetching || !!error))}
             onClick={() =>
               canReview
                 ? submit.mutate()
@@ -224,6 +244,7 @@ export function MemberDecision({
                     {
                       collectionId,
                       titleId,
+                      expectedAutomatic: action === 'Skip',
                     },
                     {
                       onSuccess: close,

@@ -9462,7 +9462,9 @@ export type DeleteCollectionItemData = {
         collectionId: string;
         titleId: string;
     };
-    query?: never;
+    query: {
+        expectedAutomatic: boolean;
+    };
     url: '/api/collections/{collectionId}/items/{titleId}';
 };
 
@@ -9475,6 +9477,10 @@ export type DeleteCollectionItemErrors = {
      * Not Found
      */
     404: ProblemDetails;
+    /**
+     * Conflict
+     */
+    409: ProblemDetails;
 };
 
 export type DeleteCollectionItemError = DeleteCollectionItemErrors[keyof DeleteCollectionItemErrors];

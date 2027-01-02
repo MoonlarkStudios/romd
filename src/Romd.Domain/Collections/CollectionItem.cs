@@ -27,6 +27,7 @@ public sealed class CollectionItem
     public int CollectionId { get; private set; }
     public int TitleId { get; private set; }
     public int SortOrder { get; private set; }
+    public bool FollowsRule { get; private init; }
 
     /// <summary>
     ///     Optional user note for this item in the collection (max 500 characters).
@@ -61,9 +62,10 @@ public sealed class CollectionItem
         int titleId,
         int sortOrder,
         string? note,
-        DateTimeOffset addedAt)
+        DateTimeOffset addedAt,
+        bool followsRule = false)
     {
-        return new CollectionItem(id, collectionId, titleId, sortOrder, note, addedAt);
+        return new CollectionItem(id, collectionId, titleId, sortOrder, note, addedAt) { FollowsRule = followsRule };
     }
 
     internal void UpdateSortOrder(int sortOrder) => SortOrder = sortOrder;

@@ -34,6 +34,13 @@ update. Choose **Invalid library rules** to find libraries that need repair
 before publication. The Dashboard links to these same lists. Returning from a
 library keeps your search and status filter.
 
+If **Edit library** shows **Rebuild this library**, the draft uses an older
+selection model or inherits games or shelves from another library. Choose
+**New library** and rebuild the lineup with collections and bundles.
+Recreate the shelf order, featured shelves, audience limits and exceptions.
+Preview and publish the replacement, then update memberships in **People**.
+The original library stays in place until you retire it.
+
 ## Browse published games
 
 In **Games**, **Live** shows what people can access now. Use **Preview →
@@ -327,8 +334,9 @@ assigned to …**. If the draft or impact changed, check the updated review
 before continuing.
 
 Confirm **Publish library** the first time or **Publish changes** later.
-A pending Dynamic collection refresh can block publication when access
-depends on that collection. Wait for the refresh or
+A pending or failed Dynamic refresh blocks publication for both game
+sources and shelves. This includes a collection used only as a shelf,
+even when game access is unchanged. Wait for a successful refresh or
 [review and retry](collection-workspace.md#choose-automatic-updates).
 Check the publication job and its outcome.
 

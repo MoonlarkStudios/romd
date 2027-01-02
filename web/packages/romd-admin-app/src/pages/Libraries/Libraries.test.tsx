@@ -3337,6 +3337,45 @@ describe('existing library dependencies', () => {
     },
   };
 
+  it.each([
+    {
+      sourceLibraryId: source.id,
+    },
+    {
+      inheritCollections: true,
+    },
+    {
+      libraryInputs: [
+        {
+          libraryId: source.id,
+          mode: 'LiveRules',
+          role: 'Exclude',
+        },
+      ],
+    },
+  ])('directs inherited drafts to a rebuild before editing %o', async (dependency) => {
+    vi.mocked(getLibrarySetup).mockResolvedValue({
+      data: {
+        ...library,
+        revision: 'inherited-version',
+        configuration: {
+          ...defaultLibraryConfiguration,
+          titleSelectionMode: 'Builder',
+          ...dependency,
+        },
+      },
+    } as never);
+    render(<LibrarySetup libraryId={library.id} />);
+    expect(await screen.findByText('Rebuild this library')).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'New library',
+      }),
+    ).toHaveAttribute('href', '/libraries?new=1');
+    expect(screen.queryByText('Audience limits')).not.toBeInTheDocument();
+    expect(updateLibrarySetup).not.toHaveBeenCalled();
+  });
+
   it('shows both the published limit and Live rules exclusion on the same linked library', async () => {
     vi.mocked(listLibraries).mockResolvedValue({
       data: finalPage([

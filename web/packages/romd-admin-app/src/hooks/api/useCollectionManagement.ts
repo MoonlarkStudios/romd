@@ -362,11 +362,22 @@ export function useAddCollectionItem() {
 
 export function useRemoveCollectionItem() {
   return useItemMutation(
-    async ({ collectionId, titleId }: { collectionId: string; titleId: string }) => {
+    async ({
+      collectionId,
+      titleId,
+      expectedAutomatic,
+    }: {
+      collectionId: string;
+      titleId: string;
+      expectedAutomatic: boolean;
+    }) => {
       const response = await deleteCollectionItem({
         path: {
           collectionId,
           titleId,
+        },
+        query: {
+          expectedAutomatic,
         },
       });
       if (response.error) {

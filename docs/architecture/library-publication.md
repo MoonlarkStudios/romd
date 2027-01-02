@@ -279,7 +279,7 @@ separately and retried after 30 seconds. A clean empty result can commit.
 
 A pending or failed Smart source blocks Draft review, publication acceptance
 and activation for Include, Require, Exclude and Live rules descendants.
-A pending Dynamic shelf also blocks publication, including shelf-only use.
+A pending or failed Dynamic shelf refresh also blocks publication, including shelf-only use.
 A refresh updates drafts and leaves published shelves intact.
 
 For a collection, `rules.replaceGroups` proposes the full set of conditions.
@@ -315,6 +315,13 @@ insert under the item mutation lock. Rule changes rotate the membership
 revision even if no items move. Both writes commit atomically and neither
 publishes a library. A retry after a committed write encounters the changed
 revision. Reload and check the saved membership if the response was lost.
+
+Contributor `DELETE /api/collections/{collectionId}/items/{titleId}` requires
+the observed membership in the `expectedAutomatic` query parameter. Use
+`false` to release a handpick and `true` to skip an automatic game. Under
+the collection lock the handler returns 404 for an absent item or 409 for
+a changed membership type before writing. Replaying a release after a
+matching handpick became automatic preserves the game, order and note.
 
 ## Saved audience previews
 
