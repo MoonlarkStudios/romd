@@ -15,16 +15,46 @@
 .collectionLink:focus-visible { outline: 3px solid var(--mantine-color-teal-6); outline-offset: -3px; }
 .art { width: 42px; height: 56px; flex-shrink: 0; object-fit: cover; border-radius: 4px; background: var(--mantine-color-default-hover); display: grid; place-items: center; color: var(--mantine-color-dimmed); }
 .heroArt { width: 100px; height: 132px; object-fit: cover; border-radius: 12px; flex-shrink: 0; }
-.build { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 28px; align-items: start; }
 .panel { composes: panel from "../../components/Workspace/Workspace.module.css"; }
 .results { max-height: 650px; overflow-y: auto; scrollbar-gutter: stable; }
 .catalogRow { display: flex; align-items: center; gap: 14px; padding: 14px 2px; border-bottom: 1px solid var(--mantine-color-default-border); }
 .catalogGameLabel { flex: 1; min-width: 0; cursor: pointer; }
-.shared { border-bottom: 1px solid var(--mantine-color-default-border); padding: 8px 0 16px; }
-.mobileToggle { display: none; }
-@media (max-width: 1050px) { .build { display: block; } .mobileToggle { display: flex; } .mobileHidden { display: none; } }
 @media (max-width: 600px) { .heroArt { width: 64px; height: 84px; } .listRow { gap: 12px; } }
 .tabs { composes: tabs from "../../components/Workspace/Workspace.module.css"; }
 .tabsList { composes: tabsList from "../../components/Workspace/Workspace.module.css"; }
 .tab { composes: tab from "../../components/Workspace/Workspace.module.css"; }
 .sectionHeading { composes: sectionHeading from "../../components/Workspace/Workspace.module.css"; }
+.gameFilters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--mantine-spacing-xs); }
+.gameFilters > :only-child { grid-column: 1 / -1; }
+.pageTop { composes: pageTop from "../Libraries/LibraryBrowser.module.css"; }
+.gameToolbar { composes: toolbar from "../Libraries/LibraryBrowser.module.css"; }
+.range { composes: range from "../Libraries/LibraryBrowser.module.css"; }
+.gameToolbar + .list { margin-top: calc(-1 * var(--mantine-spacing-sm)); border-top: 0; }
+.member, .usageRow { padding-block: var(--mantine-spacing-sm); border-bottom: 1px solid var(--mantine-color-default-border); }
+.member { display: flex; align-items: center; gap: var(--mantine-spacing-sm); }
+.rank { min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.memberName { min-width: 0; overflow-wrap: anywhere; flex: 1; }
+.memberActions { flex-shrink: 0; }
+.member[data-order-row] { scroll-margin-block-start: calc(var(--app-shell-header-offset, 60px) + 5rem); }
+.memberName .gameName { color: inherit; text-decoration: none; }
+.memberName .gameName:is(:hover, :focus-visible) { color: var(--mantine-primary-color-light-color); text-decoration: underline; text-underline-offset: 0.18em; }
+.usageBody { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto; align-items: center; gap: var(--mantine-spacing-sm); }
+.usageRow { display: grid; gap: var(--mantine-spacing-sm); }
+@media (max-width: 900px) {
+  .usageBody { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 650px) {
+  .member { flex-wrap: wrap; gap: var(--mantine-spacing-xs); }
+  .member:not([data-order-row]) .memberName { flex-basis: 55%; }
+  .member[data-order-row] { flex-wrap: nowrap; }
+  .memberActions { margin-left: auto; }
+  .rank { min-width: 2em; }
+  .gameFilters { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+  .usageBody > :first-child, .usageBody > :last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 28em) {
+  .member[data-order-row] .memberActions { flex-direction: column; }
+}
+@media (max-width: 22em) {
+  .gameFilters { grid-template-columns: minmax(0, 1fr); }
+}

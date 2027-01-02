@@ -39,6 +39,7 @@ public sealed class Collection
     }
 
     public int Id { get; private set; }
+    public CollectionBehavior Behavior { get; private init; }
 
     /// <summary>
     ///     Display name for the collection (required, max 200 characters).
@@ -112,9 +113,9 @@ public sealed class Collection
         bool isSystem,
         int sortOrder,
         DateTimeOffset createdAt,
-        IEnumerable<CollectionItem>? items = null)
+        IEnumerable<CollectionItem>? items = null, CollectionBehavior behavior = CollectionBehavior.Curated)
     {
-        return new Collection(id, name, description, coverMediaId, platformId, isSystem, sortOrder, createdAt, items);
+        return new Collection(id, name, description, coverMediaId, platformId, isSystem, sortOrder, createdAt, items) { Behavior = behavior };
     }
 
     /// <summary>

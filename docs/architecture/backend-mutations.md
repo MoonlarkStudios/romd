@@ -126,7 +126,9 @@ worker runtime needs `TEMP` privilege on the database.
 After acquiring the fence, a materialization job locks its execution row and
 revalidates the lease. Cancellation and lease renewal can proceed while the
 worker queues for the fence. The revision check then locks and updates the
-library row before the projection writes. The factory returns the transaction
+library row before the projection writes. The worker snapshots the shelf
+layout, shared copy, eligible items and exception review baseline with
+the newly materialized titles. The factory returns the transaction
 and whether that check accepted the candidate. The caller commits publication,
 the job outcome, and the outbox event in one transaction. Invalidating a
 candidate likewise executes its SQL inside the caller's transaction.
@@ -174,13 +176,37 @@ sources. `LibraryCollectionSources` has a reverse index and a restrictive
 foreign key. Removing an active source returns 409, including a racing
 foreign-key conflict. Deleting a library removes its own source links.
 
-The `collection_selection_changed` trigger covers membership changes,
-including title merges and cascading removal. It updates each affected
-`MembershipRevision`, then rotates publication revisions on direct
-users of those sources and their Live rules descendants. It locks each
-level in library ID order before reading the next. Additions preserve
-any pending removal flag. Removals and substitutions set it. No trigger
-writes published projections or schedules a publication.
+The `collection_selection_changed` function handles membership changes.
+For inserts and deletes the statement triggers collect distinct collection
+IDs from the transition table, including cascades. Empty statements do
+nothing. Row updates compare both IDs to handle title merges and moves.
+The function locks affected collections in ID order with `FOR NO KEY UPDATE`,
+rotates each `MembershipRevision` once, then rotates publication revisions on
+direct users of those sources and their Live rules descendants. It locks each
+level in library ID order before reading the next. Additions preserve pending
+removal flags. Exclusions, Live rules, removals and substitutions also mark
+the affected drafts for materialization. Published projections stay intact.
+
+`CollectionMembershipBatchTests` measures transaction-local row update deltas
+at 30,000 games. The reviewed write also sets the final receipt revision.
+A Dynamic refresh can invalidate once for departures and once for arrivals.
+An unchanged refresh leaves review revisions alone.
+
+When a builder selection includes a collection source, the review resolves
+followed filters against the full catalog and applies library limits only to
+the draft projection. The receipt binds the intended source and the observed
+membership, rules, pins and behavior. Reuse locks the chosen collection with
+the existing sources before taking the library graph lock and rechecking the
+receipt. Creation flushes the new row for its ID, then writes membership,
+rules, any Smart observation, the draft link and local picks in one transaction.
+A failed link rolls back the new row. Replaying a completed request fails the
+draft revision check. This path writes no placement or published projection.
+
+Smart refreshes use the same collection lock. Each transaction stages the
+entire membership change before activating the new catalog observation.
+A title merge preserves a pin from either duplicate and carries exceptions
+to the surviving title unless a handpick keeps it. See the
+[Smart refresh flow](library-publication.md#reviewed-catalog-selections).
 
 Collection writes validate normalized names (200 characters), descriptions
 (2,000 characters), and item notes (500 characters) before changing state;
@@ -191,15 +217,17 @@ prevents a concurrent media deletion from invalidating the accepted foreign key
 before commit. Missing media is a field error; deletion after commit keeps the
 existing foreign-key behavior of clearing the cover.
 
-Add, remove, reorder and item-note commands run in one
-`ExecuteInTransactionAsync` callback each. The callback first calls
-`LockForItemMutationStagedAsync`, which takes `SELECT ... FOR UPDATE` on the
-collection row and only then reads details and membership. Item mutations on one
-collection therefore serialize, and each decides from committed state. The
-callback then stages one purpose-specific write: insert one item, delete one
-item and compact the remaining order, set one note, or apply an ordering. None
-of these writes deletes or recreates items absent from a snapshot, and none
-writes collection details. Concurrent semantics:
+Item writes share a transaction lock on the collection. Note edits and a
+move to one position use `LockForAppendStagedAsync` and
+`GetMemberForUpdateAsync` to read the target without loading every member.
+The move updates the affected range and preserves the other entries' order.
+A note changes neither membership nor automatic status. Pinning is explicit.
+Removing an automatic game records a skip. The
+[reviewed selection](library-publication.md#reviewed-catalog-selections)
+binds relevant notes and membership before applying removals. Notes leave
+with their membership row.
+
+Concurrent operations have these outcomes.
 
 | Overlap | Outcome |
 | --- | --- |
@@ -209,7 +237,7 @@ writes collection details. Concurrent semantics:
 | Remove of an already-removed title | `Collections.TitleNotInCollection` (404); nothing is written. |
 | Note on a removed title | `Collections.TitleNotInCollection` (404); nothing is written. |
 | Reorder whose title set differs from current membership | Rejected with `Collections.ReorderMismatch` (400) and nothing is written. Orderings are not merged; the client reloads and reorders. |
-| Note and reorder | Both persist: a note write changes only `Note`, an ordering only `SortOrder`. |
+| Note and reorder | Both persist. A note changes only `Note`. Ordering changes only `SortOrder`. |
 | Item mutation and details edit | Both persist. The row lock serializes them, and neither writes the other's columns. |
 
 Item IDs, `AddedAt` and unrelated notes are preserved. Business errors,
@@ -365,6 +393,23 @@ runtime credentials and retries the request once with a fresh token and request
 body. A second 401 ends the operation; a rejected batch does not fan out into
 individual retries.
 
+## Library membership changes
+
+Both People and Users read the admin resource
+`GET /api/users/{userId}/library-access` and send its ETag in `If-Match`
+on `PATCH`. The application holds the account access lock and then the
+user's WebDAV lock while comparing the revision, updating the starting
+assignment and secondary grants, and revoking sessions and tokens. A stale
+review returns 412. A repeated action on a current revision leaves sessions
+and audit history alone. Removal of a starting grant requires its replacement
+in the same write whenever another grant remains.
+
+The command owns the transaction and flushes staged membership and audit
+rows before reading the new revision. The security stamp changes together
+with [connection pins and revocations](vfs.md#registered-connections).
+The account access check accepts a library ID to inspect a particular live
+membership. Omitting it checks the starting library.
+
 ## Consumer account writes
 
 VFS create, rotate and revoke commands own their short mutation boundary through
@@ -518,13 +563,16 @@ contention. A positive collection input uses the allowed systems as a
 conservative bound. This covers a concurrent collection addition even when
 a title was absent when tracking changed, at the cost of occasional extra reviews.
 
-Additive invalidation takes shared transaction advisory locks for the changed
+Both additive and access-narrowing writes take shared transaction advisory locks for the changed
 platform and the wildcard, even when it finds no eligible library. This also
 covers a configuration edit that makes an in-flight writer relevant to a
 subsequent claim. The two-integer advisory family 153 reserves key 0 for the
 wildcard and uses platform IDs for filtered policies. A claim tries the relevant
-platform keys exclusively, or the wildcard for all-system and handpicked
-policies. It confirms the revision used to choose that scope and clears the
+platform keys exclusively, or the wildcard for all-system policies and
+individual allowances. Reviewed Builder publication with allowances also
+tries the wildcard without waiting after locking the target library. This
+covers the first off-system allowance even when the rating writer saw no
+affected libraries. It confirms the revision used to choose that scope and clears the
 flag when it is set. A claim tries its advisory and row locks without joining
 a wait queue and finishes outside the caller's snapshot or topology fence.
 Activation and review acceptance require the claimed revision to still match.

@@ -2,8 +2,8 @@ import {
   Accordion,
   Alert,
   Button,
-  Divider,
   Group,
+  Modal,
   MultiSelect,
   Select,
   Stack,
@@ -12,622 +12,603 @@ import {
   TextInput,
   Title,
 } from '@mantine/core';
-import type { Library, LibraryConfiguration, RatingBoard } from '@romd/admin-api-client';
-import { type ReactNode, useEffect, useId, useState } from 'react';
-import { useDraft } from '../../components/Administration/DraftGuard';
+import type { Library, RatingBoard } from '@romd/admin-api-client';
+import { IconArrowBackUp, IconArrowLeft, IconChevronRight } from '@tabler/icons-react';
+import { useEffect, useState } from 'react';
+import { useDraft, useDraftGuard } from '../../components/Administration/DraftGuard';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useDats } from '../../hooks/api/useDats';
-import {
-  ApiClientError,
-  useCatalogFilterFacets,
-  useLibraries,
-  useUpdateLibrary,
-} from '../../hooks/api/useLibraryManagement';
-import { usePlatforms } from '../../hooks/api/usePlatforms';
-import { HandpickConversion } from './HandpickConversion';
+import { ApiClientError, useUpdateLibrary } from '../../hooks/api/useLibraryManagement';
+import editor from './BundlePicker.module.css';
+import { CollectionSources } from './CollectionSources';
 import classes from './Libraries.module.css';
-import { LibraryBuilder } from './LibraryBuilder';
+import { AudienceLimits } from './LibraryBuilder';
 import { LibraryDiscSets } from './LibraryDiscSets';
-import { LibrarySource, requiresSource } from './LibrarySource';
-import { TitleOverridePicker, toConfiguration, toFormState } from './libraryForm';
+import { DraftResults, draftDelta, useDraftPreview } from './LibraryGames';
+import {
+  type LibraryFormState,
+  reconcileLibraryEdit,
+  toConfiguration,
+  toFormState,
+} from './libraryForm';
 import {
   type MaxMinimumAgeValue,
   maxMinimumAgeOptions,
-  titleSelectionModeOptions,
   type UnknownMetadataPolicyValue,
   unknownMetadataPolicyOptions,
 } from './libraryOptions';
 
-export type GameOverride = (id: string, action: 'Automatic' | 'Include' | 'Exclude') => void;
-
-export function LibraryRules({
-  library,
-  section,
-  onDirtyChange,
-  layout,
-  onPreview,
-}: {
+type Props = {
   library: Library;
-  onPreview?: () => void;
-  onDirtyChange?: (dirty: boolean) => void;
-  layout?: (
-    editor: ReactNode,
-    configuration: LibraryConfiguration,
-    override: GameOverride,
-    saving: boolean,
-  ) => ReactNode;
-  section: 'games' | 'settings';
-}) {
-  const formId = useId();
-  const [preserve, setPreserve] = useState(false);
-  const [needsRecheck, setNeedsRecheck] = useState(false);
-  function clearConversion() {
-    setPreserve(false);
-    setNeedsRecheck(false);
-  }
-  const [form, setForm] = useState(() => toFormState(library));
-  const [saved, setSaved] = useState(() => JSON.stringify(toFormState(library)));
-  const update = useUpdateLibrary();
-  const platforms = usePlatforms();
-  const dats = useDats();
-  const facets = useCatalogFilterFacets();
-  const summaries = useLibraries(
-    section === 'games' && form.titleSelectionMode === 'Builder' && !library.collectionIds,
-  );
-  const shelves =
-    library.collectionIds ?? summaries.data?.find((item) => item.id === library.id)?.collectionIds;
-  const needsLibrary = section === 'games' && requiresSource(form);
-  const dirty = saved !== JSON.stringify(form);
-  useDraft(
-    dirty,
-    'Your edits have not been saved. Stay here to finish, or discard them.',
-    update.isPending,
-  );
+  onDirtyChange: (dirty: boolean) => void;
+};
+
+function useEditorGuard(dirty: boolean, saving: boolean, onDirtyChange: Props['onDirtyChange']) {
+  useDraft(dirty, 'Your edits have not been saved. Stay here to finish, or discard them.', saving);
   useEffect(() => {
-    onDirtyChange?.(dirty);
+    onDirtyChange(dirty || saving);
   }, [
     dirty,
+    saving,
     onDirtyChange,
   ]);
   useEffect(
-    () => () => onDirtyChange?.(false),
+    () => () => onDirtyChange(false),
     [
       onDirtyChange,
     ],
   );
+}
+
+function LibraryDetails({ library, onDirtyChange }: Props) {
+  const [form, setForm] = useState(() => ({
+    name: library.name,
+    isDefault: library.isDefault,
+  }));
+  const update = useUpdateLibrary();
+  const dirty = form.name !== library.name || form.isDefault !== library.isDefault;
+  useEditorGuard(dirty, update.isPending, onDirtyChange);
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) =>
-    setForm((current) => ({
-      ...current,
+    setForm({
+      ...form,
       [key]: value,
-    }));
-  const savedMode = library.configuration?.titleSelectionMode;
-  if (savedMode != null && !titleSelectionModeOptions.some((option) => option.value === savedMode))
-    return (
-      <Alert color="yellow">
-        This selection mode requires a newer version of Admin. Refresh before editing.
-      </Alert>
-    );
-  const override: GameOverride = (id, action) => {
-    if (update.isPending) return;
-    if (preserve) setNeedsRecheck(true);
-    setForm((current) => ({
-      ...current,
-      includeTitleIds: [
-        ...current.includeTitleIds.filter((item) => item !== id),
-        ...(action === 'Include'
-          ? [
-              id,
-            ]
-          : []),
-      ],
-      excludeTitleIds: [
-        ...current.excludeTitleIds.filter((item) => item !== id),
-        ...(action === 'Exclude'
-          ? [
-              id,
-            ]
-          : []),
-      ],
-    }));
-  };
-  const editor = (
+    });
+  return (
     <form
-      id={formId}
-      onSubmit={async (e) => {
+      onSubmit={(e) => {
         e.preventDefault();
-        if (needsRecheck || needsLibrary || update.isPending || !dirty) return;
-        const preview =
-          (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'preview';
-        try {
-          await update.mutateAsync({
-            libraryId: library.id,
-            request: {
-              name: section === 'settings' ? form.name.trim() : library.name,
-              configuration:
-                section === 'games' || !library.configuration
-                  ? toConfiguration(form)
-                  : {
-                      ...library.configuration,
-                    },
-              ...(preserve
-                ? {
-                    preserveHandpicks: true,
-                  }
-                : {}),
-              isDefault: section === 'settings' ? form.isDefault : library.isDefault,
-            },
-          });
-          setSaved(JSON.stringify(form));
-          clearConversion();
-          if (preview) onPreview?.();
-        } catch (error) {
-          if (preserve && error instanceof ApiClientError && error.status === 409) {
-            setNeedsRecheck(true);
-          }
-        }
+        if (!dirty || !form.name.trim() || update.isPending) return;
+        update.mutate({
+          libraryId: library.id,
+          request: {
+            name: form.name.trim(),
+            isDefault: form.isDefault,
+          },
+        });
       }}
     >
-      <Stack
-        renderRoot={(props) => (
-          <fieldset
-            {...props}
-            disabled={update.isPending}
-          />
-        )}
-        gap="xl"
-        miw={0}
-        m={0}
-        className={classes.panel}
+      <Stack>
+        <TextInput
+          label="Library name"
+          required
+          maxLength={200}
+          value={form.name}
+          onChange={(e) => set('name', e.currentTarget.value)}
+        />
+        <Switch
+          label="Default library"
+          description="Use this audience when assigning the default library to people. Existing assignments do not change."
+          checked={form.isDefault}
+          onChange={(e) => set('isDefault', e.currentTarget.checked)}
+        />
+
+        {update.isError && <Alert color="red">{update.error.message}</Alert>}
+        <Group justify="flex-end">
+          <Button
+            variant="subtle"
+            disabled={!dirty || update.isPending}
+            onClick={() =>
+              setForm({
+                name: library.name,
+                isDefault: library.isDefault,
+              })
+            }
+          >
+            Reset
+          </Button>
+          <Button
+            {...workspaceActionProps}
+            type="submit"
+            loading={update.isPending}
+            disabled={!dirty || !form.name.trim()}
+          >
+            Save changes
+          </Button>
+        </Group>
+      </Stack>
+    </form>
+  );
+}
+
+function Limits({
+  library,
+  form,
+  onChange,
+}: {
+  library: Library;
+  form: LibraryFormState;
+  onChange: (form: LibraryFormState) => void;
+}) {
+  const dats = useDats();
+  const set = <K extends keyof LibraryFormState>(key: K, value: LibraryFormState[K]) =>
+    onChange({
+      ...form,
+      [key]: value,
+    });
+  return (
+    <Stack
+      gap="lg"
+      className={classes.panel}
+    >
+      <AudienceLimits
+        value={form}
+        onChange={(patch) =>
+          onChange({
+            ...form,
+            ...patch,
+          })
+        }
+      />
+      <Switch
+        label="Include untracked titles"
+        description="Allow untracked games supplied by collections. All tracked games still follows tracking."
+        checked={form.includeUntrackedTitles}
+        onChange={(e) => set('includeUntrackedTitles', e.currentTarget.checked)}
+      />
+      <div>
+        <Title
+          order={2}
+          className={classes.sectionHeading}
+        >
+          Content ratings
+        </Title>
+        <Text
+          c="dimmed"
+          mt="xs"
+        >
+          Choose which ratings this audience can access through collections.
+        </Text>
+      </div>
+      <Select
+        label="Maximum content-rating age"
+        description="The age assigned by rating boards, including ESRB. By default, the strictest available board rating is used."
+        data={
+          maxMinimumAgeOptions.some((o) => o.value === form.maxMinimumAge)
+            ? maxMinimumAgeOptions
+            : [
+                ...maxMinimumAgeOptions,
+                {
+                  value: form.maxMinimumAge,
+                  label: `${form.maxMinimumAge}+`,
+                },
+              ]
+        }
+        value={form.maxMinimumAge}
+        allowDeselect={false}
+        onChange={(v) => {
+          if (v) set('maxMinimumAge', v as MaxMinimumAgeValue);
+        }}
+      />
+      <Text
+        size="sm"
+        c="dimmed"
       >
-        {library.configuration === null && (
-          <Alert color="yellow">
-            This library’s saved rules need repair. Saving replaces them with the rules shown here.
-          </Alert>
-        )}
-        {section === 'games' && (
-          <>
-            <Title
-              order={2}
-              className={classes.sectionHeading}
-            >
-              Game selection
-            </Title>
-            {form.titleSelectionMode === 'Builder' ? (
-              <>
-                {savedMode === 'Rules' && (
-                  <Alert
-                    color="yellow"
-                    title="Review changed limits"
-                  >
-                    Individual additions now follow genre and library limits. Check removed games
-                    before saving.
-                  </Alert>
-                )}
-                {savedMode === 'IncludeOnly' && (
-                  <HandpickConversion
-                    form={form}
-                    library={library}
-                    key={needsRecheck ? 'recheck' : 'compare'}
-                    preserve={preserve && !needsRecheck}
-                    apply={(patch, guard) => {
-                      update.reset();
-                      setPreserve(guard);
-                      setNeedsRecheck(false);
-                      setForm((current) => ({
-                        ...current,
-                        ...patch,
-                      }));
-                    }}
-                  />
-                )}
-                <LibraryBuilder
-                  currentId={library.id}
-                  value={form}
-                  shelves={shelves}
-                  onChange={(patch) => {
-                    if (
-                      preserve &&
-                      Object.keys(patch).some((key) =>
-                        [
-                          'libraryInputs',
-                          'sourceLibraryId',
-                          'sourceMode',
-                          'sourceCollectionIds',
-                          'requiredCollectionIds',
-                          'excludedCollectionIds',
-                          'includeTitleIds',
-                          'excludeTitleIds',
-                          'includeMatchingGames',
-                          'matchingSystemKeys',
-                          'matchingGenres',
-                        ].includes(key),
-                      )
-                    )
-                      setNeedsRecheck(true);
-                    setForm((current) => ({
-                      ...current,
-                      ...patch,
-                    }));
-                  }}
-                />
-              </>
-            ) : (
-              <>
-                <Group justify="space-between">
-                  <Text size="sm">
-                    {form.titleSelectionMode === 'Rules' ? 'Selected by rules' : 'Handpicked games'}
-                  </Text>
-                  <Button
-                    variant="light"
-                    type="button"
-                    onClick={() =>
-                      setForm((current) => ({
-                        ...current,
-                        titleSelectionMode: 'Builder',
-                        includeMatchingGames: current.titleSelectionMode === 'Rules',
-                        allowedSystemKeys:
-                          current.titleSelectionMode === 'Rules' ? current.allowedSystemKeys : [],
-                        allowedGenres:
-                          current.titleSelectionMode === 'Rules' ? current.allowedGenres : [],
-                        includeTitleIds: current.includeTitleIds.filter(
-                          (id) => !current.excludeTitleIds.includes(id),
-                        ),
-                      }))
-                    }
-                  >
-                    Use library builder
-                  </Button>
-                </Group>
-                <Divider label="Optional library limit" />
-                <LibrarySource
-                  currentId={library.id}
-                  value={form}
-                  onChange={(settings) =>
-                    setForm((current) => ({
-                      ...current,
-                      ...settings,
-                    }))
-                  }
-                />
-              </>
-            )}
-            <Switch
-              label="Include untracked titles"
-              description="Leave off to show tracked games only."
-              checked={form.includeUntrackedTitles}
-              onChange={(e) => set('includeUntrackedTitles', e.currentTarget.checked)}
-            />
-            {form.titleSelectionMode === 'Rules' ? (
-              <>
-                <MultiSelect
-                  label="Systems"
-                  placeholder={form.allowedSystemKeys.length ? undefined : 'All systems'}
-                  searchable
-                  data={(platforms.data ?? []).map((p) => ({
-                    value: p.key,
-                    label: p.name,
-                  }))}
-                  value={form.allowedSystemKeys}
-                  onChange={(value) => set('allowedSystemKeys', value)}
-                />
-                <MultiSelect
-                  label="Genres"
-                  placeholder={form.allowedGenres.length ? undefined : 'All genres'}
-                  searchable
-                  data={(facets.data?.genres ?? []).map((g) => ({
-                    value: g.value,
-                    label: g.value,
-                  }))}
-                  value={form.allowedGenres}
-                  onChange={(value) => set('allowedGenres', value)}
-                />
-                <Select
-                  label="When a genre is unknown"
-                  data={unknownMetadataPolicyOptions}
-                  value={form.unknownGenrePolicy}
-                  allowDeselect={false}
-                  onChange={(value) => {
-                    if (value) set('unknownGenrePolicy', value as UnknownMetadataPolicyValue);
-                  }}
-                />
-                <Divider />
-                <TitleOverridePicker
-                  label="Include specific games"
-                  description={
-                    form.sourceLibraryId
-                      ? 'These additions can come from outside the source and bypass genre filters. System, tracking and rating limits still apply.'
-                      : 'Bypasses genre filters. System, tracking, and rating limits still apply.'
-                  }
-                  value={form.includeTitleIds}
-                  onChange={(value) => set('includeTitleIds', value)}
-                />
-                <TitleOverridePicker
-                  label="Exclude specific games"
-                  localFirst
-                  value={form.excludeTitleIds}
-                  onChange={(value) => set('excludeTitleIds', value)}
-                />
-              </>
-            ) : form.titleSelectionMode === 'IncludeOnly' ? (
-              <TitleOverridePicker
-                label="Handpicked games"
-                localFirst
-                description={
-                  form.sourceLibraryId
-                    ? 'Handpicked games must also qualify in the source library. Tracking and rating limits still apply.'
-                    : 'Tracking and rating limits still apply.'
+        ESRB age equivalents are Everyone (0), Everyone 10+ (10), Teen (13), Mature (17), Adults
+        Only (18). A ceiling includes lower rated ages too. Other boards can affect the result.
+      </Text>
+      <Select
+        label="When a game has no rating"
+        description="Games held for review stay hidden until their rating or your policy changes."
+        data={unknownMetadataPolicyOptions}
+        value={form.unknownRatingPolicy}
+        allowDeselect={false}
+        onChange={(v) => {
+          if (v) set('unknownRatingPolicy', v as UnknownMetadataPolicyValue);
+        }}
+      />
+      <Accordion
+        variant="separated"
+        radius="md"
+      >
+        <Accordion.Item value="ratings">
+          <Accordion.Control>Rating sources and exceptions</Accordion.Control>
+          <Accordion.Panel>
+            <Stack>
+              <Select
+                label="How ratings are combined"
+                data={[
+                  {
+                    value: 'Strictest',
+                    label: 'Use the strictest rating',
+                  },
+                  {
+                    value: 'Preferred',
+                    label: 'Use the first available preferred board',
+                  },
+                ]}
+                value={form.contentRatingBasisSelection}
+                allowDeselect={false}
+                onChange={(v) =>
+                  set('contentRatingBasisSelection', v === 'Preferred' ? 'Preferred' : 'Strictest')
                 }
-                value={form.includeTitleIds}
-                onChange={(value) => set('includeTitleIds', value)}
               />
-            ) : null}
-          </>
-        )}
-        {section === 'games' && (
-          <>
-            <div>
-              <Title
-                order={2}
-                className={classes.sectionHeading}
-              >
-                Content ratings
-              </Title>
+              {form.contentRatingBasisSelection === 'Preferred' && (
+                <MultiSelect
+                  label="Rating board preference"
+                  description="Ordered by selection. Remove and select a board again to move it to the end."
+                  data={[
+                    {
+                      value: 'Esrb',
+                      label: 'ESRB · North America',
+                    },
+                    {
+                      value: 'Pegi',
+                      label: 'PEGI · Europe',
+                    },
+                    {
+                      value: 'Cero',
+                      label: 'CERO · Japan',
+                    },
+                    {
+                      value: 'Usk',
+                      label: 'USK · Germany',
+                    },
+                    {
+                      value: 'Grac',
+                      label: 'GRAC · South Korea',
+                    },
+                    {
+                      value: 'ClassInd',
+                      label: 'ClassInd · Brazil',
+                    },
+                    {
+                      value: 'Acb',
+                      label: 'ACB · Australia',
+                    },
+                  ]}
+                  value={form.contentRatingBoardPreference}
+                  onChange={(v) => set('contentRatingBoardPreference', v as RatingBoard[])}
+                />
+              )}
               <Text
+                size="sm"
                 c="dimmed"
-                mt="xs"
               >
-                Applies to all games, including shared collections.
+                {form.contentRatingBasisSelection === 'Strictest'
+                  ? 'Uses the highest age across available rating boards. Board preference does not affect this mode.'
+                  : 'Uses the first available rating in your board order. Games without a usable rating follow your unrated-game policy.'}
               </Text>
-            </div>
-            <Select
-              label="Maximum content-rating age"
-              description="The age assigned by rating boards, including ESRB. By default, the strictest available board rating is used."
-              data={maxMinimumAgeOptions}
-              value={form.maxMinimumAge}
-              allowDeselect={false}
-              onChange={(v) => {
-                if (v) set('maxMinimumAge', v as MaxMinimumAgeValue);
-              }}
+              <Switch
+                label="Allow refused classifications"
+                checked={form.allowRefusedClassification}
+                onChange={(e) => set('allowRefusedClassification', e.currentTarget.checked)}
+              />
+            </Stack>
+          </Accordion.Panel>
+        </Accordion.Item>
+      </Accordion>
+      <Switch
+        label="Include missing games"
+        description="Allow games you do not own to appear where the client supports missing games. Collection shelves show owned games."
+        checked={form.showMissingGames}
+        onChange={(e) => set('showMissingGames', e.currentTarget.checked)}
+      />
+      <Accordion
+        variant="separated"
+        radius="md"
+      >
+        <Accordion.Item value="sources">
+          <Accordion.Control>Release exclusions and disc sets</Accordion.Control>
+          <Accordion.Panel>
+            <MultiSelect
+              label="Excluded DAT files"
+              description="Releases available only from these sources are excluded."
+              searchable
+              data={(dats.data ?? []).map((d) => ({
+                value: d.id,
+                label: d.name,
+              }))}
+              value={form.excludedDatIds}
+              onChange={(value) => set('excludedDatIds', value)}
             />
-            <Text
-              size="sm"
-              c="dimmed"
-            >
-              ESRB age equivalents: Everyone (0), Everyone 10+ (10), Teen (13), Mature (17), Adults
-              Only (18). A ceiling includes lower rated ages too; other boards can affect the
-              result.
-            </Text>
-            <Select
-              label="When a game has no rating"
-              description="Games held for review stay hidden until their rating or your policy changes."
-              data={unknownMetadataPolicyOptions}
-              value={form.unknownRatingPolicy}
-              allowDeselect={false}
-              onChange={(v) => {
-                if (v) set('unknownRatingPolicy', v as UnknownMetadataPolicyValue);
-              }}
-            />
-            <Accordion
-              variant="separated"
-              radius="md"
-            >
-              <Accordion.Item value="ratings">
-                <Accordion.Control>Rating sources and exceptions</Accordion.Control>
-                <Accordion.Panel>
-                  <Stack>
-                    <Select
-                      label="How ratings are combined"
-                      data={[
-                        {
-                          value: 'Strictest',
-                          label: 'Use the strictest rating',
-                        },
-                        {
-                          value: 'Preferred',
-                          label: 'Use the first available preferred board',
-                        },
-                      ]}
-                      value={form.contentRatingBasisSelection}
-                      allowDeselect={false}
-                      onChange={(v) =>
-                        set(
-                          'contentRatingBasisSelection',
-                          v === 'Preferred' ? 'Preferred' : 'Strictest',
-                        )
-                      }
-                    />
-                    {form.contentRatingBasisSelection === 'Preferred' && (
-                      <MultiSelect
-                        label="Rating board preference"
-                        description="Ordered by selection. Remove and select a board again to move it to the end."
-                        data={[
-                          {
-                            value: 'Esrb',
-                            label: 'ESRB · North America',
-                          },
-                          {
-                            value: 'Pegi',
-                            label: 'PEGI · Europe',
-                          },
-                          {
-                            value: 'Cero',
-                            label: 'CERO · Japan',
-                          },
-                          {
-                            value: 'Usk',
-                            label: 'USK · Germany',
-                          },
-                          {
-                            value: 'Grac',
-                            label: 'GRAC · South Korea',
-                          },
-                          {
-                            value: 'ClassInd',
-                            label: 'ClassInd · Brazil',
-                          },
-                          {
-                            value: 'Acb',
-                            label: 'ACB · Australia',
-                          },
-                        ]}
-                        value={form.contentRatingBoardPreference}
-                        onChange={(v) => set('contentRatingBoardPreference', v as RatingBoard[])}
-                      />
-                    )}
-                    <Text
-                      size="sm"
-                      c="dimmed"
-                    >
-                      {form.contentRatingBasisSelection === 'Strictest'
-                        ? 'Uses the highest age across available rating boards. Board preference does not affect this mode.'
-                        : 'Uses the first available rating in your board order. Games without a usable rating follow your unrated-game policy.'}
-                    </Text>
-                    <Switch
-                      label="Allow refused classifications"
-                      checked={form.allowRefusedClassification}
-                      onChange={(e) => set('allowRefusedClassification', e.currentTarget.checked)}
-                    />
-                  </Stack>
-                </Accordion.Panel>
-              </Accordion.Item>
-            </Accordion>
-          </>
-        )}
-        {section === 'games' && (
-          <>
-            <Switch
-              label="Include missing games"
-              description="Allow games you do not own to appear where the client supports missing games. Collection shelves show owned games."
-              checked={form.showMissingGames}
-              onChange={(e) => set('showMissingGames', e.currentTarget.checked)}
-            />
-            <Accordion
-              variant="separated"
-              radius="md"
-            >
-              <Accordion.Item value="sources">
-                <Accordion.Control>Advanced source exclusions</Accordion.Control>
-                <Accordion.Panel>
-                  <MultiSelect
-                    label="Excluded DAT files"
-                    description="Releases available only from these sources are excluded."
-                    searchable
-                    data={(dats.data ?? []).map((d) => ({
-                      value: d.id,
-                      label: d.name,
-                    }))}
-                    value={form.excludedDatIds}
-                    onChange={(value) => set('excludedDatIds', value)}
-                  />
-                </Accordion.Panel>
-              </Accordion.Item>
-            </Accordion>
             <LibraryDiscSets
               libraryId={library.id}
               value={form.selectedDiscSetIds}
               onChange={(ids) => set('selectedDiscSetIds', ids)}
             />
-          </>
-        )}
-        {section === 'settings' && (
-          <>
-            <Title
-              order={2}
-              className={classes.sectionHeading}
-            >
-              Library details
-            </Title>
-            <TextInput
-              label="Library name"
-              required
-              maxLength={200}
-              value={form.name}
-              onChange={(e) => set('name', e.currentTarget.value)}
-            />
-            <Switch
-              label="Default library"
-              description="Use this audience when assigning the default library to people. Existing assignments do not change."
-              checked={form.isDefault}
-              onChange={(e) => set('isDefault', e.currentTarget.checked)}
-            />
-          </>
-        )}
-      </Stack>
-    </form>
+          </Accordion.Panel>
+        </Accordion.Item>
+      </Accordion>
+    </Stack>
   );
+}
+
+type EditorProps = Props & {
+  section: 'sources' | 'limits';
+  onReload: () => void;
+  onTab: (tab: string) => void;
+};
+
+export function LibraryRules(
+  props:
+    | EditorProps
+    | (Props & {
+        section: 'settings';
+      }),
+) {
+  return props.section === 'settings' ? <LibraryDetails {...props} /> : <DraftEditor {...props} />;
+}
+
+function DraftEditor({ library, onDirtyChange, section, onReload, onTab }: EditorProps) {
+  const [baseline, setBaseline] = useState(library);
+  const [form, setForm] = useState(() => toFormState(library));
+  const [undo, setUndo] = useState<LibraryFormState>();
+  const [previousCount, setPreviousCount] = useState<number>();
+  const [showResults, setShowResults] = useState(false);
+  const update = useUpdateLibrary();
+  const dirty = JSON.stringify(form) !== JSON.stringify(toFormState(baseline));
+  const stale =
+    !update.isPending &&
+    (library.revision !== baseline.revision ||
+      (update.error instanceof ApiClientError && update.error.status === 412));
+  useEditorGuard(dirty, update.isPending, onDirtyChange);
+  const { hasDraft } = useDraftGuard();
+  // A return from Exceptions can paint the cached setup first.
+  // Refresh a pristine editor without interrupting a picker or a failed write.
+  useEffect(() => {
+    if (
+      hasDraft ||
+      dirty ||
+      update.isPending ||
+      update.isError ||
+      library.revision === baseline.revision
+    )
+      return;
+    setBaseline(library);
+    setForm(toFormState(library));
+    setUndo(undefined);
+    setPreviousCount(undefined);
+  }, [
+    hasDraft,
+    dirty,
+    update.isPending,
+    update.isError,
+    library,
+    baseline.revision,
+  ]);
+  const configuration = toConfiguration(form);
+  const preview = useDraftPreview(baseline, configuration, !stale && !update.isPending);
+  const data = preview.data;
+  const draftCount = data?.visibleOwnedCount ?? data?.matchingCount;
+  const difference =
+    previousCount !== undefined && draftCount !== undefined
+      ? draftCount - previousCount
+      : undefined;
+  const candidate =
+    stale && dirty && library.revision !== baseline.revision
+      ? reconcileLibraryEdit(toFormState(baseline), form, toFormState(library))
+      : undefined;
+  const comparison = useDraftPreview(library, toConfiguration(candidate ?? form), !!candidate);
+  const save = async (next: LibraryFormState, undoing = false, against = baseline) => {
+    if (update.isPending || !against.revision) return;
+    setForm(next);
+    if (stale && against === baseline) return;
+    if (against !== baseline) setBaseline(against);
+    try {
+      const result = await update.mutateAsync({
+        libraryId: library.id,
+        revision: against.revision,
+        request: {
+          name: against.name,
+          isDefault: against.isDefault,
+          configuration: toConfiguration(next),
+        },
+      });
+      setPreviousCount(draftCount);
+      setUndo(undoing ? undefined : toFormState(against));
+      setForm(toFormState(result));
+      setBaseline(result);
+    } catch {
+      // Keep the local edits and their original revision. A retry must never overwrite another draft.
+    }
+  };
+  const change = (next: LibraryFormState) => void save(next);
   return (
-    <>
-      {layout ? layout(editor, toConfiguration(form), override, update.isPending) : editor}
-      <div
-        className={classes.workspaceSave}
-        data-dirty={dirty || undefined}
+    <Stack
+      className={section === 'limits' ? editor.editor : undefined}
+      gap="lg"
+    >
+      {stale ? (
+        <Alert
+          color="orange"
+          title="This draft changed"
+        >
+          {dirty
+            ? 'Your edits are still here. Reloading will discard them.'
+            : 'Reload to see the latest collections and limits.'}
+          {candidate && (
+            <Group mt="xs">
+              <Text size="sm">
+                {comparison.data
+                  ? draftDelta(comparison.data)
+                  : comparison.isError
+                    ? comparison.error.message
+                    : 'Checking your edit against the latest draft…'}
+              </Text>
+              <Button
+                disabled={!comparison.data}
+                variant="light"
+                onClick={() => void save(candidate, false, library)}
+              >
+                Apply my edit to the latest draft
+              </Button>
+            </Group>
+          )}
+          <Button
+            variant="subtle"
+            onClick={onReload}
+          >
+            Reload saved setup
+          </Button>
+        </Alert>
+      ) : (
+        update.isError && (
+          <Alert
+            color="red"
+            title="Draft not saved"
+          >
+            {update.error.message}
+            <Group gap="xs">
+              <Button
+                variant="subtle"
+                onClick={() => void save(form)}
+              >
+                Retry save
+              </Button>
+              <Button
+                variant="subtle"
+                onClick={() => {
+                  setForm(toFormState(baseline));
+                  update.reset();
+                }}
+              >
+                Discard edit
+              </Button>
+            </Group>
+          </Alert>
+        )
+      )}
+      <fieldset
+        style={{
+          border: 0,
+          minWidth: 0,
+          padding: 0,
+          margin: 0,
+        }}
+        disabled={update.isPending || stale}
       >
-        {needsRecheck && (
+        {section === 'sources' ? (
+          <CollectionSources
+            library={baseline}
+            form={form}
+            eligible={data?.eligibleByCollection}
+            disabled={update.isPending || stale}
+            onChange={change}
+            onTab={onTab}
+          />
+        ) : (
+          <Stack>
+            <Button
+              variant="subtle"
+              w="fit-content"
+              size="compact-sm"
+              leftSection={<IconArrowLeft size={15} />}
+              onClick={() => onTab('sources')}
+            >
+              Back to Edit library
+            </Button>
+            <Limits
+              library={baseline}
+              form={form}
+              onChange={change}
+            />
+          </Stack>
+        )}
+      </fieldset>
+      <Group
+        data-order-footer=""
+        className={editor.summary}
+        justify="space-between"
+        gap="xs"
+      >
+        {stale ? (
+          <Text
+            size="sm"
+            c="dimmed"
+          >
+            Review draft changes
+          </Text>
+        ) : preview.isError ? (
           <Alert color="orange">
-            The selection changed. Compare handpicks again before saving.
+            {preview.error.message}
+            <Button
+              size="compact-sm"
+              variant="subtle"
+              onClick={() => void preview.refetch()}
+            >
+              Retry
+            </Button>
+          </Alert>
+        ) : (
+          <Button
+            variant="light"
+            disabled={!data}
+            onClick={() => setShowResults(true)}
+            rightSection={<IconChevronRight size={15} />}
+          >
+            {draftCount != null
+              ? `${draftCount.toLocaleString()} owned ${draftCount === 1 ? 'game' : 'games'} in draft`
+              : 'Checking games…'}
+          </Button>
+        )}
+        <Group gap="xs">
+          <Text
+            size="sm"
+            c="dimmed"
+            role="status"
+          >
+            {update.isPending
+              ? 'Saving draft…'
+              : dirty
+                ? 'Not saved'
+                : stale
+                  ? 'Draft changed'
+                  : undo
+                    ? 'Saved to draft'
+                    : 'Publish to update Live'}
+          </Text>
+          {undo && !dirty && !stale && difference !== undefined && difference !== 0 && (
+            <Text size="sm">
+              {Math.abs(difference).toLocaleString()} {difference > 0 ? 'more' : 'fewer'}{' '}
+              {Math.abs(difference) === 1 ? 'game' : 'games'}
+            </Text>
+          )}
+          {undo && !dirty && !stale && (
             <Button
               variant="subtle"
               size="compact-sm"
-              onClick={clearConversion}
+              leftSection={<IconArrowBackUp size={15} />}
+              onClick={() => void save(undo, true)}
             >
-              Continue without preserving handpicks
+              Undo
             </Button>
-          </Alert>
-        )}
-        {update.isError && <Alert color="red">{update.error.message}</Alert>}
-        <Group
-          justify="space-between"
-          className={classes.saveBar}
-        >
-          <Text
-            size="sm"
-            role="status"
-            c="dimmed"
-          >
-            {update.isPending
-              ? 'Saving…'
-              : dirty
-                ? 'You have unsaved changes.'
-                : 'All changes saved.'}
-          </Text>
-          <Group>
-            <Button
-              variant="subtle"
-              disabled={!dirty || update.isPending}
-              onClick={() => {
-                clearConversion();
-                setForm(toFormState(library));
-                setSaved(JSON.stringify(toFormState(library)));
-              }}
-            >
-              Reset
-            </Button>
-            <Button
-              {...workspaceActionProps}
-              type="submit"
-              form={formId}
-              disabled={needsRecheck || needsLibrary || !dirty || !form.name.trim()}
-              loading={update.isPending}
-            >
-              Save changes
-            </Button>
-            {onPreview && (
-              <Button
-                {...workspaceActionProps}
-                variant="light"
-                type="submit"
-                form={formId}
-                value="preview"
-                disabled={
-                  needsRecheck || needsLibrary || !dirty || !form.name.trim() || update.isPending
-                }
-              >
-                Save and preview
-              </Button>
-            )}
-          </Group>
+          )}
         </Group>
-      </div>
-    </>
+      </Group>
+      <Modal
+        opened={showResults}
+        onClose={() => setShowResults(false)}
+        title="Games in draft"
+        size="lg"
+        radius="lg"
+      >
+        {showResults && (
+          <DraftResults
+            library={baseline}
+            configuration={configuration}
+          />
+        )}
+      </Modal>
+    </Stack>
   );
 }

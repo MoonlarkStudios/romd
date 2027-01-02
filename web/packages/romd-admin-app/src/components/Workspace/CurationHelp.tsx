@@ -37,15 +37,15 @@ export function CurationHelp({ concept }: { concept: 'Collections' | 'Libraries'
                 A library defines the titles and collections available to its audience.
               </Text>
               <Text size="sm">
-                Combine collections, libraries, individual games and matching rules. Review and
-                publish to change access.
+                Collections and bundles supply games. Audience limits narrow the selection. Allowed
+                games bypass those limits. Excluded games stay out.
               </Text>
               <Text
                 size="sm"
                 c="dimmed"
               >
-                Attach collections to organize its titles into ordered groups. The library's access
-                rules still apply.
+                Publish this library to update access, browsable shelves and featured collections on
+                Home.
               </Text>
             </>
           ) : (
@@ -54,15 +54,15 @@ export function CurationHelp({ concept }: { concept: 'Collections' | 'Libraries'
                 A collection is an ordered selection of titles, reusable across libraries.
               </Text>
               <Text size="sm">
-                Use it as a game source, display it as a shelf, or do both. Source changes take
-                effect when you publish the library.
+                Curated collections let you review suggestions. Dynamic collections follow their
+                filters automatically.
               </Text>
               <Text
                 size="sm"
                 c="dimmed"
               >
-                Creating a collection does not attach it to any library. Each library's access rules
-                still apply.
+                Each library can use the games, show a shelf or do both. Changes go live when that
+                library publishes.
               </Text>
             </>
           )}

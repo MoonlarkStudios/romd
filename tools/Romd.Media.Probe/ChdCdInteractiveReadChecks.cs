@@ -8,6 +8,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Romd.Domain.Source.Rom;
 using Romd.Infrastructure.Storage;
 using Romd.Media.Cd;
+using Romd.Persistence.Entities;
+using Romd.Persistence.Identity;
 using Romd.PostgreSql.TestSupport;
 using Romd.Storage;
 
@@ -265,11 +267,23 @@ internal static class ChdCdInteractiveReadChecks
             Check.That(denied.StatusCode == HttpStatusCode.Unauthorized, "real credentials reject an invalid secret");
         client.DefaultRequestHeaders.Authorization = valid;
         await using var db = database.CreateContext();
-        int? library = await db.Users.Where(user => user.Id == catalog.Users[2].Id).Select(user => user.LibraryId).SingleAsync(ct);
-        await db.Users.Where(user => user.Id == catalog.Users[2].Id).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.LibraryId, (int?)null), ct);
+        var account = db.Users.Where(user => user.Id == catalog.Users[2].Id);
+        int library = await account.Select(user => user.LibraryId).SingleAsync(ct)
+            ?? throw new InvalidOperationException("The probe requires an assigned library.");
+        var other = new LibraryEntity { Name = "Empty starting library", CreatedAt = DateTimeOffset.UtcNow };
+        db.Libraries.Add(other);
+        await db.SaveChangesAsync(ct);
+        await account.ExecuteUpdateAsync(setters => setters.SetProperty(user => user.LibraryId, other.Id), ct);
+        var membership = new AdditionalLibraryMembership { UserId = catalog.Users[2].Id, LibraryId = library };
+        db.AdditionalLibraryMemberships.Add(membership);
+        await db.SaveChangesAsync(ct);
+        using (var pinned = await client.SendAsync(new(HttpMethod.Head, catalog.Members[0].Url), ct))
+            Check.That(pinned.StatusCode == HttpStatusCode.OK, "the credential still reads its pinned library after a starting library change");
+        db.AdditionalLibraryMemberships.Remove(membership);
+        await db.SaveChangesAsync(ct);
         using (var withdrawn = await client.SendAsync(new(HttpMethod.Head, catalog.Members[0].Url), ct))
-            Check.That(withdrawn.StatusCode == HttpStatusCode.NotFound, "real live-library lookup rejects withdrawn assignment");
-        await db.Users.Where(user => user.Id == catalog.Users[2].Id).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.LibraryId, library), ct);
+            Check.That(withdrawn.StatusCode == HttpStatusCode.Unauthorized, "authentication rejects credentials after library access is withdrawn");
+        await account.ExecuteUpdateAsync(setters => setters.SetProperty(user => user.LibraryId, library), ct);
         using var restored = await client.SendAsync(new(HttpMethod.Head, catalog.Members[0].Url), ct);
         Check.That(restored.StatusCode == HttpStatusCode.OK, "real credentials and restored library resolve measured content");
     }

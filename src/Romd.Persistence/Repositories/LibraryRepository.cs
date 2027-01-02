@@ -16,11 +16,16 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     private static readonly string ValidConfigurationState = LibraryConfigurationState.Valid.ToString();
     private readonly LiveConsumerLibraryQuery _liveConsumerLibrary = new(context);
 
+    private IQueryable<LibraryEntity> ConfiguredLibraries() =>
+        context.Libraries.AsNoTracking().AsSplitQuery()
+            .Include(l => l.SelectionSources)
+            // Match BundleRepository.ReadMembersAsync, including the tie-break for duplicate names.
+            .Include(l => l.Bundles).ThenInclude(link => link.Bundle)
+            .ThenInclude(b => b.Members.OrderBy(m => m.Collection.Name).ThenBy(m => m.CollectionId));
+
     public async Task<Library?> GetByIdAsync(int id, CancellationToken ct = default)
     {
-        var entity = await context.Libraries
-            .Include(l => l.SelectionSources)
-            .AsNoTracking()
+        var entity = await ConfiguredLibraries()
             .FirstOrDefaultAsync(l => l.Id == id, ct);
 
         return entity?.ToDomain();
@@ -28,9 +33,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     public async Task<Library?> GetByNameAsync(string name, CancellationToken ct = default)
     {
-        var entity = await context.Libraries
-            .Include(l => l.SelectionSources)
-            .AsNoTracking()
+        var entity = await ConfiguredLibraries()
             .FirstOrDefaultAsync(l => l.Name == name, ct);
 
         return entity?.ToDomain();
@@ -38,9 +41,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     public async Task<Library?> GetDefaultAsync(CancellationToken ct = default)
     {
-        var entity = await context.Libraries
-            .Include(l => l.SelectionSources)
-            .AsNoTracking()
+        var entity = await ConfiguredLibraries()
             .FirstOrDefaultAsync(l => l.IsDefault, ct);
 
         return entity?.ToDomain();
@@ -48,9 +49,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     public async Task<IReadOnlyList<Library>> GetAllAsync(CancellationToken ct = default)
     {
-        var entities = await context.Libraries
-            .Include(l => l.SelectionSources)
-            .AsNoTracking()
+        var entities = await ConfiguredLibraries()
             .OrderBy(l => l.Name)
             .ToListAsync(ct);
 
@@ -65,6 +64,13 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     public Task UpdateStagedAsync(Library library, CancellationToken ct = default) =>
         ApplyMutableFieldsAsync(library, ct);
+
+    public async Task<bool> HasMultipleLibraryMemberAsync(int libraryId, CancellationToken ct)
+    {
+        await AccountAccessGuard.LockAsync(context, ct);
+        return await context.AdditionalLibraryMemberships.AnyAsync(row => row.LibraryId == libraryId ||
+            context.Users.Any(user => user.Id == row.UserId && user.LibraryId == libraryId), ct);
+    }
 
     public async Task<bool> DeleteAsync(int id, CancellationToken ct = default)
     {
@@ -103,13 +109,17 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             return validationError;
         }
 
+        if (!await BundlesMatchAsync(context, configuration, ct))
+            return "A selected bundle changed. Check its collections again.";
+
         if (configuration.CollectionInputs().Length > 0 && await FindMissingIdAsync(
                 context.Collections.AsNoTracking().Select(c => c.Id), configuration.CollectionInputs(), ct) is not null)
             return "A selected collection no longer exists.";
 
         if (await FindMissingIdAsync(
                 context.Platforms.AsNoTracking().Select(platform => platform.Id),
-                configuration.AllowedPlatformIds.Concat(configuration.MatchingPlatformIds).Distinct().ToArray(),
+                configuration.AllowedPlatformIds.Concat(configuration.MatchingPlatformIds)
+                    .Concat(configuration.CatalogRules.Filters.Select(f => f.PlatformId).OfType<int>()).Distinct().ToArray(),
                 ct) is int missingPlatformId)
         {
             return $"Allowed platform ID {missingPlatformId} does not exist.";
@@ -172,9 +182,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     public async Task<IReadOnlyList<Library>> GetNeedingMaterializationAsync(CancellationToken ct = default)
     {
-        var entities = await context.Libraries
-            .Include(l => l.SelectionSources)
-            .AsNoTracking()
+        var entities = await ConfiguredLibraries()
             .Where(l => l.NeedsMaterialization && l.ConfigurationState == ValidConfigurationState)
             .ToListAsync(ct);
 
@@ -199,22 +207,37 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             throw new InvalidOperationException("Library invalidation requires a caller-owned transaction.");
 
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (!await SmartCollectionState.ReadyAsync(context, libraryId, true, ct))
+            return 0;
         bool isReviewed = reviewedRevision.HasValue;
         // An accepted review keeps its revision until activation or a real input change.
         var revision = reviewedRevision ?? Guid.NewGuid();
         return await context.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE romd."Libraries"
-            SET "NeedsMaterialization" = "NeedsMaterialization" OR {isReviewed},
+            WITH target AS MATERIALIZED (
+                SELECT "Id", CASE WHEN {isReviewed} AND pg_input_is_valid("ConfigurationJson", 'jsonb')
+                    THEN "ConfigurationJson"::jsonb END AS policy
+                FROM romd."Libraries"
+                WHERE "Id" = {libraryId} AND (NOT {isReviewed} OR (
+                    "MaterializationRevision" = {revision} AND NOT "HasUnclaimedMaterializationUpdates"))
+                FOR UPDATE
+            )
+            UPDATE romd."Libraries" library
+            SET "NeedsMaterialization" = library."NeedsMaterialization" OR {isReviewed},
                 "MaterializationRevision" = {revision},
-                "UpdatedAt" = GREATEST({now}, "LastMaterializedAt" + 1)
-            WHERE "Id" = {libraryId} AND (NOT {isReviewed} OR (
-                "MaterializationRevision" = {revision} AND NOT "HasUnclaimedMaterializationUpdates"))
+                "UpdatedAt" = GREATEST({now}, library."LastMaterializedAt" + 1)
+            FROM target
+            WHERE library."Id" = target."Id"
+              -- A draft revision can also come from setup. A direct submit must pass the
+              -- same allowance guard as a review. Never wait for it while holding the row.
+              AND CASE WHEN target.policy->'TitleSelectionMode' = '2'::jsonb
+                        AND COALESCE(target.policy->'IncludeTitleIds', '[]'::jsonb) <> '[]'::jsonb
+                  THEN pg_try_advisory_xact_lock(153, 0) ELSE true END
             """, ct);
     }
 
     public async Task<IReadOnlyList<int>> GetSelectedPlatformIdsAsync(LibraryConfiguration configuration, CancellationToken ct) =>
         await context.Titles.Where(title => context.CollectionItems.Any(item =>
-                configuration.SourceCollectionIds.Contains(item.CollectionId) && item.TitleId == title.Id) ||
+                configuration.IncludedCollections().Contains(item.CollectionId) && item.TitleId == title.Id) ||
                 configuration.IncludeTitleIds.Contains(title.Id))
             .Select(title => title.PlatformId).Distinct().ToArrayAsync(ct);
 
@@ -269,6 +292,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     {
         var now = DateTimeOffset.UtcNow;
         var revision = Guid.NewGuid();
+        if (!await SmartCollectionState.ReadyAsync(context, libraryId, true, ct))
+            return false;
         int activated = await context.Libraries
             .Where(l => l.Id == libraryId && l.MaterializationRevision == materializationToken &&
                 !l.HasUnclaimedMaterializationUpdates)
@@ -286,6 +311,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
         await MergeMaterializedTitlesAsync(libraryId, ct);
         await MergeMaterializedReleasesAsync(libraryId, ct);
         await PublishDiscSetsAsync(libraryId, projection, ct);
+        await PublishShelvesAsync(libraryId, ct);
+        await LibraryExceptionPublication.ActivateAsync(context, libraryId, ct);
         return true;
     }
 
@@ -305,6 +332,16 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             wanted.Remove(link.CollectionId);
         }
         entity.SelectionSources.AddRange(wanted.Values);
+
+        await context.Entry(entity).Collection(l => l.Bundles).LoadAsync(ct);
+        var bundles = updated.Bundles.ToDictionary(link => link.BundleId);
+        entity.Bundles.RemoveAll(link => !bundles.ContainsKey(link.BundleId));
+        foreach (var link in entity.Bundles)
+        {
+            link.SkippedCollectionIds = bundles[link.BundleId].SkippedCollectionIds;
+            bundles.Remove(link.BundleId);
+        }
+        entity.Bundles.AddRange(bundles.Values);
 
         await context.Entry(entity).Collection(l => l.Dependencies).LoadAsync(ct);
         var dependencies = updated.Dependencies.ToDictionary(link => (link.SourceId, link.Mode));
@@ -358,6 +395,8 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             }
 
             await InvalidateDerivedLibrariesAsync(libraryId, withdrawn: true, ct);
+            await context.PublishedLibraryShelves.Where(s => s.LibraryId == libraryId).ExecuteDeleteAsync(ct);
+            await LibraryExceptionPublication.WithdrawAsync(context, libraryId, ct);
             await context.MaterializedLibraryDiscSets.Where(x => x.LibraryId == libraryId).ExecuteDeleteAsync(ct);
 
             await context.MaterializedLibraryReleases
@@ -386,15 +425,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             .Where(m => m.ExposedReleaseCount > 0)
             .CountAsync(ct);
 
-        int collectionCount = await context.CollectionItems
-            .Where(i => context.LibraryCollections.Any(a => a.LibraryId == libraryId && a.CollectionId == i.CollectionId))
-            .Join(
-                MaterializedTitlesForValidLibrary(libraryId).Where(m => m.IsOwned),
-                ci => ci.TitleId,
-                title => title.TitleId,
-                (ci, _) => ci.CollectionId)
-            .Distinct()
-            .CountAsync(ct);
+        int collectionCount = await context.PublishedShelfSummaries(libraryId).CountAsync(s => s.ItemCount > 0, ct);
 
         return new LibraryContentCounts(ownedTitleCount, availableTitleCount, collectionCount);
     }
@@ -459,32 +490,10 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
             .AsNoTracking()
             .CountAsync(title => title.LibraryId == libraryId && title.ExposedReleaseCount > 0, ct);
 
-        var collectionFacets = await context.CollectionItems
-            .AsNoTracking()
-            .Where(i => context.LibraryCollections.Any(a => a.LibraryId == libraryId && a.CollectionId == i.CollectionId))
-            .Join(
-                context.MaterializedLibraryTitles
-                    .AsNoTracking()
-                    .Where(title => title.LibraryId == libraryId && title.IsOwned),
-                item => item.TitleId,
-                title => title.TitleId,
-                (item, _) => item.CollectionId)
-            .GroupBy(collectionId => collectionId)
-            .Select(group => new { CollectionId = group.Key, MatchingCount = group.Count() })
-            .Join(
-                context.Collections.AsNoTracking(),
-                facet => facet.CollectionId,
-                collection => collection.Id,
-                (facet, collection) => new
-                {
-                    facet.CollectionId,
-                    CollectionName = collection.Name,
-                    facet.MatchingCount,
-                    IsFeatured = context.LibraryCollections.Any(a => a.LibraryId == libraryId && a.CollectionId == facet.CollectionId && a.IsFeatured),
-                    SortOrder = context.LibraryCollections.Where(a => a.LibraryId == libraryId && a.CollectionId == facet.CollectionId).Select(a => a.SortOrder).First()
-                })
-            .OrderBy(facet => facet.SortOrder)
-            .ThenBy(facet => facet.CollectionName)
+        var collectionFacets = await context.PublishedShelfSummaries(libraryId)
+            .Where(s => s.ItemCount > 0)
+            .OrderBy(s => s.Shelf.SortOrder).ThenBy(s => s.Shelf.Name).ThenBy(s => s.Shelf.CollectionId)
+            .Select(s => new { s.Shelf.CollectionId, CollectionName = s.Shelf.Name, MatchingCount = s.ItemCount, s.Shelf.IsFeatured })
             .ToListAsync(ct);
         var collections = collectionFacets
             .Where(facet => facet.IsFeatured)
@@ -557,40 +566,11 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
         int minimumItems = 1,
         CancellationToken ct = default)
     {
-        var facets = await context.CollectionItems
-            .Where(i => context.LibraryCollections.Any(a => a.LibraryId == libraryId && a.CollectionId == i.CollectionId))
-            .Join(
-                MaterializedTitlesForValidLibrary(libraryId).Where(m => m.IsOwned),
-                ci => ci.TitleId,
-                title => title.TitleId,
-                (ci, _) => ci.CollectionId)
-            .GroupBy(collectionId => collectionId)
-            .Select(g => new { CollectionId = g.Key, MatchingCount = g.Count() })
-            .Where(f => f.MatchingCount >= minimumItems)
+        return await context.PublishedShelfSummaries(libraryId)
+            .Where(s => s.ItemCount >= minimumItems)
+            .OrderByDescending(s => s.ItemCount).ThenBy(s => s.Shelf.Name).ThenBy(s => s.Shelf.CollectionId)
+            .Select(s => new CollectionFacet(s.Shelf.CollectionId, s.Shelf.Name, s.ItemCount, s.Shelf.TotalCount))
             .ToListAsync(ct);
-
-        // Lookup collection names and total counts
-        var collectionIds = facets.Select(f => f.CollectionId).ToList();
-        var collections = await context.Collections
-            .Where(c => collectionIds.Contains(c.Id))
-            .Select(c => new { c.Id, c.Name })
-            .ToDictionaryAsync(c => c.Id, c => c.Name, ct);
-
-        var totalCounts = await context.CollectionItems
-            .Where(ci => collectionIds.Contains(ci.CollectionId))
-            .GroupBy(ci => ci.CollectionId)
-            .Select(g => new { CollectionId = g.Key, TotalCount = g.Count() })
-            .ToDictionaryAsync(c => c.CollectionId, c => c.TotalCount, ct);
-
-        return facets
-            .Select(f => new CollectionFacet(
-                f.CollectionId,
-                collections.GetValueOrDefault(f.CollectionId, "Unknown"),
-                f.MatchingCount,
-                totalCounts.GetValueOrDefault(f.CollectionId, 0)))
-            .OrderByDescending(f => f.MatchingCount)
-            .ThenBy(f => f.CollectionName)
-            .ToList();
     }
 
     public Task<IReadOnlyList<LibraryTitleReleaseDiagnostics>> GetTitleReleaseDiagnosticsAsync(int libraryId, int titleId, CancellationToken ct = default) =>

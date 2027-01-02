@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text.Json;
 using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -6,14 +7,20 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Romd.Admin.Application.Collections;
 using Romd.Admin.Application.Collections.Commands.AddTitle;
+using Romd.Admin.Application.Collections.Commands.DeleteCollection;
+using Romd.Admin.Application.Collections.Commands.MoveItem;
 using Romd.Admin.Application.Collections.Commands.RemoveTitle;
 using Romd.Admin.Application.Collections.Commands.ReorderItems;
 using Romd.Admin.Application.Collections.Commands.UpdateCollection;
 using Romd.Admin.Application.Collections.Commands.UpdateItemNote;
+using Romd.Admin.Application.Collections.Queries.GetCollectionDetail;
+using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
+using Romd.Application.Common.Concurrency;
 using Romd.Application.Common.Ids;
 using Romd.Consumer.Application.Browse;
 using Romd.Contracts.Management.Collections;
 using Romd.Domain.Collections;
+using Romd.Domain.Libraries;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Romd.Persistence.ReferenceData;
@@ -37,6 +44,235 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
     private const int CollectionId = 30;
     private static readonly DateTimeOffset AddedAt = new(2026, 9, 1, 12, 0, 0, TimeSpan.Zero);
     private readonly PostgreSqlTestDatabase _database = PostgreSqlTestDatabase.Create();
+
+    [Fact]
+    public async Task EditMembers_ConcurrentNoteAndRemoval_KeepAutomaticOwnershipAndRememberSkipUntilReadded()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        await SeedAsync();
+        await using (var db = _database.CreateContext())
+        {
+            var rules = new CatalogRuleSet([new(10, null, false)], []);
+            var json = JsonSerializer.Serialize(rules);
+            await db.Collections.ExecuteUpdateAsync(set => set.SetProperty(c => c.CatalogRulesJson, json), ct);
+            await db.CollectionItems.ExecuteUpdateAsync(set => set.SetProperty(i => i.FollowsRule, true)
+                .SetProperty(i => i.Note, (string?)null), ct);
+        }
+
+        var observed = await ObserveRemovalAsync(20);
+        var (note, remove) = await InterleaveAsync(
+            (context, repository, token) => NoteHandler(context, repository)
+                .HandleAsync(new UpdateCollectionItemNoteCommand(CollectionId, 21, "Keep this one"), token),
+            (context, repository, token) => RemoveHandler(context, repository)
+                .HandleAsync(observed, token),
+            ct);
+
+        note.IsError.ShouldBeFalse();
+        remove.IsError.ShouldBeFalse();
+        var after = await LoadAsync(ct);
+        after.Items.Single().Note.ShouldBe("Keep this one");
+        after.Items.Single().FollowsRule.ShouldBeTrue();
+        note.Value.Items.Items.Single(i => i.TitleId == IdCoder.Encode(21)).IsAutomatic.ShouldBeTrue();
+        JsonSerializer.Deserialize<CatalogRuleSet>(after.CatalogRulesJson!)!.Skipped.ShouldBe([20]);
+
+        await using var context = _database.CreateContext();
+        var readded = await AddHandler(context, Repository(context))
+            .HandleAsync(new AddTitleToCollectionCommand(CollectionId, 20, null), ct);
+        readded.IsError.ShouldBeFalse();
+        var restored = await LoadAsync(ct);
+        restored.Items.Count.ShouldBe(2);
+        restored.Items.Single(i => i.TitleId == 20).FollowsRule.ShouldBeFalse();
+        restored.Items.Single(i => i.TitleId == 21).FollowsRule.ShouldBeTrue();
+        JsonSerializer.Deserialize<CatalogRuleSet>(restored.CatalogRulesJson!)!.Skipped.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task DynamicHandpick_ConcurrentReleases_PreservePositionAndNoteUntilExplicitSkip()
+    {
+        await SeedAsync();
+        await using var db = _database.CreateContext();
+        var rules = new CatalogRuleSet([new(10, null, false)], []);
+        var json = JsonSerializer.Serialize(rules);
+        await db.Collections.ExecuteUpdateAsync(set => set.SetProperty(c => c.CatalogRulesJson, json)
+            .SetProperty(c => c.Behavior, Romd.Domain.Collections.CollectionBehavior.Smart));
+        var store = Repository(db);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var release = await ObserveRemovalAsync(21);
+        var (first, second) = await InterleaveAsync(
+            (context, repository, ct) => RemoveHandler(context, repository).HandleAsync(release, ct),
+            (context, repository, ct) => RemoveHandler(context, repository).HandleAsync(release, ct),
+            timeout.Token);
+        first.IsError.ShouldBeFalse();
+        second.FirstError.ShouldBe(CollectionErrors.MembershipChanged());
+
+        var after = await LoadAsync(default);
+        JsonSerializer.Deserialize<CatalogRuleSet>(after.CatalogRulesJson!)!.Skipped.ShouldBeEmpty();
+        var released = Ordered(after);
+        AssertSeededItemsPreserved(released);
+        released[0].FollowsRule.ShouldBeTrue();
+        released[1].FollowsRule.ShouldBeFalse();
+
+        await RefreshAsync();
+        var automatic = Ordered(await LoadAsync(default))[0];
+        automatic.TitleId.ShouldBe(21);
+        automatic.Note.ShouldBe("Play first");
+        automatic.FollowsRule.ShouldBeTrue();
+
+        (await RemoveHandler(db, store).HandleAsync(await ObserveRemovalAsync(21))).IsError.ShouldBeFalse();
+        await db.Titles.Where(t => t.Id == 22).ExecuteUpdateAsync(set => set.SetProperty(t => t.HasLocalPayload, true));
+        await RefreshAsync();
+        var skipped = await LoadAsync(default);
+        skipped.Items.ShouldNotContain(i => i.TitleId == 21);
+        JsonSerializer.Deserialize<CatalogRuleSet>(skipped.CatalogRulesJson!)!.Skipped.ShouldBe([21]);
+
+        async Task RefreshAsync()
+        {
+            var request = (await store.PendingAsync(AddedAt, 0, default)).Single();
+            await using var tx = await db.Database.BeginTransactionAsync();
+            (await store.StageRefreshAsync(request, AddedAt, default)).ShouldBeTrue();
+            await tx.CommitAsync();
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    [Fact]
+    public async Task CuratedHandpick_ReplayedRemovalCannotDeleteIdenticalReplacement()
+    {
+        await SeedAsync();
+        var original = await ObserveRemovalAsync(20);
+        await using (var first = _database.CreateContext())
+            (await RemoveHandler(first, Repository(first)).HandleAsync(original)).IsError.ShouldBeFalse();
+        await using (var second = _database.CreateContext())
+            (await AddHandler(second, Repository(second)).HandleAsync(new(CollectionId, 20, "Play next"))).IsError.ShouldBeFalse();
+
+        await using var retry = _database.CreateContext();
+        var replay = await RemoveHandler(retry, Repository(retry)).HandleAsync(original);
+        replay.FirstError.ShouldBe(CollectionErrors.MembershipChanged());
+        var replacement = Ordered(await LoadAsync(default))[1];
+        replacement.Id.ShouldNotBe(41);
+        replacement.TitleId.ShouldBe(20);
+        replacement.SortOrder.ShouldBe(1);
+        replacement.Note.ShouldBe("Play next");
+        replacement.FollowsRule.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SystemCollection_AllDirectEditsRejected_LeavesMembershipAndMetadataIntact()
+    {
+        await SeedAsync(system: true);
+        await using var db = _database.CreateContext();
+        var store = Repository(db);
+        var move = new MoveCollectionItemCommandHandler(store, new EfUnitOfWork(db), NullLogger<MoveCollectionItemCommandHandler>.Instance);
+        var missing = CollectionErrors.NotFound();
+        (await move.HandleAsync(new(CollectionId, 21, 2))).FirstError.ShouldBe(missing);
+        (await AddHandler(db, store).HandleAsync(new(CollectionId, 22, null))).FirstError.ShouldBe(missing);
+        (await RemoveHandler(db, store).HandleAsync(new(CollectionId, 21, RevisionPrecondition.For("system")))).FirstError.ShouldBe(missing);
+        (await NoteHandler(db, store).HandleAsync(new(CollectionId, 21, "Changed"))).FirstError.ShouldBe(missing);
+        (await ReorderHandler(db, store).HandleAsync(new(CollectionId, [20, 21]))).FirstError.ShouldBe(missing);
+        (await DetailsHandler(db, store).HandleAsync(new(CollectionId, "Changed", null, null, null))).FirstError.ShouldBe(missing);
+        (await new DeleteCollectionCommandHandler(store).HandleAsync(new(CollectionId))).FirstError.ShouldBe(missing);
+
+        var after = await LoadAsync(default);
+        after.IsSystem.ShouldBeTrue();
+        after.Name.ShouldBe("Original");
+        var items = Ordered(after);
+        items.Select(i => i.TitleId).ShouldBe([21, 20]);
+        AssertSeededItemsPreserved(items);
+    }
+
+    [Fact]
+    public async Task MoveItem_ConcurrentAdd_UsesLockedOrderAndPreservesOtherMembers()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await SeedAsync();
+        var (addition, move) = await InterleaveAsync(
+            (context, repository, ct) => AddHandler(context, repository)
+                .HandleAsync(new AddTitleToCollectionCommand(CollectionId, 22, null), ct),
+            (context, repository, ct) => new MoveCollectionItemCommandHandler(repository, new EfUnitOfWork(context),
+                NullLogger<MoveCollectionItemCommandHandler>.Instance).HandleAsync(new(CollectionId, 21, 3), ct),
+            timeout.Token);
+
+        addition.IsError.ShouldBeFalse();
+        move.IsError.ShouldBeFalse();
+        var items = Ordered(await LoadAsync(timeout.Token));
+        items.Select(item => item.TitleId).ShouldBe([20, 22, 21]);
+        items.Select(item => item.SortOrder).ShouldBe([0, 1, 2]);
+        AssertSeededItemsPreserved(items);
+    }
+
+    [Fact]
+    public async Task MemberPage_FilteredOrder_BindsCursorToSearchAndMembershipType()
+    {
+        await SeedAsync();
+        await using var context = _database.CreateContext();
+        var repository = Repository(context);
+        var first = (await repository.GetItemPageAsync(CollectionId, null, 1, default, " TiTLe ", false)).Value;
+        first.Items.Single().TitleId.ShouldBe(21);
+        first.NextCursor.ShouldNotBeNull();
+        var next = (await repository.GetItemPageAsync(CollectionId, first.NextCursor, 1, default, "title", false)).Value;
+        next.Items.Single().TitleId.ShouldBe(20);
+        next.HasNextPage.ShouldBeFalse();
+        (await repository.GetItemPageAsync(CollectionId, first.NextCursor, 1, default, "20", false)).IsError.ShouldBeTrue();
+        (await repository.GetItemPageAsync(CollectionId, first.NextCursor, 1, default, "title", true)).IsError.ShouldBeTrue();
+        (await repository.GetItemPageAsync(CollectionId, null, 1, default, "20")).Value.Items.Single().TitleId.ShouldBe(20);
+        (await repository.GetItemPageAsync(CollectionId, null, 1, default, "title", true)).Value.Items.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task MemberEdits_LargeCollection_MoveAcrossPagesWithoutPinningOrLosingSkips()
+    {
+        // Keep the default check small. Run the same scenario at catalog scale
+        // with ROMD_COLLECTION_SCALE_TITLES=30000.
+        int count = int.TryParse(Environment.GetEnvironmentVariable("ROMD_COLLECTION_SCALE_TITLES"), out int size)
+            ? Math.Clamp(size, 150, 100000) : 150;
+        const int skipped = 100;
+        int last = skipped + count - 2;
+        await SeedAsync();
+        await using (var db = _database.CreateContext())
+        {
+            var rules = new CatalogRuleSet([new(10, null, false)], [skipped]);
+            string json = JsonSerializer.Serialize(rules);
+            await db.Collections.ExecuteUpdateAsync(set => set.SetProperty(c => c.CatalogRulesJson, json));
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO romd."Titles" ("Id", "PlatformId", "Name", "NormalizedName", "EnrichmentStatus", "CreatedAt", "CreatedByUserId", "HasLocalPayload", "RetainWithoutCatalog", "FieldProvenanceJson", "Revision")
+                SELECT n, 10, 'Game ' || n, 'game ' || n, 'None', 0, '00000000-0000-0000-0000-000000000000', false, false, json_build_object()::text, gen_random_uuid()
+                FROM generate_series({skipped}, {last}) n;
+                INSERT INTO romd."CollectionItems" ("Id", "CollectionId", "TitleId", "SortOrder", "AddedAt", "CreatedAt", "CreatedByUserId", "FollowsRule")
+                SELECT n, {CollectionId}, n, n - {skipped} + 1, 0, 0, '00000000-0000-0000-0000-000000000000', true
+                FROM generate_series({skipped + 1}, {last}) n;
+                """);
+        }
+
+        await using var context = _database.CreateContext();
+        var repository = Repository(context);
+        var read = new GetCollectionDetailQueryHandler(Catalog(context), repository);
+        var opened = (await read.HandleAsync(new(CollectionId))).Value;
+        opened.ItemCount.ShouldBe(count);
+        opened.Items.Items.Count.ShouldBe(50);
+        var next = (await repository.GetItemPageAsync(CollectionId, opened.Items.NextCursor, 50, default)).Value;
+        next.Items.First().SortOrder.ShouldBe(50);
+        var search = (await repository.GetItemPageAsync(CollectionId, null, 50, default, $"Game {last}", true)).Value;
+        search.Items.Single().SortOrder.ShouldBe(count - 1);
+
+        var saved = (await NoteHandler(context, repository).HandleAsync(new(CollectionId, last, "Play next"))).Value;
+        saved.Items.Items.Count.ShouldBe(50);
+        saved.ItemCount.ShouldBe(count);
+        var move = new MoveCollectionItemCommandHandler(repository, new EfUnitOfWork(context),
+            NullLogger<MoveCollectionItemCommandHandler>.Instance);
+        (await move.HandleAsync(new(CollectionId, last, 10))).IsError.ShouldBeFalse();
+
+        var after = (await read.HandleAsync(new(CollectionId))).Value;
+        after.ItemCount.ShouldBe(count);
+        var moved = after.Items.Items[9];
+        moved.TitleId.ShouldBe(IdCoder.Encode(last));
+        moved.Note.ShouldBe("Play next");
+        moved.IsAutomatic.ShouldBeTrue();
+        (await context.CollectionItems.Select(i => i.SortOrder).Distinct().CountAsync()).ShouldBe(count);
+        (await context.CollectionItems.AnyAsync(i => i.TitleId == skipped)).ShouldBeFalse();
+        var persisted = await context.Collections.Select(c => c.CatalogRulesJson).SingleAsync();
+        JsonSerializer.Deserialize<CatalogRuleSet>(persisted!)!.Skipped.ShouldBe([skipped]);
+    }
 
     [Fact]
     public async Task AddTitle_ConcurrentAddFromStaleSnapshot_PreservesBothAdditions()
@@ -75,9 +311,10 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await SeedAsync();
 
+        var observed = await ObserveRemovalAsync(21);
         var (removal, addition) = await InterleaveAsync(
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21), ct),
+                .HandleAsync(observed, ct),
             (context, repository, ct) => AddHandler(context, repository)
                 .HandleAsync(new AddTitleToCollectionCommand(CollectionId, 22, "added"), ct),
             timeout.Token);
@@ -98,11 +335,12 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await SeedAsync();
 
+        var observed = await ObserveRemovalAsync(21);
         var (addition, removal) = await InterleaveAsync(
             (context, repository, ct) => AddHandler(context, repository)
                 .HandleAsync(new AddTitleToCollectionCommand(CollectionId, 22, null), ct),
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21), ct),
+                .HandleAsync(observed, ct),
             timeout.Token);
 
         addition.IsError.ShouldBeFalse();
@@ -206,11 +444,12 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await SeedAsync();
 
+        var observed = await ObserveRemovalAsync(21);
         var (first, second) = await InterleaveAsync(
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21), ct),
+                .HandleAsync(observed, ct),
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21), ct),
+                .HandleAsync(observed, ct),
             timeout.Token);
 
         first.IsError.ShouldBeFalse();
@@ -226,9 +465,10 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await SeedAsync();
 
+        var observed = await ObserveRemovalAsync(21);
         var (removal, note) = await InterleaveAsync(
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21), ct),
+                .HandleAsync(observed, ct),
             (context, repository, ct) => NoteHandler(context, repository)
                 .HandleAsync(new UpdateCollectionItemNoteCommand(CollectionId, 21, "Too late"), ct),
             timeout.Token);
@@ -307,7 +547,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             if (remove)
             {
                 var removal = await RemoveHandler(competingContext, Repository(competingContext))
-                    .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 22), timeout.Token);
+                    .HandleAsync(await ObserveRemovalAsync(22), timeout.Token);
                 removal.IsError.ShouldBeFalse();
             }
             else
@@ -368,6 +608,13 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             Repository(context).LockForItemMutationStagedAsync(CollectionId));
     }
 
+    private async Task<RemoveTitleFromCollectionCommand> ObserveRemovalAsync(int titleId)
+    {
+        await using var db = _database.CreateContext();
+        var item = (await Repository(db).GetItemDetailAsync(CollectionId, titleId, default)).ShouldNotBeNull();
+        return new RemoveTitleFromCollectionCommand(CollectionId, titleId, RevisionPrecondition.For(item.Revision));
+    }
+
     /// <summary>
     ///     Runs <paramref name="holder"/> until it has locked the collection, starts
     ///     <paramref name="contender"/> on an independent context, and releases the holder once
@@ -396,6 +643,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         var holderResult = await holderTask;
         var contenderResult = await contenderTask;
         observed.ShouldBe(lockWait, "The overlapping request must wait for the collection lock.");
+        await lockWait;
         return (holderResult, contenderResult);
     }
 
@@ -449,7 +697,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
     private static void AssertCollectionPropertiesPreserved(CollectionEntity collection, string name)
     {
         collection.Name.ShouldBe(name);
-        collection.IsSystem.ShouldBeTrue();
+        collection.IsSystem.ShouldBeFalse();
         collection.SortOrder.ShouldBe(7);
         collection.CreatedAt.ShouldBe(AddedAt);
     }
@@ -466,7 +714,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         second.AddedAt.ShouldBe(AddedAt.AddDays(1));
     }
 
-    private async Task SeedAsync()
+    private async Task SeedAsync(bool system = false)
     {
         await using var context = _database.CreateContext();
         context.Platforms.Add(new PlatformEntity
@@ -495,7 +743,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             Id = CollectionId,
             Name = "Original",
             Description = "Original description",
-            IsSystem = true,
+            IsSystem = system,
             SortOrder = 7,
             CreatedAt = AddedAt,
             Items =
@@ -589,9 +837,28 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
     private sealed class GatedCollectionRepository(ICollectionRepository inner, Gate gate) : ICollectionRepository
     {
         public Task<ErrorOr<Romd.Application.Common.Pagination.PagedList<CollectionSummaryReadModel>>> GetPageAsync(int? platformId, string? query, string? cursor, int limit, CancellationToken ct) => inner.GetPageAsync(platformId, query, cursor, limit, ct);
-        public Task<ErrorOr<Romd.Application.Common.Pagination.PagedList<CollectionItemReadModel>>> GetItemPageAsync(int collectionId, string? cursor, int limit, CancellationToken ct) => inner.GetItemPageAsync(collectionId, cursor, limit, ct);
+        public Task<ErrorOr<Romd.Application.Common.Pagination.PagedList<CollectionItemReadModel>>> GetItemPageAsync(int collectionId, string? cursor, int limit, CancellationToken ct, string? search = null, bool? automatic = null) => inner.GetItemPageAsync(collectionId, cursor, limit, ct, search, automatic);
         public Task<CollectionItemReadModel?> GetItemDetailAsync(int collectionId, int titleId, CancellationToken ct) => inner.GetItemDetailAsync(collectionId, titleId, ct);
         public Task<int> CountItemsAsync(int collectionId, CancellationToken ct) => inner.CountItemsAsync(collectionId, ct);
+
+        public Task<CollectionItem?> GetMemberForUpdateAsync(int collectionId, int titleId, CancellationToken ct) =>
+            inner.GetMemberForUpdateAsync(collectionId, titleId, ct);
+
+        public Task MoveItemStagedAsync(int collectionId, int titleId, int position, CancellationToken ct) =>
+            inner.MoveItemStagedAsync(collectionId, titleId, position, ct);
+
+        public async Task<bool> LockForAppendStagedAsync(int collectionId, CancellationToken ct)
+        {
+            bool locked = await inner.LockForAppendStagedAsync(collectionId, ct);
+            await gate.PassAsync(GatePoint.AfterLock, ct);
+            return locked;
+        }
+
+        public Task<bool> CanActivateSmartAsync(string observation, CancellationToken ct) =>
+            inner.CanActivateSmartAsync(observation, ct);
+
+        public Task<Guid> AppendStagedAsync(int collectionId, SelectionWrite write, Guid actorId, DateTimeOffset now, CancellationToken ct) =>
+            inner.AppendStagedAsync(collectionId, write, actorId, now, ct);
 
         public async Task<Collection?> LockForItemMutationStagedAsync(int collectionId, CancellationToken ct = default)
         {
@@ -605,6 +872,9 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             await inner.AddItemStagedAsync(item, ct);
             await gate.PassAsync(GatePoint.AfterAddStaged, ct);
         }
+
+        public Task<bool> TryUnpinStagedAsync(int collectionId, int titleId, CancellationToken ct) =>
+            inner.TryUnpinStagedAsync(collectionId, titleId, ct);
 
         public Task RemoveItemStagedAsync(int collectionId, int titleId, CancellationToken ct = default) =>
             inner.RemoveItemStagedAsync(collectionId, titleId, ct);

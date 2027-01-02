@@ -5,12 +5,20 @@ public enum LibraryInputRole { Include, Require, Exclude }
 public sealed record LibraryInput(string LibraryId, LibrarySourceMode Mode = LibrarySourceMode.Published,
     LibraryInputRole Role = LibraryInputRole.Include);
 
+/// <summary>Observed flat bundle. The server rechecks this snapshot before preview and save.</summary>
+public sealed record LibraryBundle(string Id, string Name, string Version, IReadOnlyList<string> CollectionIds,
+    IReadOnlyList<string>? SkippedCollectionIds = null);
+
 public sealed record LibraryConfiguration
 {
+    public IReadOnlyList<LibraryBundle> Bundles { get; init; } = [];
     public IReadOnlyList<string> SourceCollectionIds { get; init; } = [];
     public IReadOnlyList<string> RequiredCollectionIds { get; init; } = [];
     public IReadOnlyList<string> ExcludedCollectionIds { get; init; } = [];
     public IReadOnlyList<LibraryInput> LibraryInputs { get; init; } = [];
+    public IReadOnlyList<LibraryAttachmentRequest>? Shelves { get; init; }
+    public bool IncludeAllTitles { get; init; }
+    public bool IncludeAllTrackedGames { get; init; }
     public bool IncludeMatchingGames { get; init; }
     public IReadOnlyList<string> MatchingSystemKeys { get; init; } = [];
     public IReadOnlyList<string> MatchingGenres { get; init; } = [];

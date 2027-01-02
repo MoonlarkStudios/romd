@@ -88,7 +88,7 @@ export function CreateAccount({ onClose }: { onClose: () => void }) {
           disabled={pending}
         />
         <Select
-          label="Consumer library"
+          label="Starting library"
           placeholder="Installation default, if configured"
           clearable
           data={(libraries.data ?? [])

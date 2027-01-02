@@ -1,4 +1,5 @@
 import { type User, UserManager, WebStorageStateStore } from 'oidc-client-ts';
+import { activeLibrary } from '../api/librarySelection';
 import { consumerServerOrigin } from '../api/server';
 
 export const userManager = new UserManager({
@@ -64,7 +65,9 @@ export function getAccessToken(): string | null {
 /** Bind a private request to the active account, including across silent token renewal. */
 export function bindAccountRequest(accountId: string) {
   const session = currentSession;
-  const isCurrent = () => session?.subject === accountId && session === currentSession;
+  const library = activeLibrary();
+  const isCurrent = () =>
+    session?.subject === accountId && session === currentSession && library === activeLibrary();
   const assertCurrent = () => {
     if (!isCurrent()) throw new DOMException('The account session has changed.', 'AbortError');
   };

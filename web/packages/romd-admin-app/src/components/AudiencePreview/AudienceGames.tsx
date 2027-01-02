@@ -17,7 +17,12 @@ import type {
   LibraryPreviewTitle,
   LibraryPreviewView,
 } from '@romd/admin-api-client';
-import { GamesGrid, OrderedShelf, type ShelfCollection } from '@romd/consumer-ui';
+import {
+  GamesGrid,
+  OrderedShelf,
+  type PreviewDevice,
+  type ShelfCollection,
+} from '@romd/consumer-ui';
 import { IconSearch } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -102,7 +107,7 @@ function GamePage({
   children,
 }: GameQuery & {
   view: LibraryPreviewView;
-  children?: (items: LibraryPreviewTitle[]) => ReactNode;
+  children?: (items: LibraryPreviewTitle[], pagination: ReactNode) => ReactNode;
 }) {
   const [term] = useDebouncedValue(nav.search, 250);
   const pages = useLibraryPreviewTitles(group, {
@@ -115,7 +120,10 @@ function GamePage({
   if (nav.search !== term || pages.isPending) return <PreviewLoading label="Loading games…" />;
   if (pages.isError && !pages.isFetchNextPageError) {
     return (
-      <Alert color="red">
+      <Alert
+        className={classes.pageError}
+        color="red"
+      >
         {pages.error.message}
         <Button
           {...workspaceActionProps}
@@ -128,48 +136,60 @@ function GamePage({
     );
   }
   const items = pages.data?.pages.flatMap((page) => page.items) ?? [];
-  if (!items.length) return <Text role="status">No games match this view.</Text>;
-  return (
-    <Stack gap="sm">
-      {children ? (
-        children(items)
-      ) : (
-        <GameRows
-          items={items}
-          onInspect={onInspect}
-        />
-      )}
-      <Group
-        justify="space-between"
-        gap="sm"
+  if (!items.length)
+    return (
+      <Text
+        role="status"
+        className={classes.noMatches}
       >
+        No games match this view.
+      </Text>
+    );
+  const pagination = (
+    <Group
+      justify="space-between"
+      gap="sm"
+      className={classes.paging}
+    >
+      <Text
+        size="sm"
+        c="dimmed"
+        role="status"
+      >
+        {items.length} {items.length === 1 ? 'game' : 'games'}
+        {pages.hasNextPage && ' loaded'}
+      </Text>
+      {pages.isFetchNextPageError && (
         <Text
-          size="sm"
-          c="dimmed"
-          role="status"
+          role="alert"
+          c="red"
         >
-          {items.length} {items.length === 1 ? 'game' : 'games'}
-          {pages.hasNextPage && ' loaded'}
+          {pages.error.message}
         </Text>
-        {pages.isFetchNextPageError && (
-          <Text
-            role="alert"
-            c="red"
-          >
-            {pages.error.message}
-          </Text>
-        )}
-        {pages.hasNextPage && (
-          <Button
-            {...workspaceActionProps}
-            variant="light"
-            loading={pages.isFetchingNextPage}
-            onClick={() => void pages.fetchNextPage()}
-          >
-            {pages.isFetchNextPageError ? 'Retry' : 'Show more games'}
-          </Button>
-        )}
-      </Group>
+      )}
+      {pages.hasNextPage && (
+        <Button
+          {...workspaceActionProps}
+          variant="light"
+          loading={pages.isFetchingNextPage}
+          onClick={() => void pages.fetchNextPage()}
+        >
+          {pages.isFetchNextPageError ? 'Retry' : 'Show more games'}
+        </Button>
+      )}
+    </Group>
+  );
+  if (children) return children(items, pagination);
+  return (
+    <Stack
+      gap="sm"
+      className={classes.rowsPanel}
+    >
+      <GameRows
+        items={items}
+        onInspect={onInspect}
+      />
+      {pagination}
     </Stack>
   );
 }
@@ -178,7 +198,7 @@ function Search({ nav }: { nav: PreviewNavigation }) {
   return (
     <TextInput
       aria-label="Search preview games"
-      placeholder="Search games"
+      placeholder="Search"
       leftSection={
         <IconSearch
           size={16}
@@ -222,6 +242,7 @@ function Reason({ nav }: { nav: PreviewNavigation }) {
 }
 
 export function AudienceGames({
+  device,
   group,
   nav,
   onInspect,
@@ -229,6 +250,7 @@ export function AudienceGames({
   total,
   collectionWorkspace,
 }: GameQuery & {
+  device: PreviewDevice;
   shelf?: ShelfCollection;
   total?: number;
   collectionWorkspace: boolean;
@@ -237,10 +259,11 @@ export function AudienceGames({
   const inspectShelf = view === 'HiddenOnShelf';
   const audience = view === 'Draft' || view === 'Live';
   return (
-    <Stack gap="sm">
+    <div className={audience ? classes.games : undefined}>
       {shelf ? (
         <Group
           justify="space-between"
+          className={classes.tools}
           gap="xs"
         >
           <Text size="sm">
@@ -266,7 +289,10 @@ export function AudienceGames({
           )}
         </Group>
       ) : (
-        <Group gap="sm">
+        <Group
+          gap="sm"
+          className={classes.tools}
+        >
           {nav.mode === 'Draft' && (
             <NativeSelect
               aria-label="Filter games"
@@ -296,10 +322,14 @@ export function AudienceGames({
           )}
         </Group>
       )}
-      {inspectShelf && <Search nav={nav} />}
-      <Reason nav={nav} />
+      {(inspectShelf || nav.reason) && (
+        <Group className={classes.tools}>
+          {inspectShelf && <Search nav={nav} />}
+          <Reason nav={nav} />
+        </Group>
+      )}
       {shelf?.itemCount === 0 && !inspectShelf ? (
-        <div className={workspace.panel}>
+        <div className={classes.empty}>
           <Text role="status">No visible games in this collection</Text>
           <Text
             size="sm"
@@ -316,7 +346,7 @@ export function AudienceGames({
           onInspect={onInspect}
         >
           {audience
-            ? (items) => (
+            ? (items, pagination) => (
                 <>
                   <VisuallyHidden
                     component="ol"
@@ -329,25 +359,29 @@ export function AudienceGames({
                     ))}
                   </VisuallyHidden>
                   <PreviewScreen
+                    device={device}
                     tools={
-                      !collectionWorkspace && (
-                        <Select
-                          id="inspect-visible-game"
-                          label="Inspect a visible game"
-                          placeholder="Choose a loaded game"
-                          maw="100%"
-                          searchable
-                          value={null}
-                          data={items.map((item) => ({
-                            value: item.id,
-                            label: `${item.name} · ${item.platformName}`,
-                          }))}
-                          onChange={(id) => {
-                            const game = items.find((item) => item.id === id);
-                            if (game) onInspect(game);
-                          }}
-                        />
-                      )
+                      <>
+                        {!collectionWorkspace && (
+                          <Select
+                            id="inspect-visible-game"
+                            aria-label="Inspect a visible game"
+                            placeholder="Inspect a visible game…"
+                            maw="100%"
+                            searchable
+                            value={null}
+                            data={items.map((item) => ({
+                              value: item.id,
+                              label: `${item.name} · ${item.platformName}`,
+                            }))}
+                            onChange={(id) => {
+                              const game = items.find((item) => item.id === id);
+                              if (game) onInspect(game);
+                            }}
+                          />
+                        )}
+                        {pagination}
+                      </>
                     }
                   >
                     {shelf ? (
@@ -364,7 +398,7 @@ export function AudienceGames({
             : undefined}
         </GamePage>
       )}
-    </Stack>
+    </div>
   );
 }
 
@@ -394,8 +428,9 @@ export function PreviewChanges({
         gap="sm"
       >
         <Text size="sm">
-          {current && `${current.name} · `}Comparing saved rules with{' '}
-          {stats.publishedAt ? 'published access' : 'an empty library'} using today's shelves.
+          {current && `${current.name} · `}Game access changes compared with{' '}
+          {stats.publishedAt ? 'published access' : 'an empty library'}. Review &amp; publish also
+          shows shelf updates.
         </Text>
         <Button
           variant="light"

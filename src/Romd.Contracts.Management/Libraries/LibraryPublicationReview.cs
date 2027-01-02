@@ -15,7 +15,25 @@ public sealed record LibraryPublicationReview(
     IReadOnlyList<string> ShelvesEmptiedExamples)
 {
     public string ObservationId { get; init; } = string.Empty;
+    public IReadOnlyList<LibraryExceptionReview> Exceptions { get; init; } = [];
+    public string? ExceptionReviewId { get; init; }
+    public IReadOnlyList<LibraryPublicationShelfChange> ShelfChanges { get; init; } = [];
 }
+
+public sealed record LibraryPublicationShelfChange(
+    string CollectionId,
+    string Name,
+    string Change,
+    int LiveCount,
+    int DraftCount,
+    bool OrderChanged,
+    bool FeaturedChanged,
+    bool ContentChanged,
+    bool DetailsChanged,
+    int? LivePosition,
+    int? DraftPosition,
+    bool? LiveFeatured,
+    bool? DraftFeatured);
 
 public sealed record LibraryPublicationGame(string Id, string Name, string? Reason);
 

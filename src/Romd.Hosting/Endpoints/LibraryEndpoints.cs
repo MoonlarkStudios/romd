@@ -1,7 +1,10 @@
 using System.ComponentModel.DataAnnotations;
+using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
+using Romd.Admin.Application.Curation.Commands.ApplyGameSelection;
 using Romd.Contracts.Common.Models;
 using Romd.Application.Common.ReferenceCatalog;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryDiscSetOptions;
+using Romd.Admin.Application.Libraries.Queries.BrowseLibrary;
 using Romd.Admin.Application.Libraries.Queries.EvaluateLibrary;
 using ErrorOr;
 using Romd.Admin.Application.Libraries.Commands.SetLibraryAttachments;
@@ -107,6 +110,41 @@ public static class LibraryEndpoints
             .WithName("ListLibraryCollections")
             .Produces<Page<LibraryCollection>>().ProducesProblems(400, 404);
 
+        app.MapGet("/collections/{collectionId}/picks", ListCollectionPicks)
+            .RequireAuthorization(AuthorizationPolicies.RequireAdmin).WithTags("Collections")
+            .WithName("ListCollectionPicks").Produces<LibraryPickPage>().ProducesProblems(404, 409);
+        var selections = app.MapGroup("/game-selections").RequireAuthorization(AuthorizationPolicies.RequireAdmin)
+            .WithTags("Game selections");
+        selections.MapPost("/preview", async (PreviewGameSelectionRequest request,
+            IQueryHandler<PreviewGameSelectionQuery, GameSelectionPreview> handler, CancellationToken ct) =>
+            (await handler.HandleAsync(new(request), ct)).Match(Results.Ok, ToLibraryProblem))
+            .WithName("PreviewGameSelection").Produces<GameSelectionPreview>().ProducesProblems(400, 404, 409);
+        selections.MapPost("/batch-apply", async (ApplyGameSelectionRequest request,
+            ICommandHandler<ApplyGameSelectionCommand, LibraryPickSummary> handler, CancellationToken ct) =>
+            (await handler.HandleAsync(new(request), ct)).Match(Results.Ok, ToLibraryProblem))
+            .WithName("ApplyGameSelection").Produces<LibraryPickSummary>().ProducesProblems(400, 404, 409);
+
+        group.MapGet("{libraryId}/setup", GetSetup)
+            .WithName("GetLibrarySetup").Produces<ContractLibrary>().ProducesProblems(404, 409).ETagOnlyRead();
+
+        group.MapPut("{libraryId}/setup", UpdateSetup)
+            .WithName("UpdateLibrarySetup").Produces<ContractLibrary>().ProducesProblems(404, 409).ConditionalWrite();
+
+        group.MapGet("{libraryId}/picks", ListPicks)
+            .WithName("ListLibraryPicks").Produces<LibraryPickPage>().ProducesProblems(404, 409).ETagOnlyRead();
+
+        group.MapPatch("{libraryId}/picks", UpdatePicks)
+            .WithName("UpdateLibraryPicks").Produces<LibraryPickSummary>().ProducesProblems(404, 409).ConditionalWrite();
+
+        group.MapGet("{libraryId}/titles", BrowseTitles)
+            .WithName("BrowseLibraryTitles")
+            .WithDescription("Browse this library's published owned games. Each cursor is bound to the filters and result version.")
+            .Produces<LibraryBrowsePage>().ProducesProblems(404, 409);
+        group.MapGet("{libraryId}/titles/count", CountTitles)
+            .WithName("CountLibraryTitles")
+            .WithDescription("Count distinct matching Live games without reading artwork. Compare observationId with the displayed page.")
+            .Produces<LibraryBrowseCount>().ProducesProblems(404, 409);
+
         group.MapGet("{libraryId}/titles/{titleId}/releases", GetTitleReleaseDiagnostics)
             .WithName("ListLibraryTitleReleaseDiagnostics")
             .Produces<Page<ContractLibraryTitleReleaseDiagnostics>>().ProducesProblems(400)
@@ -123,7 +161,8 @@ public static class LibraryEndpoints
             .WithName("ListLibraryAttachments").Produces<IReadOnlyList<LibraryAttachment>>().ProducesProblems(404).WithDescription("At most 500 attachments; the replacement write enforces uniqueness and this bound.");
         group.MapPut("{libraryId}/attachments", SetAttachments)
             .WithName("ReplaceLibraryAttachments").Produces(StatusCodes.Status204NoContent).ProducesProblems(404)
-            .ProducesProblems(StatusCodes.Status400BadRequest);
+            .WithDescription("Replace the draft shelf layout using the ETag from GET /api/libraries/{libraryId}/setup.")
+            .ConditionalWriteWithoutETag();
         group.MapGet("{libraryId}/preview", GetPreview)
             .WithName("ListLibraryPreviewTitles")
             .WithDescription("Defaults to Live. All other views require a Draft observationId from preview/stats. HiddenOnShelf requires collectionId. Only Hidden, HiddenOnShelf and Removed accept a reason.")
@@ -164,7 +203,7 @@ public static class LibraryEndpoints
         if (configuration is null || failures.Count > 0)
             return InvalidConfiguration(failures);
         var result = await handler.HandleAsync(new(libraryId.Value, configuration, request.View, request.Query, resume ?? 0,
-            request.Cursor, request.Limit, change), ct);
+            request.Cursor, request.Limit, change, request.UseSavedChoices), ct);
         return result.Match(Results.Ok, ToLibraryProblem);
     }
 
@@ -179,18 +218,113 @@ public static class LibraryEndpoints
         return result.Match(Results.Ok, ToLibraryProblem);
     }
 
-    private static async Task<IResult> SetAttachments(Sqid libraryId, SetLibraryAttachmentsRequest request,
+    private static async Task<IResult> SetAttachments(Sqid libraryId, HttpContext context, SetLibraryAttachmentsRequest request,
         ICommandHandler<SetLibraryAttachmentsCommand, Success> handler, CancellationToken ct)
     {
+        var condition = Preconditions.IfMatch(context, "Libraries");
+        if (condition.IsError)
+            return ToLibraryProblem(condition.Errors);
         if (request.Collections is null || request.Collections.Any(c => c is null))
             return ProblemResults.ValidationProblem("Libraries.InvalidAttachments", "collections", "Choose a collection array with no null members.");
         if (RequestBodyIds.DecodeAll(request.Collections.Select(c => c.CollectionId), "collections", InvalidIdCode,
                 out IReadOnlyList<int> ids) is { } problem)
             return problem;
         var result = await handler.HandleAsync(new SetLibraryAttachmentsCommand(libraryId,
-            ids.Select((id, index) => (id, request.Collections[index].IsFeatured)).ToList()), ct);
+            ids.Select((id, index) => (id, request.Collections[index].IsFeatured)).ToList(), condition.Value,
+            ids.Where((_, index) => request.Collections[index].ConfirmSmart).ToArray()), ct);
         return result.Match(_ => Results.NoContent(), ToLibraryProblem);
     }
+
+    private static async Task<IResult> ListPicks(Sqid libraryId, HttpContext context,
+        IQueryHandler<ListLibraryPicksQuery, LibraryPickPage> handler, CancellationToken ct,
+        LibraryPickScope scope = LibraryPickScope.Available, [StringLength(200)] string? query = null,
+        SystemKeyParameter? systemKey = null, [StringLength(200, MinimumLength = 1)] string? genre = null,
+        bool localFilesOnly = false, string? cursor = null, [Range(1, 100)] int limit = 24,
+        [StringLength(32, MinimumLength = 32)] string? ruleKey = null, Sqid? sourceId = null, Sqid? titleId = null) =>
+        (await handler.HandleAsync(new(libraryId, scope, query, systemKey?.SystemId, genre, localFilesOnly,
+            cursor, limit, false, ruleKey, sourceId, titleId), ct))
+            .Match(page => Results.Ok(page).WithETag(context, page.Revision), ToLibraryProblem);
+
+    private static async Task<IResult> ListCollectionPicks(Sqid collectionId,
+        IQueryHandler<ListLibraryPicksQuery, LibraryPickPage> handler, CancellationToken ct,
+        LibraryPickScope scope = LibraryPickScope.Available, [StringLength(200)] string? query = null,
+        SystemKeyParameter? systemKey = null, [StringLength(200, MinimumLength = 1)] string? genre = null,
+        bool localFilesOnly = false, string? cursor = null, [Range(1, 100)] int limit = 24,
+        [StringLength(32, MinimumLength = 32)] string? ruleKey = null, Sqid? titleId = null) =>
+        (await handler.HandleAsync(new(collectionId, scope, query, systemKey?.SystemId, genre, localFilesOnly,
+            cursor, limit, true, ruleKey, null, titleId), ct))
+            .Match(Results.Ok, ToLibraryProblem);
+
+    private static async Task<IResult> GetSetup(Sqid libraryId, HttpContext context,
+        IQueryHandler<GetLibraryByIdQuery, ContractLibrary> handler, CancellationToken ct)
+    {
+        var result = await handler.HandleAsync(new(libraryId, true), ct);
+        if (result.IsError)
+            return ToLibraryProblem(result.Errors);
+        return result.Value.Revision is { } revision
+            ? Results.Ok(result.Value).WithETag(context, revision)
+            : ToLibraryProblem([Error.Conflict("Libraries.InvalidBaseline", "Repair the library configuration before editing sources.")]);
+    }
+
+    private static async Task<IResult> UpdateSetup(Sqid libraryId, HttpContext context,
+        ContractLibraryConfiguration request, [FromServices] IReferenceCatalogService referenceCatalog,
+        ICommandHandler<UpdateLibraryCommand, ContractLibrary> handler, CancellationToken ct)
+    {
+        var condition = Preconditions.IfMatch(context, "Libraries");
+        if (condition.IsError)
+            return ToLibraryProblem(condition.Errors);
+        var failures = new Dictionary<string, string[]>();
+        var configuration = await MapConfigFromDto(request, referenceCatalog, failures, ct);
+        if (configuration is null || failures.Count > 0)
+            return InvalidConfiguration(failures);
+        LibraryShelf[]? shelves = null;
+        if (request.Shelves is { } layout)
+        {
+            if (layout.Any(s => s is null))
+                return ProblemResults.ValidationProblem("Libraries.InvalidAttachments", "shelves", "Choose a valid shelf layout.");
+            if (RequestBodyIds.DecodeAll(layout.Select(s => s.CollectionId), "shelves", InvalidIdCode,
+                    out IReadOnlyList<int> ids) is { } problem)
+                return problem;
+            shelves = ids.Select((id, index) => new LibraryShelf(id, layout[index].IsFeatured)).ToArray();
+        }
+        var result = await handler.HandleAsync(new(libraryId, string.Empty, configuration, null,
+            SetupPrecondition: condition.Value, Shelves: shelves), ct);
+        return result.Match(library => Results.Ok(library).WithETag(context, library.Revision!), ToLibraryProblem);
+    }
+
+    private static async Task<IResult> UpdatePicks(Sqid libraryId, HttpContext context, UpdateLibraryPicksRequest request,
+        ICommandHandler<UpdateLibraryPicksCommand, LibraryPickSummary> handler, CancellationToken ct)
+    {
+        var condition = Preconditions.IfMatch(context, "Libraries");
+        if (condition.IsError)
+            return ToLibraryProblem(condition.Errors);
+        if (request.Add is null || request.Remove is null)
+            return ProblemResults.ValidationProblem("Libraries.InvalidPicks", "picks", "Supply both add and remove arrays.");
+        if (RequestBodyIds.DecodeAll(request.Add, "add", InvalidIdCode, out var add) is { } addError)
+            return addError;
+        if (RequestBodyIds.DecodeAll(request.Remove, "remove", InvalidIdCode, out var remove) is { } removeError)
+            return removeError;
+
+        var result = await handler.HandleAsync(new(libraryId, add, remove, condition.Value), ct);
+        return result.Match(summary => Results.Ok(summary).WithETag(context, summary.Revision), ToLibraryProblem);
+    }
+
+    private static async Task<IResult> BrowseTitles(Sqid libraryId,
+        IQueryHandler<BrowseLibraryQuery, LibraryBrowsePage> handler, CancellationToken ct,
+        Sqid? collectionId = null, [StringLength(200)] string? query = null, SystemKeyParameter? systemKey = null,
+        [StringLength(200, MinimumLength = 1)] string? genre = null, LibraryCoverage coverage = LibraryCoverage.All,
+        LibraryCompleteness completeness = LibraryCompleteness.All, LibraryBrowseOrder order = LibraryBrowseOrder.Name,
+        string? cursor = null, [Range(1, 100)] int limit = 48) =>
+        (await handler.HandleAsync(new(new(libraryId.Value, collectionId?.Value, query, systemKey?.SystemId, genre,
+            coverage, completeness), order, cursor, limit), ct)).Match(Results.Ok, ToLibraryProblem);
+
+    private static async Task<IResult> CountTitles(Sqid libraryId,
+        IQueryHandler<CountLibraryTitlesQuery, LibraryBrowseCount> handler, CancellationToken ct,
+        Sqid? collectionId = null, [StringLength(200)] string? query = null, SystemKeyParameter? systemKey = null,
+        [StringLength(200, MinimumLength = 1)] string? genre = null, LibraryCoverage coverage = LibraryCoverage.All,
+        LibraryCompleteness completeness = LibraryCompleteness.All) =>
+        (await handler.HandleAsync(new(new(libraryId.Value, collectionId?.Value, query, systemKey?.SystemId, genre,
+            coverage, completeness)), ct)).Match(Results.Ok, ToLibraryProblem);
 
     private static async Task<IResult> GetPreview(Sqid libraryId, IQueryHandler<GetLibraryPreviewQuery, Page<LibraryPreviewTitle>> handler,
         Sqid? collectionId = null, string? cursor = null, [Range(1, 100)] int limit = 48, LibraryPreviewView view = LibraryPreviewView.Live,
@@ -204,9 +338,9 @@ public static class LibraryEndpoints
         (await handler.HandleAsync(new(libraryId.Value, view), ct)).Match(Results.Ok, ToLibraryProblem);
 
     private static async Task<IResult> GetAll(IQueryHandler<ListLibrariesQuery, Page<ContractLibrary>> handler,
-        string? query, string? cursor, CancellationToken cancellationToken, [Range(1, 100)] int limit = 50)
+        string? query, string? cursor, CancellationToken cancellationToken, [Range(1, 100)] int limit = 50, bool setupOnly = false)
     {
-        var result = await handler.HandleAsync(new ListLibrariesQuery(query, cursor, limit), cancellationToken);
+        var result = await handler.HandleAsync(new ListLibrariesQuery(query, cursor, limit, setupOnly), cancellationToken);
         return result.Match(Results.Ok, errors => errors.ToProblem());
     }
 
@@ -273,12 +407,12 @@ public static class LibraryEndpoints
         return result.Match(_ => Results.NoContent(), ToLibraryProblem);
     }
 
-    private static async Task<IResult> ForceMaterialize(Sqid libraryId, Guid? reviewedRevision,
+    private static async Task<IResult> ForceMaterialize(Sqid libraryId, Guid? reviewedRevision, string? exceptionReviewId,
         ICommandHandler<ForceMaterializeLibraryCommand, Guid> handler,
         CancellationToken cancellationToken)
     {
         var result = await handler.HandleAsync(
-            new ForceMaterializeLibraryCommand(libraryId, reviewedRevision),
+            new ForceMaterializeLibraryCommand(libraryId, reviewedRevision, exceptionReviewId),
             cancellationToken);
         return result.Match(
             JobAccepted.Result,
@@ -326,6 +460,7 @@ public static class LibraryEndpoints
                 failures[$"configuration.{field}"] = ["Expected an array."];
         }
 
+        CheckArray(dto.Bundles, "bundles");
         CheckArray(dto.LibraryInputs, "libraryInputs");
         CheckArray(dto.SourceCollectionIds, "sourceCollectionIds");
         CheckArray(dto.RequiredCollectionIds, "requiredCollectionIds");
@@ -346,6 +481,20 @@ public static class LibraryEndpoints
         var sourceId = RequestBodyIds.CollectOptional(dto.SourceLibraryId, "configuration.sourceLibraryId", failures);
         var excludedDatIds = RequestBodyIds.Collect(dto.ExcludedDatIds, "configuration.excludedDatIds", failures);
         var selectedDiscSetIds = RequestBodyIds.Collect(dto.SelectedDiscSetIds, "configuration.selectedDiscSetIds", failures);
+        var bundles = new List<Romd.Domain.Libraries.LibraryBundleInput>();
+        foreach (var bundle in dto.Bundles)
+        {
+            if (bundle is null || !IdCoder.TryDecode(bundle.Id, out int bundleId) ||
+                !Guid.TryParseExact(bundle.Version, "D", out var version) || bundle.CollectionIds is null ||
+                string.IsNullOrWhiteSpace(bundle.Name))
+            {
+                failures["configuration.bundles"] = ["Choose a current bundle."];
+                break;
+            }
+            var ids = RequestBodyIds.Collect(bundle.CollectionIds, "configuration.bundles.collectionIds", failures);
+            var skipped = RequestBodyIds.Collect(bundle.SkippedCollectionIds ?? [], "configuration.bundles.skippedCollectionIds", failures);
+            bundles.Add(new(bundleId, bundle.Name, version, ids) { SkippedCollectionIds = skipped });
+        }
         var sourceCollectionIds = RequestBodyIds.Collect(dto.SourceCollectionIds, "configuration.sourceCollectionIds", failures);
         var required = RequestBodyIds.Collect(dto.RequiredCollectionIds, "configuration.requiredCollectionIds", failures);
         var excluded = RequestBodyIds.Collect(dto.ExcludedCollectionIds, "configuration.excludedCollectionIds", failures);
@@ -377,11 +526,14 @@ public static class LibraryEndpoints
             SourceLibraryId = sourceId,
             SourceMode = dto.SourceMode.ToDomain(),
             InheritCollections = dto.InheritCollections,
+            Bundles = bundles,
             SourceCollectionIds = sourceCollectionIds,
             RequiredCollectionIds = required,
             ExcludedCollectionIds = excluded,
             LibraryInputs = dto.LibraryInputs.Select((i, index) =>
                 new Romd.Domain.Libraries.LibraryInput(inputIds[index], i.Mode.ToDomain(), i.Role.ToDomain())).ToArray(),
+            IncludeAllTitles = dto.IncludeAllTitles,
+            IncludeAllTrackedGames = dto.IncludeAllTrackedGames,
             IncludeMatchingGames = dto.IncludeMatchingGames,
             MatchingPlatformIds = matching,
             MatchingGenres = dto.MatchingGenres,

@@ -231,6 +231,41 @@ test('fresh provisioning finds the reference system on a later Page before impor
   assert.equal(requests.filter(({ path }) => new URL(path, origins.admin).pathname === '/api/systems').length, 2);
 });
 
+test('fresh setup grants library access and promotes it only when another library starts', async () => {
+  for (const firstGrant of [true, false]) {
+    const actions = [];
+    let signedInAgain = false;
+    const page = { evaluate: async (_evaluate, { path, options }) => {
+      const url = new URL(path, origins.admin);
+      const method = options.method ?? 'GET';
+      if (url.pathname === '/api/me') return { status: 200, json: { id: 'admin' } };
+      if (url.pathname === '/api/systems') return { status: 200, json: pageResult([{ key: 'nes' }]) };
+      if (url.pathname.startsWith('/api/upload/')) return { status: 202, json: { jobId: 'job' } };
+      if (path === '/api/jobs/job') return { status: 200, json: { isTerminal: true, datsSucceeded: 1, romsIngested: 1 } };
+      if (url.pathname === '/api/libraries') return method === 'GET'
+        ? { status: 200, json: pageResult([]) } : { status: 201, json: { id: 'fixture' } };
+      if (path === '/api/libraries/fixture/materialize') return { status: 202 };
+      if (path === '/api/libraries/fixture') return {
+        status: 200, json: { lastMaterializedAt: 'now', needsMaterialization: false, itemCount: 1 },
+      };
+      assert.equal(path, '/api/users/admin/library-access');
+      if (method === 'GET') return { status: 200, json: { revision: 'before' } };
+      assert.equal(method, 'PATCH');
+      assert.equal(options.headers['If-Match'], signedInAgain ? '"after-add"' : '"before"');
+      assert.equal(options.json.libraryId, 'fixture');
+      actions.push(options.json.action);
+      return { status: 200, json: { revision: 'after-add',
+        memberships: [{ libraryId: 'fixture', isStarting: firstGrant || signedInAgain }] } };
+    } };
+    await ensureFixture(page, { allowProvision: true }, async () => {
+      assert.deepEqual(actions, ['Add']);
+      signedInAgain = true;
+      return page;
+    });
+    assert.deepEqual(actions, firstGrant ? ['Add'] : ['Add', 'SetStarting']);
+  }
+});
+
 test('a failed later fixture Page cannot be mistaken for a fresh deployment', async () => {
   const requests = [];
   const page = { evaluate: async (_evaluate, { path, options }) => {

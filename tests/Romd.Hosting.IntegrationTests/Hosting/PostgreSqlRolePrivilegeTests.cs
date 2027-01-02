@@ -75,6 +75,7 @@ public sealed class PostgreSqlRolePrivilegeTests
         await AssertRomdSchemaDefaultsKeepConsumerReadOnlyAsync(postgres);
         await AssertWorkerAndAdminHaveApplicationDmlAsync(postgres);
         await AssertConsumerHoldsExactApplicationAllowListAsync(postgres.ConsumerConnectionString);
+        await AssertSelectionReceiptsAreAppendOnlyAsync(postgres);
         await AssertMetadataProviderSettingsAreManagementOnlyAsync(postgres);
         await AssertConsumerWebAppProvisioningBoundaryAsync(postgres);
         await AssertDiscReferenceAdmissionIsWorkerOnlyAsync(postgres);
@@ -1007,6 +1008,20 @@ public sealed class PostgreSqlRolePrivilegeTests
             UPDATE romd."ConsumerWebAppRegistrations" SET "ProvisionedAt" = NULL WHERE "ClientId" = 'romd-web-11111111111111111111111111111111'
             """));
         unpublish.SqlState.ShouldBe(PostgresErrorCodes.CheckViolation);
+    }
+
+    private static async Task AssertSelectionReceiptsAreAppendOnlyAsync(RomdPostgreSqlContainer postgres)
+    {
+        await ExecuteAsync(postgres.AdminConnectionString, """
+            INSERT INTO romd."SelectionReceipts" ("RequestId", "ActorId", "Intent", "Revision", "PickedCount")
+            VALUES (gen_random_uuid(), gen_random_uuid(), 'test', 'test', 1)
+            """);
+        const string read = """SELECT count(*) FROM romd."SelectionReceipts" """;
+        Convert.ToInt32(await ScalarAsync(postgres.AdminConnectionString, read)).ShouldBe(1);
+        await AssertDeniedAsync(postgres.AdminConnectionString, """UPDATE romd."SelectionReceipts" SET "PickedCount" = 0 """);
+        await AssertDeniedAsync(postgres.AdminConnectionString, """DELETE FROM romd."SelectionReceipts" """);
+        await AssertDeniedAsync(postgres.ConsumerConnectionString, read);
+        await AssertDeniedAsync(postgres.WorkerConnectionString, read);
     }
 
     private static async Task AssertMetadataProviderSettingsAreManagementOnlyAsync(RomdPostgreSqlContainer postgres)

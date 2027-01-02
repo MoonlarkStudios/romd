@@ -7,7 +7,7 @@ using Romd.Contracts.Management.Libraries;
 
 namespace Romd.Admin.Application.Libraries.Queries.ListLibraries;
 
-public sealed record ListLibrariesQuery(string? Query = null, string? Cursor = null, int Limit = 50) : IQuery<Page<Library>>;
+public sealed record ListLibrariesQuery(string? Query = null, string? Cursor = null, int Limit = 50, bool SetupOnly = false) : IQuery<Page<Library>>;
 
 public sealed class ListLibrariesQueryHandler(IReferenceCatalogService referenceCatalog, ILibraryRepository libraryRepository, ILibraryExperienceRepository experienceRepository,
     RomDeliveryPolicy deliveryPolicy)
@@ -31,7 +31,7 @@ public sealed class ListLibrariesQueryHandler(IReferenceCatalogService reference
         return new Page<Library>
         {
             Items = libraries.Select(library => library.ToContract(systemKeys, deliveryPolicy,
-                publishedIds.Contains(library.Id) ? gameCounts!.GetValueOrDefault(library.Id) : null) with
+                publishedIds.Contains(library.Id) ? gameCounts!.GetValueOrDefault(library.Id) : null, query.SetupOnly) with
             {
                 CollectionIds = collections.GetValueOrDefault(library.Id) ?? []
             }).ToArray(),

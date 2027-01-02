@@ -3,7 +3,6 @@ import {
   Alert,
   Badge,
   Button,
-  FileInput,
   Group,
   Image,
   NativeSelect,
@@ -11,9 +10,10 @@ import {
   Stack,
   Text,
 } from '@mantine/core';
-import { IconFileText, IconTrash, IconUpload } from '@tabler/icons-react';
+import { IconFileText, IconPhoto, IconTrash, IconUpload } from '@tabler/icons-react';
 import { useEffect, useRef, useState } from 'react';
 import { useUploadTitleMedia } from '../../hooks/api/useTitleActions';
+import { FileDrop } from '../FileDrop/FileDrop';
 import {
   isDocumentType,
   mediaGroupOf,
@@ -203,84 +203,61 @@ export function BatchArtworkUpload({
   };
   return (
     <Stack>
-      <fieldset
-        aria-label="Upload files"
-        className={classes.dropzone}
-        style={{
-          margin: 0,
-          minWidth: 0,
-        }}
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={(event) => {
-          event.preventDefault();
-          add(Array.from(event.dataTransfer.files));
-        }}
+      <FileDrop
+        label="Upload files"
+        title="Drop images or manuals here"
+        detail="JPEG, PNG or WebP up to 32 MB · PDF manuals up to 128 MB. Players keep seeing the current selections."
+        icon={IconPhoto}
+        pickerAccept="image/jpeg,image/png,image/webp,application/pdf"
+        onDrop={add}
+        disabled={busy}
       >
-        <Stack gap="xs">
-          <Text fw={600}>Drop images or manuals here</Text>
-          <Text
-            size="sm"
-            c="dimmed"
-          >
-            JPEG, PNG, or WebP up to 32 MB · PDF manuals up to 128 MB. Files are added to the
-            library; what players see stays as selected.
-          </Text>
-          <Group align="end">
+        <Group align="end">
+          <NativeSelect
+            label="Type for new images"
+            flex="1 1 14rem"
+            miw={0}
+            data={typeOptions(false)}
+            value={defaultType}
+            disabled={busy}
+            onChange={(event) => setDefaultType(event.currentTarget.value)}
+          />
+          {releases.length > 0 && (
             <NativeSelect
-              label="Type for new images"
-              data={typeOptions(false)}
-              value={defaultType}
+              label="Release for new files"
+              flex="1 1 14rem"
+              miw={0}
+              data={releaseData}
+              value={defaultRelease}
               disabled={busy}
-              onChange={(event) => setDefaultType(event.currentTarget.value)}
+              onChange={(event) => setDefaultRelease(event.currentTarget.value)}
             />
-            {releases.length > 0 && (
-              <NativeSelect
-                label="Release for new files"
-                data={releaseData}
-                value={defaultRelease}
-                disabled={busy}
-                onChange={(event) => setDefaultRelease(event.currentTarget.value)}
-              />
-            )}
-            <FileInput
-              multiple
-              label="Choose files"
-              placeholder="Browse files"
-              accept="image/jpeg,image/png,image/webp,application/pdf"
-              value={[]}
-              onChange={add}
-              disabled={busy}
-              style={{
-                flex: 1,
-                minWidth: 180,
-              }}
-            />
-          </Group>
-          {pending.length > 1 && (
-            <Button
-              variant="subtle"
-              size="compact-sm"
-              w="fit-content"
-              disabled={busy}
-              onClick={() =>
-                setItems((previous) =>
-                  previous.map((item) =>
-                    item.status === 'saved'
-                      ? item
-                      : {
-                          ...item,
-                          type: isPdf(item.file) ? 'Manual' : defaultType,
-                          releaseId: defaultRelease,
-                        },
-                  ),
-                )
-              }
-            >
-              Apply these values to every file
-            </Button>
           )}
-        </Stack>
-      </fieldset>
+        </Group>
+        {pending.length > 1 && (
+          <Button
+            variant="subtle"
+            size="compact-sm"
+            w="fit-content"
+            disabled={busy}
+            onClick={() =>
+              setItems((previous) =>
+                previous.map((item) =>
+                  item.status === 'saved'
+                    ? item
+                    : {
+                        ...item,
+                        type: isPdf(item.file) ? 'Manual' : defaultType,
+                        releaseId: defaultRelease,
+                      },
+                ),
+              )
+            }
+          >
+            Apply these values to every file
+          </Button>
+        )}
+      </FileDrop>
       {error && <Alert color="orange">{error}</Alert>}
       {items.map((item) => (
         <Group

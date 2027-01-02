@@ -2,13 +2,15 @@ import { ActionIcon, Modal, VisuallyHidden } from '@mantine/core';
 import { romdLayout } from '@romd/foundation';
 import {
   IconBookmark,
+  IconBooks,
   IconDeviceGamepad2,
   IconHistory,
   IconSettings,
   IconStack2,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { useLibrarySelection } from '../../contexts/LibrarySession';
 import { DpadGlyph, FaceButtonGlyph, ShoulderGlyph } from '../player/PadGlyphs';
 import classes from './NavigationHints.module.css';
 
@@ -114,6 +116,23 @@ const shortcuts = [
 
 export function QuickMenu() {
   const [opened, setOpened] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const libraries = useLibrarySelection();
+  const switchButton = useRef<HTMLButtonElement>(null);
+  const currentChoice = useRef<HTMLButtonElement>(null);
+  const wasChoosing = useRef(false);
+  useLayoutEffect(() => {
+    if (opened && choosing) currentChoice.current?.focus();
+    if (opened && !choosing && wasChoosing.current) switchButton.current?.focus();
+    wasChoosing.current = choosing;
+  }, [
+    opened,
+    choosing,
+  ]);
+  const close = () => {
+    setOpened(false);
+    setChoosing(false);
+  };
   return (
     <>
       <ActionIcon
@@ -130,7 +149,7 @@ export function QuickMenu() {
       </ActionIcon>
       <Modal
         opened={opened}
-        onClose={() => setOpened(false)}
+        onClose={() => (choosing ? setChoosing(false) : close())}
         centered
         radius="lg"
         size="var(--romd-guide-width, 38rem)"
@@ -139,7 +158,9 @@ export function QuickMenu() {
           root: classes.guide,
           body: classes.guideBody,
         }}
-        title={<span className="romd-section-heading">Quick menu</span>}
+        title={
+          <span className="romd-section-heading">{choosing ? 'Switch library' : 'Quick menu'}</span>
+        }
         closeButtonProps={{
           'aria-label': 'Close quick menu',
         }}
@@ -148,21 +169,67 @@ export function QuickMenu() {
           className={classes.links}
           data-controller-guide
         >
-          {links.map(({ path, label, Icon }, index) => (
-            <Link
-              key={path}
-              className="romd-card-title"
-              data-autofocus={index === 0 || undefined}
-              to={path}
-              onClick={() => setOpened(false)}
-            >
-              <Icon
-                size={22}
-                aria-hidden
-              />
-              {label}
-            </Link>
-          ))}
+          {choosing && libraries ? (
+            <>
+              {libraries.choices.map((choice) => (
+                <button
+                  key={choice.id}
+                  ref={choice.id === libraries.current.id ? currentChoice : undefined}
+                  type="button"
+                  aria-current={choice.id === libraries.current.id}
+                  data-autofocus={choice.id === libraries.current.id || undefined}
+                  onClick={() => {
+                    close();
+                    libraries.select(choice.id);
+                  }}
+                >
+                  {choice.name}
+                </button>
+              ))}
+              {libraries.more && (
+                <button
+                  type="button"
+                  onClick={libraries.more}
+                >
+                  More libraries
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              {libraries && libraries.choices.length > 1 && (
+                <button
+                  type="button"
+                  ref={switchButton}
+                  onClick={() => {
+                    libraries.refresh();
+                    setChoosing(true);
+                  }}
+                >
+                  <IconBooks
+                    size={22}
+                    aria-hidden
+                  />{' '}
+                  Switch library
+                </button>
+              )}
+              {links.map(({ path, label, Icon }, index) => (
+                <Link
+                  key={path}
+                  className="romd-card-title"
+                  data-autofocus={index === 0 || undefined}
+                  to={path}
+                  onClick={() => setOpened(false)}
+                >
+                  <Icon
+                    size={22}
+                    aria-hidden
+                  />
+                  {label}
+                </Link>
+              ))}
+            </>
+          )}
         </div>
         <table
           className={classes.shortcuts}

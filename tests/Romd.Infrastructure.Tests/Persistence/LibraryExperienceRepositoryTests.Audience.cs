@@ -8,6 +8,7 @@ using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Libraries;
 using Romd.Persistence.Repositories;
+using Romd.PostgreSql.TestSupport;
 using Shouldly;
 using Xunit;
 using LibraryConfiguration = Romd.Domain.Libraries.LibraryConfiguration;
@@ -156,6 +157,7 @@ public sealed partial class LibraryExperienceRepositoryTests
         AddShelf(10, 3, false, [3]);
         AddShelf(50, null, true, [7]);
         await context.SaveChangesAsync();
+        await context.SeedPublishedShelvesAsync(1);
 
         void AddShelf(int id, int? placement, bool featured, int[] titles)
         {

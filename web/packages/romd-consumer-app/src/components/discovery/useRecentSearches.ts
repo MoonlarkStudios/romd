@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { activeLibrary } from '../../api/librarySelection';
 import { useAuth } from '../../contexts/AuthContext';
 import { fold } from './collectionSearch';
 
@@ -28,7 +29,7 @@ function terms(raw: string | null): string[] {
 // Keep queries in this tab and account only. Never remember partially typed drafts.
 export function useRecentSearches() {
   const { user, isAuthenticated } = useAuth();
-  const key = isAuthenticated && user?.id ? `romd.search.${user.id}` : '';
+  const key = isAuthenticated && user?.id ? `romd.search.${activeLibrary()?.scope ?? user.id}` : '';
   const items = terms(useSyncExternalStore(subscribe, () => read(key)));
   function write(next: string[]) {
     if (!key) return;

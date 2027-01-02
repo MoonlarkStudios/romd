@@ -52,7 +52,10 @@ export function LibraryDiscSets({
         : value.filter((item) => item !== id),
     );
   return (
-    <Stack gap="sm">
+    <Stack
+      gap="sm"
+      mt="md"
+    >
       <Text
         component="h3"
         className="romd-section-heading"
@@ -61,8 +64,10 @@ export function LibraryDiscSets({
         Disc sets
       </Text>
       <Text size="sm">
-        {value.length} selected {value.length === 1 ? 'set' : 'sets'}. Library rules apply to each
-        game.
+        {value.length > 0
+          ? `${value.length} disc ${value.length === 1 ? 'set' : 'sets'} selected. `
+          : ''}
+        Group discs for display. Each game still follows the library’s access rules.
       </Text>
       <Button
         variant="light"

@@ -21,6 +21,61 @@ namespace Romd.Hosting.IntegrationTests.Endpoints;
 public sealed partial class AuthEndpointsTests(IntegrationTestFixture fixture)
 {
     [Fact]
+    public async Task LibraryAccess_ConcurrentChangesRequireFreshReviewAndAtomicReplacement()
+    {
+        var userId = await CreateAdminUserAsync($"member-{Guid.NewGuid():N}@localhost", "Password123");
+        using var admin = fixture.CreateAuthenticatedClient();
+        string path = $"/api/users/{userId}/library-access";
+
+        async Task<string> CreateLibraryAsync()
+        {
+            using var created = await admin.PostAsJsonAsync("/api/libraries", new { Name = $"Membership {Guid.NewGuid():N}" });
+            created.EnsureSuccessStatusCode();
+            return (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString().ShouldNotBeNull();
+        }
+
+        async Task<HttpResponseMessage> Change(string revision, string action, string libraryId, string? replacementLibraryId = null)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Patch, path)
+            {
+                Content = JsonContent.Create(new { action, libraryId, replacementLibraryId })
+            };
+            request.Headers.IfMatch.Add(new EntityTagHeaderValue($"\"{revision}\""));
+            return await admin.SendAsync(request);
+        }
+
+        string a = await CreateLibraryAsync(), b = await CreateLibraryAsync();
+        using var initial = await admin.GetAsync(path);
+        var empty = (await initial.Content.ReadFromJsonAsync<UserLibraryAccess>()).ShouldNotBeNull();
+        initial.Headers.ETag!.Tag.ShouldBe($"\"{empty.Revision}\"");
+        var writes = await Task.WhenAll(Change(empty.Revision, "Add", a), Change(empty.Revision, "Add", b));
+        using var saved = writes.Single(response => response.StatusCode == HttpStatusCode.OK);
+        using var stale = writes.Single(response => response.StatusCode == HttpStatusCode.PreconditionFailed);
+        var first = (await saved.Content.ReadFromJsonAsync<UserLibraryAccess>()).ShouldNotBeNull();
+        saved.Headers.ETag!.Tag.ShouldBe($"\"{first.Revision}\"");
+        string start = first.Memberships.Single(row => row.IsStarting).LibraryId;
+        string next = start == a ? b : a;
+        using var repeated = await Change(first.Revision, "Add", start);
+        repeated.Headers.ETag.ShouldBe(saved.Headers.ETag);
+        using var added = await Change(first.Revision, "Add", next);
+        var both = (await added.Content.ReadFromJsonAsync<UserLibraryAccess>()).ShouldNotBeNull();
+        both.Memberships.Select(row => row.LibraryId).ShouldBe([start, next]);
+        both.Memberships.Count(row => row.IsStarting).ShouldBe(1);
+        using var missing = await Change(both.Revision, "Remove", start);
+        missing.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var invalid = await Change(both.Revision, "Remove", start, start);
+        invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var removed = await Change(both.Revision, "Remove", start, next);
+        var one = (await removed.Content.ReadFromJsonAsync<UserLibraryAccess>()).ShouldNotBeNull();
+        one.Memberships.Single().LibraryId.ShouldBe(next);
+        one.Memberships.Single().IsStarting.ShouldBeTrue();
+        using var last = await Change(one.Revision, "Remove", next);
+        (await last.Content.ReadFromJsonAsync<UserLibraryAccess>())!.Memberships.ShouldBeEmpty();
+        using var forbidden = await Change(empty.Revision, "Add", a);
+        forbidden.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
+    }
+
+    [Fact]
     public async Task ChangePassword_AuthenticatedUser_ChangesPassword()
     {
         string email = $"admin-{Guid.NewGuid():N}@localhost";
@@ -112,13 +167,15 @@ public sealed partial class AuthEndpointsTests(IntegrationTestFixture fixture)
         string email = $"revocation-{Guid.NewGuid():N}@localhost";
         var userId = await CreateAdminUserAsync(email, "Password123");
         using var admin = fixture.CreateAuthenticatedClient();
+        string? assignedId = null;
         async Task<HttpResponseMessage> AssignLibraryAsync(string? libraryId)
         {
-            using var current = await admin.GetAsync($"/api/users/{userId}");
+            using var current = await admin.GetAsync($"/api/users/{userId}/library-access");
             current.EnsureSuccessStatusCode();
-            using var assignment = new HttpRequestMessage(HttpMethod.Put, $"/api/users/{userId}/library")
+            assignedId ??= libraryId;
+            using var assignment = new HttpRequestMessage(HttpMethod.Patch, $"/api/users/{userId}/library-access")
             {
-                Content = JsonContent.Create(new AssignLibraryRequest(libraryId))
+                Content = JsonContent.Create(new { action = libraryId is null ? "Remove" : "Add", libraryId = assignedId })
             };
             assignment.Headers.IfMatch.Add(current.Headers.ETag.ShouldNotBeNull());
             return await admin.SendAsync(assignment);

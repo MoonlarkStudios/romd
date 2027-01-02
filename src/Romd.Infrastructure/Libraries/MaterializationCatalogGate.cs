@@ -18,6 +18,7 @@ public static class MaterializationCatalogGate
         LibraryConfiguration configuration,
         IReadOnlyCollection<int> platformIdsNeedingRebuild) =>
         platformIdsNeedingRebuild.Count > 0
-        && (configuration.AllowedPlatformIds.Count == 0
+        && (configuration.TitleSelectionMode == LibraryTitleSelectionMode.IncludeOnly && configuration.HasOpenSelection()
+            || configuration.AllowedPlatformIds.Count == 0
             || configuration.AllowedPlatformIds.Any(platformIdsNeedingRebuild.Contains));
 }

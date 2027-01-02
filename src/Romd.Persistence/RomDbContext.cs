@@ -10,6 +10,7 @@ using Romd.Domain.Jobs;
 using Romd.Persistence.Converters;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Identity;
+using Romd.Consumer.Application.Libraries;
 
 namespace Romd.Persistence;
 
@@ -18,9 +19,16 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
     // Set only after EfUnitOfWork locks a live execution row; never persisted.
     internal (Guid TransactionId, Guid JobId, Guid Token)? LockedJobExecution { get; set; }
 
-    public RomdDbContext(DbContextOptions<RomdDbContext> options) : base(options)
+    public RomdDbContext(DbContextOptions<RomdDbContext> options, ConsumerLibrarySelection? selection = null) : base(options)
     {
+        LibrarySelection = selection;
     }
+
+    internal ConsumerLibrarySelection? LibrarySelection { get; }
+
+    internal IQueryable<RomdUser> UsersWithLibrary(int libraryId) =>
+        Users.Where(user => user.LibraryId == libraryId ||
+            (user.LibraryId != null && AdditionalLibraryMemberships.Any(row => row.UserId == user.Id && row.LibraryId == libraryId)));
 
     public IQueryable<Romd.Domain.Catalog.EnrichmentRequirementFacts> EnrichmentFacts(int[] titleIds, string policyVersion,
         bool cover, bool background, bool logo, string[] enabledProviders, string[] configuredProviders, string[] disabledProviders) =>
@@ -29,6 +37,9 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
     public IQueryable<Romd.Persistence.Enrichment.EnrichmentBatchMember> EnrichmentBatchMembers(int[] values) =>
         FromExpression(() => EnrichmentBatchMembers(values));
 
+    public DbSet<LiveSelectionEntity> LiveSelections => Set<LiveSelectionEntity>();
+    public DbSet<LiveSelectionItem> LiveSelectionItems => Set<LiveSelectionItem>();
+    public DbSet<AdditionalLibraryMembership> AdditionalLibraryMemberships => Set<AdditionalLibraryMembership>();
     public DbSet<VfsConnectionEntity> VfsConnections => Set<VfsConnectionEntity>();
     public DbSet<RomVerificationEntity> Verifications => Set<RomVerificationEntity>();
     public DbSet<RomReconstructionMemberEntity> ReconstructionMembers => Set<RomReconstructionMemberEntity>();
@@ -103,6 +114,13 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
     public DbSet<DatGameLanguageEntity> DatGameLanguages => Set<DatGameLanguageEntity>();
     public DbSet<LibraryDependencyEntity> LibraryDependencies => Set<LibraryDependencyEntity>();
     public DbSet<LibraryCollectionSourceEntity> LibraryCollectionSources => Set<LibraryCollectionSourceEntity>();
+    public DbSet<SelectionReceiptEntity> SelectionReceipts => Set<SelectionReceiptEntity>();
+    public DbSet<BundleEntity> Bundles => Set<BundleEntity>();
+    public DbSet<BundleCollectionEntity> BundleCollections => Set<BundleCollectionEntity>();
+    public DbSet<LibraryBundleEntity> LibraryBundles => Set<LibraryBundleEntity>();
+    public DbSet<EffectiveLibraryCollectionSourceEntity> EffectiveLibraryCollectionSources => Set<EffectiveLibraryCollectionSourceEntity>();
+    public DbSet<PublishedLibraryShelfEntity> PublishedLibraryShelves => Set<PublishedLibraryShelfEntity>();
+    public DbSet<PublishedLibraryShelfItemEntity> PublishedLibraryShelfItems => Set<PublishedLibraryShelfItemEntity>();
     public DbSet<LibraryCollectionEntity> LibraryCollections => Set<LibraryCollectionEntity>();
     public DbSet<CollectionEntity> Collections => Set<CollectionEntity>();
     public DbSet<CollectionItemEntity> CollectionItems => Set<CollectionItemEntity>();
@@ -239,6 +257,13 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
         DatGameLanguageEntity.Configure(modelBuilder.Entity<DatGameLanguageEntity>());
         LibraryDependencyEntity.Configure(modelBuilder.Entity<LibraryDependencyEntity>());
         LibraryCollectionSourceEntity.Configure(modelBuilder.Entity<LibraryCollectionSourceEntity>());
+        SelectionReceiptEntity.Configure(modelBuilder.Entity<SelectionReceiptEntity>());
+        BundleEntity.Configure(modelBuilder.Entity<BundleEntity>());
+        BundleCollectionEntity.Configure(modelBuilder.Entity<BundleCollectionEntity>());
+        LibraryBundleEntity.Configure(modelBuilder.Entity<LibraryBundleEntity>());
+        EffectiveLibraryCollectionSourceEntity.Configure(modelBuilder.Entity<EffectiveLibraryCollectionSourceEntity>());
+        PublishedLibraryShelfEntity.Configure(modelBuilder.Entity<PublishedLibraryShelfEntity>());
+        PublishedLibraryShelfItemEntity.Configure(modelBuilder.Entity<PublishedLibraryShelfItemEntity>());
         LibraryCollectionEntity.Configure(modelBuilder.Entity<LibraryCollectionEntity>());
         CollectionEntity.Configure(modelBuilder.Entity<CollectionEntity>());
         CollectionItemEntity.Configure(modelBuilder.Entity<CollectionItemEntity>());
@@ -259,11 +284,19 @@ public sealed class RomdDbContext : IdentityDbContext<RomdUser, RomdIdentityRole
         VfsConnectionEntity.Configure(modelBuilder.Entity<VfsConnectionEntity>());
         ConsumerWebAppRegistrationEntity.Configure(modelBuilder.Entity<ConsumerWebAppRegistrationEntity>());
         AccountSessionEntity.Configure(modelBuilder.Entity<AccountSessionEntity>());
+        LibraryCuration.Configure(modelBuilder);
         ConfigureIdentityExtensions(modelBuilder);
     }
 
     private static void ConfigureIdentityExtensions(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<AdditionalLibraryMembership>(entity =>
+        {
+            entity.HasKey(row => new { row.UserId, row.LibraryId });
+            entity.HasOne<RomdUser>().WithMany().HasForeignKey(row => row.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<LibraryEntity>().WithMany().HasForeignKey(row => row.LibraryId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(row => new { row.LibraryId, row.UserId });
+        });
         modelBuilder.Entity<RomdUser>(entity =>
         {
             entity.HasOne<LibraryEntity>()

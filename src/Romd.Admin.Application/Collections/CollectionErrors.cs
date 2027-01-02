@@ -7,7 +7,7 @@ namespace Romd.Admin.Application.Collections;
 public static class CollectionErrors
 {
     public static Error UsedForSelection() =>
-        Error.Conflict("Collections.UsedForSelection", "Remove this collection from library game selection before deleting it.");
+        Error.Conflict("Collections.UsedForSelection", "Remove this collection from bundles and library game selection before deleting it.");
 
     public static Error NotFound() =>
         Error.NotFound("Collections.NotFound", "Collection not found.");
@@ -15,8 +15,14 @@ public static class CollectionErrors
     public static Error DuplicateTitle() =>
         Error.Conflict("Collections.DuplicateTitle", "The title is already in this collection.");
 
+    public static Error MembershipChanged() =>
+        Error.Custom(412, "Collections.PreconditionFailed", "This game or its collection changed. Refresh the collection before trying again.");
+
     public static Error TitleNotInCollection() =>
         Error.NotFound("Collections.TitleNotInCollection", "The title is not in this collection.");
+
+    public static Error InvalidPosition() =>
+        FieldErrors.Validation("Collections.InvalidPosition", "Choose a position between 1 and the number of games in this collection.", "position");
 
     public static Error ReorderMismatch() =>
         Error.Validation("Collections.ReorderMismatch",

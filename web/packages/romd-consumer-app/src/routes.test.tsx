@@ -8,6 +8,9 @@ import { routes } from './routes';
 vi.mock('./components/auth/ProtectedRoute', () => ({
   ProtectedRoute: ({ children }: { children: ReactNode }) => children,
 }));
+vi.mock('./contexts/LibrarySession', () => ({
+  LibraryRoute: ({ children }: { children: ReactNode }) => children,
+}));
 vi.mock('./components/layout/AppLayout', () => ({
   AppLayout: () => (
     <>

@@ -10,14 +10,16 @@ namespace Romd.Persistence.Queries;
 
 public sealed class LibraryAccountAccessReader(RomdDbContext db) : ILibraryAccountAccessReader
 {
-    public async Task<ErrorOr<LibraryAccountAccess>> ReadAsync(Guid userId, int? titleId, CancellationToken ct)
+    public async Task<ErrorOr<LibraryAccountAccess>> ReadAsync(Guid userId, int? titleId, CancellationToken ct, int? requestedLibraryId = null)
     {
         var user = await db.Users.Where(user => user.Id == userId && user.Id != SystemActor.UserId)
             .Select(user => new { user.IsSuspended, user.RequiresActivation }).SingleOrDefaultAsync(ct);
         if (user is null)
             return UserErrors.NotFound();
 
-        var assignment = await new LiveConsumerLibraryQuery(db).ReadAssignmentAsync(userId, ct);
+        var assignment = await new LiveConsumerLibraryQuery(db).ReadAssignmentAsync(userId, ct, requestedLibraryId);
+        if (requestedLibraryId.HasValue && assignment is null)
+            return Error.NotFound("Users.MembershipNotFound", "This person no longer has access to that library.");
         var state = user.IsSuspended ? "Suspended" : user.RequiresActivation ? "ActivationRequired" : assignment?.State ?? "Unassigned";
         string? libraryId = assignment is null ? null : IdCoder.Encode(assignment.Id);
         if (state != "Available" || assignment is null)

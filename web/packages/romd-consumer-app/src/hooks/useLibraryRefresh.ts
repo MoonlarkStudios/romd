@@ -39,7 +39,7 @@ export function useRefreshLibrary() {
   );
 }
 
-export function LibraryPublicationObserver() {
+export function LibraryPublicationObserver({ onUnavailable }: { onUnavailable?: () => void } = {}) {
   const { user, isAuthenticated } = useAuth();
   const cache = useQueryClient();
   const userId = isAuthenticated ? user?.id : undefined;
@@ -62,6 +62,7 @@ export function LibraryPublicationObserver() {
         signal,
       });
       if (result.error || !result.data) throw new Error('Could not check for library updates.');
+      if (result.data.version == null) onUnavailable?.();
       return result.data.version;
     },
   });

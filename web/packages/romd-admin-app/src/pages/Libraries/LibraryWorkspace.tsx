@@ -9,17 +9,13 @@ import {
   SimpleGrid,
   Skeleton,
   Stack,
-  Tabs,
   Text,
-  Title,
 } from '@mantine/core';
 import type { ExportLibraryRequest } from '@romd/admin-api-client';
 import {
   IconArrowLeft,
   IconDots,
   IconDownload,
-  IconEye,
-  IconRefresh,
   IconSettings,
   IconTrash,
 } from '@tabler/icons-react';
@@ -27,17 +23,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import {
   Link,
+  Navigate,
   useLocation,
   useNavigate,
   useNavigationType,
   useParams,
   useSearchParams,
 } from 'react-router';
-import {
-  DraftGuardProvider,
-  useDiscardEpoch,
-  useDraftNavigationPending,
-} from '../../components/Administration/DraftGuard';
+import { DraftGuardProvider, useDiscardEpoch } from '../../components/Administration/DraftGuard';
 import { AudiencePreview } from '../../components/AudiencePreview/AudiencePreview';
 import { collectionPreviewReturnPath } from '../../components/Title/reviewHandoff';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
@@ -47,10 +40,12 @@ import { useExportLibrary } from '../../hooks/api/useExport';
 import { useJob, useJobs } from '../../hooks/api/useJobs';
 import { useLibraryAttachments } from '../../hooks/api/useLibraryExperience';
 import {
+  ApiClientError,
   invalidateLibraryPreviews,
   libraryManagementKeys,
   useDeleteLibrary,
   useLibrary,
+  useLibrarySetup,
 } from '../../hooks/api/useLibraryManagement';
 import {
   libraryPublicationReviewKey,
@@ -60,42 +55,95 @@ import { archiveFormatLabel } from '../../utils/archiveFormats';
 import { DraftHealth } from './DraftHealth';
 import { previewGameFacts } from './GameVisibility';
 import classes from './Libraries.module.css';
-import { LibraryCollections } from './LibraryCollections';
+import { LibraryBrowser } from './LibraryBrowser';
 import { LibraryDiagnostics } from './LibraryDiagnostics';
-import { LibraryGames } from './LibraryGames';
+import { LibraryExceptions } from './LibraryExceptions';
+import { LibraryHeader } from './LibraryHeader';
 import { LibraryPeople } from './LibraryPeople';
+import { LibraryPicks } from './LibraryPicks';
 import { LibraryPublicationProgress, LibraryPublishDialog } from './LibraryPublishDialog';
 import { LibraryRules } from './LibraryRules';
+import { LibrarySections } from './LibrarySections';
+import { LibrarySetup } from './LibrarySetup';
 import { LibraryRelationships } from './LibrarySource';
-import { libraryDirectory, previewPath } from './libraryNavigation';
+import { libraryDirectory } from './libraryNavigation';
 import { awaitsFirstPublication, needsLibraryRefresh, publicationStatus } from './libraryRefresh';
 
 const tabs = [
-  'overview',
-  'games',
-  'collections',
   'access',
   'preview',
+  'overview',
 ] as const;
 
 export function LibraryWorkspace() {
   const { libraryId = '' } = useParams();
+  const [params] = useSearchParams();
+  const { state } = useLocation();
+  const direct = !params.has('inspect') && !params.has('review');
+  if (!params.has('tab') && direct && params.get('status') !== 'invalid') {
+    const next = new URLSearchParams(params);
+    next.set('tab', 'browse');
+    return (
+      <Navigate
+        replace
+        to={`?${next}`}
+        state={state}
+      />
+    );
+  }
+  const browse = direct && params.get('tab') === 'browse';
   return (
     <DraftGuardProvider>
-      <LibraryWorkspaceContent
-        key={libraryId}
-        libraryId={libraryId}
-      />
+      {direct &&
+      (params.get('tab') === 'exceptions' ||
+        (params.get('tab') === 'picks' && params.get('create') !== '1') ||
+        (params.get('tab') === 'sources' && params.has('choiceGame'))) ? (
+        <LibraryExceptions
+          key={libraryId}
+          libraryId={libraryId}
+        />
+      ) : direct &&
+        [
+          'sources',
+          'collections',
+          'limits',
+          'games',
+        ].includes(params.get('tab') ?? '') ? (
+        <LibrarySetup
+          key={libraryId}
+          libraryId={libraryId}
+        />
+      ) : direct && params.get('tab') === 'picks' ? (
+        <LibraryPicks
+          key={libraryId}
+          libraryId={libraryId}
+        />
+      ) : browse ? (
+        <LibraryBrowser
+          key={libraryId}
+          libraryId={libraryId}
+        />
+      ) : (
+        <LibraryWorkspaceContent
+          key={libraryId}
+          libraryId={libraryId}
+        />
+      )}
     </DraftGuardProvider>
   );
 }
 
 function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
-  const query = useLibrary(libraryId);
+  // All workspace screens need only counts and configuration. Avoid loading every exception.
+  const setup = useLibrarySetup(libraryId);
+  const invalid = setup.error instanceof ApiClientError && setup.error.status === 409;
+  const diagnostics = useLibrary(invalid ? libraryId : null);
+  const query = invalid ? diagnostics : setup;
   const attachments = useLibraryAttachments(libraryId);
   const cache = useQueryClient();
   const publication = useLibraryPublicationStatus(libraryId);
-  const [acceptedId, setAcceptedId] = useState<string>();
+  const { state, key } = useLocation();
+  const [acceptedId, setAcceptedId] = useState<string | undefined>(state?.publishedLibraryJobId);
   const exact = useJob(acceptedId).data;
   const latest = publication.data?.latestAttempt;
   const displayedAttempt =
@@ -146,6 +194,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
   ]);
   const jobs = useJobs();
   const exporter = useExportLibrary();
+  const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] =
     useState<NonNullable<ExportLibraryRequest['format']>>('original');
   const [queuedExport, setQueuedExport] = useState<{
@@ -157,7 +206,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
   const remove = useDeleteLibrary();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { state, key } = useLocation();
   const navigation = useNavigationType();
   const [inspectionAttempt, setInspectionAttempt] = useState(0);
   const returnFocus = useRef(new Map<string, string>());
@@ -174,7 +222,10 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
   const setReviewing = (open: boolean) => {
     const next = new URLSearchParams(params);
     if (open) next.set('review', 'publication');
-    else next.delete('review');
+    else {
+      next.delete('review');
+      if (!next.has('tab')) next.set('tab', 'overview');
+    }
     setParams(next, {
       state,
       replace: true,
@@ -190,30 +241,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
     search,
   } = libraryDirectory(params);
   const [dirty, setDirty] = useState(false);
-  const navigationPending = useDraftNavigationPending();
-  const [previewAfterSave, setPreviewAfterSave] = useState(false);
-  // Let the editor clear its draft guard before leaving the saved form.
-  useEffect(() => {
-    if (dirty || !previewAfterSave) return;
-    setPreviewAfterSave(false);
-    if (active === 'games' && !navigationPending)
-      void navigate(
-        previewPath(params, {
-          mode: 'Draft',
-        }),
-        {
-          state,
-        },
-      );
-  }, [
-    active,
-    dirty,
-    previewAfterSave,
-    navigationPending,
-    navigate,
-    params,
-    state,
-  ]);
   const [discardSettings, setDiscardSettings] = useState(false);
   const [settings, setSettings] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -229,6 +256,21 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
     const next = new URLSearchParams(params);
     next.set('tab', tab);
     next.delete('placements');
+    if (tab === 'preview') {
+      for (const key of [
+        'mode',
+        'section',
+        'filter',
+        'search',
+        'shelf',
+        'reason',
+      ])
+        next.delete(key);
+    }
+    if (tab === 'browse' || tab === 'sources' || tab === 'collections' || tab === 'limits') {
+      next.delete('inspect');
+      next.delete('review');
+    }
     setParams(next, {
       state,
     });
@@ -285,123 +327,50 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
         if (trigger?.id) returnFocus.current.set(key, trigger.id);
       }}
     >
-      <Group gap="md">
-        <Button
-          component={Link}
-          to={collectionReturn ?? librariesPath}
-          variant="subtle"
-          color="gray"
-          leftSection={<IconArrowLeft size={15} />}
-          px={0}
-        >
-          {collectionReturn
-            ? 'Back to collection preview'
-            : inspect
-              ? 'Choose another library'
-              : directoryStatus || search
-                ? 'Back to libraries'
-                : 'All libraries'}
-        </Button>
-        {origin && (
-          <Button
-            component={Link}
-            to={origin}
-            variant="subtle"
-            size="compact-sm"
-          >
-            {originLabel}
-          </Button>
-        )}
-      </Group>
-      <div className={classes.hero}>
-        <Group
-          justify="space-between"
-          align="flex-start"
-        >
-          <Stack gap="sm">
-            <Group>
-              {library.isDefault && (
-                <Badge
-                  color="gray"
-                  size="sm"
-                >
-                  Default
-                </Badge>
-              )}
-            </Group>
-            <Group gap="xs">
-              <Title
-                order={1}
-                className={classes.heading}
+      <LibraryHeader
+        name={library.name}
+        status={status}
+        back={
+          <Group gap="md">
+            <Button
+              component={Link}
+              to={collectionReturn ?? librariesPath}
+              variant="subtle"
+              color="gray"
+              leftSection={<IconArrowLeft size={15} />}
+              px={0}
+            >
+              {collectionReturn
+                ? 'Back to collection preview'
+                : inspect
+                  ? 'Choose another library'
+                  : directoryStatus || search
+                    ? 'Back to libraries'
+                    : 'All libraries'}
+            </Button>
+            {origin && (
+              <Button
+                component={Link}
+                to={origin}
+                variant="subtle"
+                size="compact-sm"
               >
-                {library.name}
-              </Title>
-              <CurationHelp concept="Libraries" />
-            </Group>
-          </Stack>
-          <Group>
-            {library.exportFormats.length > 1 && (
-              <NativeSelect
-                aria-label="Library export format"
-                value={exportChoice.format}
-                disabled={exporter.isPending}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  const choice = library.exportFormats.find((offered) => offered.format === value);
-                  if (choice) setExportFormat(choice.format);
-                }}
-                data={library.exportFormats.map((choice) => ({
-                  value: choice.format,
-                  label: archiveFormatLabel(choice),
-                }))}
-              />
+                {originLabel}
+              </Button>
             )}
-            <Button
-              {...workspaceActionProps}
-              variant="light"
-              leftSection={<IconDownload size={17} />}
-              loading={exporter.isPending}
-              disabled={
-                !libraryId ||
-                library.configurationState !== 'Valid' ||
-                awaitsFirstPublication(library)
-              }
-              onClick={() =>
-                exporter.mutate(
-                  {
-                    libraryId,
-                    format: exportChoice.format,
-                  },
-                  {
-                    onSuccess: (result) =>
-                      setQueuedExport({
-                        jobId: result.jobId,
-                        label: archiveFormatLabel(exportChoice),
-                      }),
-                  },
-                )
-              }
-            >
-              Export library ZIP
-            </Button>
-            <Button
-              {...workspaceActionProps}
-              variant={needsLibraryRefresh(library) ? 'filled' : 'light'}
-              leftSection={<IconRefresh size={17} />}
-              loading={refreshing}
-              disabled={!!publishBlockedReason}
-              onClick={() => setReviewing(true)}
-            >
-              {refreshing ? 'Publishing library…' : publishLabel}
-            </Button>
-            <Button
-              variant="light"
-              {...workspaceActionProps}
-              leftSection={<IconEye size={17} />}
-              onClick={() => go('preview')}
-            >
-              Preview audience
-            </Button>
+          </Group>
+        }
+        extras={
+          <Group gap="xs">
+            {library.isDefault && (
+              <Badge
+                color="gray"
+                size="sm"
+              >
+                Default
+              </Badge>
+            )}
+            <CurationHelp concept="Libraries" />
             <Menu position="bottom-end">
               <Menu.Target>
                 <Button
@@ -421,6 +390,18 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 >
                   Library details
                 </Menu.Item>
+                <Menu.Item
+                  leftSection={<IconDownload size={16} />}
+                  disabled={
+                    !exportChoice ||
+                    exporter.isPending ||
+                    library.configurationState !== 'Valid' ||
+                    awaitsFirstPublication(library)
+                  }
+                  onClick={() => setExportOpen(true)}
+                >
+                  Export library…
+                </Menu.Item>
                 <Menu.Divider />
                 <Menu.Item
                   color="red"
@@ -433,8 +414,80 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
               </Menu.Dropdown>
             </Menu>
           </Group>
-        </Group>
-      </div>
+        }
+        actions={
+          <Button
+            {...workspaceActionProps}
+            variant={needsLibraryRefresh(library) ? 'filled' : 'light'}
+            loading={refreshing}
+            disabled={!!publishBlockedReason}
+            onClick={() => setReviewing(true)}
+          >
+            {refreshing ? 'Publishing library…' : 'Review & publish'}
+          </Button>
+        }
+      >
+        <LibrarySections
+          active={active}
+          onChange={go}
+        />
+      </LibraryHeader>
+      <Modal
+        opened={exportOpen}
+        onClose={() => setExportOpen(false)}
+        title="Export library"
+        centered
+      >
+        <Stack>
+          <Text size="sm">Download the published games in {library.name} as a ZIP archive.</Text>
+          {library.exportFormats.length > 1 && (
+            <NativeSelect
+              label="Library export format"
+              value={exportChoice.format}
+              disabled={exporter.isPending}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                const choice = library.exportFormats.find((offered) => offered.format === value);
+                if (choice) setExportFormat(choice.format);
+              }}
+              data={library.exportFormats.map((choice) => ({
+                value: choice.format,
+                label: archiveFormatLabel(choice),
+              }))}
+            />
+          )}
+          <Button
+            {...workspaceActionProps}
+            variant="light"
+            leftSection={<IconDownload size={17} />}
+            loading={exporter.isPending}
+            disabled={
+              !libraryId ||
+              !exportChoice ||
+              library.configurationState !== 'Valid' ||
+              awaitsFirstPublication(library)
+            }
+            onClick={() =>
+              exporter.mutate(
+                {
+                  libraryId,
+                  format: exportChoice.format,
+                },
+                {
+                  onSettled: () => setExportOpen(false),
+                  onSuccess: (result) =>
+                    setQueuedExport({
+                      jobId: result.jobId,
+                      label: archiveFormatLabel(exportChoice),
+                    }),
+                },
+              )
+            }
+          >
+            Export library ZIP
+          </Button>
+        </Stack>
+      </Modal>
       {exporter.isError && (
         <Alert
           color="red"
@@ -476,17 +529,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           {library.configurationError ?? 'Review and save the library rules to restore access.'}
         </Alert>
       )}
-      {library.configurationState === 'Valid' && !refreshing && status && (
-        <Alert
-          color="yellow"
-          mb="lg"
-          title={status}
-        >
-          {!library.lastMaterializedAt
-            ? 'Review the games in this draft, then publish it to make them available to its audience.'
-            : 'Your audience keeps the published library until these changes are published.'}
-        </Alert>
-      )}
       <LibraryPublicationProgress attempt={displayedAttempt} />
       {library.starterSetupComplete &&
         library.lastMaterializedAt &&
@@ -495,10 +537,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
       {reviewing && (
         <LibraryPublishDialog
           libraryId={libraryId}
-          usesLiveRules={
-            library.configuration?.sourceMode === 'LiveRules' ||
-            !!library.configuration?.libraryInputs?.some((i) => i.mode === 'LiveRules')
-          }
+          libraryName={library.name}
           action={publishLabel}
           blockedReason={publishBlockedReason}
           close={() => setReviewing(false)}
@@ -508,32 +547,6 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           }}
         />
       )}
-      <Tabs
-        value={active}
-        onChange={(v) => {
-          if (v) go(v);
-        }}
-        className={classes.tabs}
-        classNames={{
-          list: classes.tabsList,
-          tab: classes.tab,
-        }}
-      >
-        <Tabs.List>
-          {tabs.map((tab) => (
-            <Tabs.Tab
-              key={tab}
-              value={tab}
-            >
-              {tab === 'access'
-                ? 'People'
-                : tab === 'collections'
-                  ? 'Shelves'
-                  : tab.charAt(0).toUpperCase() + tab.slice(1)}
-            </Tabs.Tab>
-          ))}
-        </Tabs.List>
-      </Tabs>
       {active === 'overview' && (
         <Stack gap="xl">
           <SimpleGrid
@@ -597,7 +610,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 mt="md"
                 onClick={() => go('collections')}
               >
-                Arrange shelves
+                Edit shelves
               </Button>
             </div>
             <div className={classes.overviewStat}>
@@ -623,7 +636,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 mt="sm"
               >
                 {library.configuration?.contentRatingPolicy?.maxMinimumAge == null
-                  ? 'No rating-age ceiling; other rules still apply'
+                  ? 'No rating-age ceiling. Other audience limits still apply.'
                   : 'Maximum content-rating age'}
               </Text>
               <Button
@@ -631,7 +644,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 {...workspaceActionProps}
                 size="compact-sm"
                 mt="md"
-                onClick={() => go('games')}
+                onClick={() => go('limits')}
               >
                 Edit content ratings
               </Button>
@@ -648,38 +661,23 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
                 ? `Published ${new Date(library.lastMaterializedAt).toLocaleString()}`
                 : 'This draft has never been published.'}
             </Text>
-            {(refreshing || status) && (
-              <Badge color={library.configurationState !== 'Valid' ? 'red' : 'yellow'}>
-                {refreshing ? 'Publishing' : status}
-              </Badge>
-            )}
+            {refreshing && <Badge>Publishing</Badge>}
           </Group>
         </Stack>
-      )}
-      {active === 'games' && (
-        <LibraryGames
-          key={`${libraryId}:${discardEpoch}`}
-          library={library}
-          onDirtyChange={setDirty}
-          onPreview={() => setPreviewAfterSave(true)}
-        />
-      )}
-      {active === 'collections' && (
-        <LibraryCollections
-          libraryId={libraryId}
-          sourceIds={library.configuration?.sourceCollectionIds}
-        />
       )}
       {active === 'access' && <LibraryPeople library={library} />}
       {active === 'preview' && (
         <Stack gap="lg">
-          <LibraryDiagnostics
-            key={`${inspect}:${inspectionAttempt}`}
-            libraryId={libraryId}
-            published={!!library.lastMaterializedAt}
-          />
+          {inspect && (
+            <LibraryDiagnostics
+              key={`${inspect}:${inspectionAttempt}`}
+              libraryId={libraryId}
+              published={!!library.lastMaterializedAt}
+            />
+          )}
           <AudiencePreview
             libraryId={libraryId}
+            onEditShelves={() => go('collections')}
             defaultMode={needsLibraryRefresh(library) ? 'Draft' : 'Live'}
             onReview={() => setReviewing(true)}
             onInspect={(title) => {
@@ -702,6 +700,13 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
               });
             }}
           />
+          {!inspect && (
+            <LibraryDiagnostics
+              key={`${inspect}:${inspectionAttempt}`}
+              libraryId={libraryId}
+              published={!!library.lastMaterializedAt}
+            />
+          )}
         </Stack>
       )}
       <Modal

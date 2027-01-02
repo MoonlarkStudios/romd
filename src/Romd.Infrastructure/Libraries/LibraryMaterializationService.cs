@@ -43,7 +43,7 @@ public sealed class LibraryMaterializationService(
         logger.LogInformation("Materializing library '{Name}' (ID: {Id})", library.Name, library.Id);
 
         // A rotated revision never returns, so a stale review settles even when the claim timed out.
-        if (job is { ReviewedRevision: null } && library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder ||
+        if (job is { ReviewedRevision: null } && library.Configuration.RequiresPublicationReview() ||
             job?.ReviewedRevision is { } reviewed && library.MaterializationRevision != reviewed)
             return await SettleAsync(library, job, PublicationOutcome.InputsChanged, null, MaterializationResult.Deferred(), ct);
         if (claim.IsError)
@@ -58,6 +58,12 @@ public sealed class LibraryMaterializationService(
         }
         if (library.MaterializationRevision != claim.Value)
             return await SettleAsync(library, job, PublicationOutcome.InputsChanged, null, MaterializationResult.Deferred(), ct);
+        // Only a reviewed job can accept a new allowance crossing audience limits.
+        // A direct refresh has no curator confirmation to carry across this boundary.
+        if (job is null && library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
+            library.Configuration.IncludeTitleIds.Count > 0 &&
+            await libraryRepo.GetExceptionReviewIdAsync(library, ct) is not null)
+            return MaterializationResult.Deferred();
         if (job is not null && !library.NeedsRefresh && library.HasValidConfiguration)
             return await SettleAsync(library, job, PublicationOutcome.AlreadyPublished, null, MaterializationResult.Deferred(), ct);
 
@@ -77,7 +83,13 @@ public sealed class LibraryMaterializationService(
         var blocked = platformIdsNeedingRebuild.Count != 0 &&
             (!library.Configuration.HasOpenSelection()
                 ? (await libraryRepo.GetSelectedPlatformIdsAsync(library.Configuration, ct)).Any(platformIdsNeedingRebuild.Contains)
-                : MaterializationCatalogGate.IsBlocked(library.Configuration, platformIdsNeedingRebuild));
+                : MaterializationCatalogGate.IsBlocked(library.Configuration, platformIdsNeedingRebuild) ||
+                    library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
+                    library.Configuration.IncludeTitleIds.Count > 0 &&
+                    (await libraryRepo.GetSelectedPlatformIdsAsync(new LibraryConfiguration
+                    {
+                        IncludeTitleIds = library.Configuration.IncludeTitleIds
+                    }, ct)).Any(platformIdsNeedingRebuild.Contains));
         if (blocked)
         {
             logger.LogInformation(

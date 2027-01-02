@@ -1,4 +1,4 @@
-import { Badge, Button, Checkbox, Group, Pill, Select } from '@mantine/core';
+import { Badge, Button, Checkbox, Group, Select } from '@mantine/core';
 import { IconAdjustmentsHorizontal, IconChevronDown } from '@tabler/icons-react';
 import { useId, useState } from 'react';
 import {
@@ -14,6 +14,7 @@ import {
   lastAttemptStatuses,
   parseLastAttempt,
 } from './catalogEnrichmentFilters';
+import { GameFilterPills, GameSystemFilter } from './GameBrowserControls';
 import type {
   ReleaseCompletenessFilter,
   ReleaseReviewFilter,
@@ -43,7 +44,7 @@ const ARTWORK = [
     label: 'Artwork match needs review',
   },
 ];
-const GENRES = [
+export const GENRES = [
   'Action',
   'Adventure',
   'Arcade',
@@ -108,11 +109,12 @@ export function CatalogFilters({ filters, lockedFilterLabels }: Props) {
   const count =
     Number(filters.filters.releaseReview !== 'all') +
     Number(!!filters.filters.artworkStatus) +
-    Number(!!filters.filters.genre) +
     filters.filters.enrichment.length +
     Number(!!filters.filters.enrichmentStatus) +
     Number(filters.filters.releaseCompleteness !== 'all') +
     Number(!filters.lockedFilters.tracked && filters.filters.tracked !== 'all');
+  const genre = filters.filters.genre;
+  const filterLabel = count ? `Filters (${count})` : 'Filters';
   const [opened, setOpened] = useState(count > 0);
   const panelId = useId();
   return (
@@ -127,27 +129,37 @@ export function CatalogFilters({ filters, lockedFilterLabels }: Props) {
             filters.lockedFilters.systemKey}
         </Badge>
       ) : (
-        <Select
+        <GameSystemFilter
           className={classes.systemFilter}
-          label="System"
-          placeholder="All systems"
-          data={
-            platforms?.map((p) => ({
-              value: p.key,
-              label: p.name,
-            })) ?? []
-          }
-          value={filters.filters.systemKey ?? null}
+          compact
+          choices={platforms ?? []}
+          value={filters.filters.systemKey}
           onChange={(v) => filters.setFilter('systemKey', v)}
-          disabled={isLoading}
-          error={isError ? 'Could not load systems' : undefined}
-          nothingFoundMessage="No matching systems"
-          clearable
-          searchable
+          loading={isLoading}
+          failed={isError}
         />
       )}
+      <Select
+        label="Genre"
+        className={classes.genreFilter}
+        placeholder="Any genre"
+        data={
+          genre && !GENRES.includes(genre)
+            ? [
+                genre,
+                ...GENRES,
+              ]
+            : GENRES
+        }
+        value={genre ?? null}
+        onChange={(v) => filters.setFilter('genre', v)}
+        clearable
+        searchable
+      />
       <Button
         variant="default"
+        className={classes.moreFilters}
+        aria-label={filterLabel}
         aria-expanded={opened}
         aria-controls={panelId}
         leftSection={<IconAdjustmentsHorizontal size={16} />}
@@ -161,7 +173,7 @@ export function CatalogFilters({ filters, lockedFilterLabels }: Props) {
         }
         onClick={() => setOpened((value) => !value)}
       >
-        Filters{count ? ` (${count})` : ''}
+        {filterLabel}
       </Button>
       <section
         id={panelId}
@@ -170,15 +182,6 @@ export function CatalogFilters({ filters, lockedFilterLabels }: Props) {
         className={classes.filterPanel}
       >
         <div className={classes.filterFields}>
-          <Select
-            label="Genre"
-            placeholder="Any genre"
-            data={GENRES}
-            value={filters.filters.genre ?? null}
-            onChange={(v) => filters.setFilter('genre', v)}
-            clearable
-            searchable
-          />
           <Select
             label="Artwork completion"
             placeholder="Any artwork status"
@@ -312,25 +315,10 @@ export function ActiveCatalogFilters({ filters }: { filters: UseCatalogFiltersRe
       label: filters.filters.tracked === 'tracked' ? 'Tracked' : 'Untracked',
       remove: () => filters.setFilter('tracked', 'all'),
     });
-  return items.length ? (
-    <Group gap="xs">
-      {items.map((item) => (
-        <Pill
-          key={item.key}
-          withRemoveButton
-          onRemove={item.remove}
-        >
-          {item.label}
-        </Pill>
-      ))}
-      <Button
-        variant="subtle"
-        color="gray"
-        size="compact-xs"
-        onClick={filters.clearFilters}
-      >
-        Clear filters
-      </Button>
-    </Group>
-  ) : null;
+  return (
+    <GameFilterPills
+      items={items}
+      clear={filters.clearFilters}
+    />
+  );
 }

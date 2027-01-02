@@ -27,5 +27,6 @@ export function collectionPreviewReturnPath(value: unknown): string | undefined 
 export function libraryPreviewReturnPath(value: unknown): string | undefined {
   if (typeof value !== 'string' || !/^\/libraries\/[a-z0-9]+\?/i.test(value)) return;
   const query = new URLSearchParams(value.slice(value.indexOf('?') + 1));
-  if (query.get('tab') === 'preview' && query.get('inspect')) return value;
+  if (query.get('tab') === 'browse' || (query.get('tab') === 'preview' && query.get('inspect')))
+    return value;
 }

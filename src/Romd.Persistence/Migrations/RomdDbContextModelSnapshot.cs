@@ -974,6 +974,62 @@ namespace Romd.Persistence.Migrations
                     b.ToTable("BiosGameMappings", "romd");
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.BundleCollectionEntity", b =>
+                {
+                    b.Property<int>("BundleId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CollectionId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("BundleId", "CollectionId");
+
+                    b.HasIndex("CollectionId", "BundleId");
+
+                    b.ToTable("BundleCollections", "romd");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.BundleEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<long?>("UpdatedAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name", "Id");
+
+                    b.ToTable("Bundles", "romd", t =>
+                        {
+                            t.HasCheckConstraint("CK_Bundles_Name", "btrim(\"Name\") <> ''");
+                        });
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.CatalogReleaseEntity", b =>
                 {
                     b.Property<int>("Id")
@@ -1310,6 +1366,15 @@ namespace Romd.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("Behavior")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Curated");
+
+                    b.Property<string>("CatalogRulesJson")
+                        .HasColumnType("text");
+
                     b.Property<int?>("CoverMediaId")
                         .HasColumnType("integer");
 
@@ -1384,6 +1449,11 @@ namespace Romd.Persistence.Migrations
 
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("FollowsRule")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("Note")
                         .HasMaxLength(500)
@@ -2056,6 +2126,22 @@ namespace Romd.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.EffectiveLibraryCollectionSourceEntity", b =>
+                {
+                    b.Property<int>("CollectionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Role")
+                        .HasColumnType("integer");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("EffectiveLibraryCollectionSources", "romd");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.EnrichmentOmissionEntity", b =>
                 {
                     b.Property<int>("TitleId")
@@ -2580,6 +2666,27 @@ namespace Romd.Persistence.Migrations
                     b.ToTable("JobItems", "romd");
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.LibraryBundleEntity", b =>
+                {
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("BundleId")
+                        .HasColumnType("integer");
+
+                    b.PrimitiveCollection<int[]>("SkippedCollectionIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer[]")
+                        .HasDefaultValueSql("ARRAY[]::integer[]");
+
+                    b.HasKey("LibraryId", "BundleId");
+
+                    b.HasIndex("BundleId", "LibraryId");
+
+                    b.ToTable("LibraryBundles", "romd");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.LibraryCollectionEntity", b =>
                 {
                     b.Property<int>("LibraryId")
@@ -2719,6 +2826,9 @@ namespace Romd.Persistence.Migrations
                     b.Property<bool>("NeedsMaterialization")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("PublishedExceptionsJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<int?>("SourceLibraryId")
                         .HasColumnType("integer");
 
@@ -2750,6 +2860,60 @@ namespace Romd.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_Libraries_MaterializationGeneration", "\"MaterializationGeneration\" >= 0");
                         });
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.LiveSelectionEntity", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Definition")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<long>("ExpiresAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Generation")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Revision")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("LibraryId");
+
+                    b.ToTable("LiveSelections", "romd");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.LiveSelectionItem", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("TitleId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Excluded")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId", "TitleId");
+
+                    b.HasIndex("UserId", "Position")
+                        .IsUnique();
+
+                    b.ToTable("LiveSelectionItems", "romd");
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.MaterializedLibraryDiscSetEntity", b =>
@@ -3725,6 +3889,70 @@ namespace Romd.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.PublishedLibraryShelfEntity", b =>
+                {
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CollectionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("CoverMediaId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<bool>("IsFeatured")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int?>("PlatformId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TotalCount")
+                        .HasColumnType("integer");
+
+                    b.HasKey("LibraryId", "CollectionId");
+
+                    b.HasIndex("CoverMediaId");
+
+                    b.HasIndex("PlatformId");
+
+                    b.ToTable("PublishedLibraryShelves", "romd");
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.PublishedLibraryShelfItemEntity", b =>
+                {
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("CollectionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TitleId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("LibraryId", "CollectionId", "TitleId");
+
+                    b.HasIndex("TitleId", "LibraryId");
+
+                    b.HasIndex("LibraryId", "CollectionId", "SortOrder", "TitleId");
+
+                    b.ToTable("PublishedLibraryShelfItems", "romd");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.RatingBoardEntity", b =>
                 {
                     b.Property<string>("Key")
@@ -4304,6 +4532,33 @@ namespace Romd.Persistence.Migrations
                         {
                             t.ExcludeFromMigrations();
                         });
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.SelectionReceiptEntity", b =>
+                {
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Intent")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("PickedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Revision")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SourceCollectionId")
+                        .HasColumnType("text");
+
+                    b.HasKey("RequestId");
+
+                    b.ToTable("SelectionReceipts", "romd");
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.ServerImportActivityEntity", b =>
@@ -5047,6 +5302,9 @@ namespace Romd.Persistence.Migrations
                     b.Property<long?>("LastUsedAt")
                         .HasColumnType("bigint");
 
+                    b.Property<int?>("LibraryId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(120)
@@ -5071,6 +5329,21 @@ namespace Romd.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_VfsConnections_Format", "\"Format\" IN ('stored', 'original')");
                         });
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Identity.AdditionalLibraryMembership", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("LibraryId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId", "LibraryId");
+
+                    b.HasIndex("LibraryId", "UserId");
+
+                    b.ToTable("AdditionalLibraryMemberships", "romd");
                 });
 
             modelBuilder.Entity("Romd.Persistence.Identity.RomdIdentityRole", b =>
@@ -6143,6 +6416,26 @@ namespace Romd.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.BundleCollectionEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.BundleEntity", "Bundle")
+                        .WithMany("Members")
+                        .HasForeignKey("BundleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Entities.CollectionEntity", "Collection")
+                        .WithMany()
+                        .HasForeignKey("CollectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_BundleCollections_Collection");
+
+                    b.Navigation("Bundle");
+
+                    b.Navigation("Collection");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.CatalogReleaseEntity", b =>
                 {
                     b.HasOne("Romd.Persistence.Entities.TitleEntity", null)
@@ -6466,6 +6759,26 @@ namespace Romd.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.LibraryBundleEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.BundleEntity", "Bundle")
+                        .WithMany("Libraries")
+                        .HasForeignKey("BundleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_LibraryBundles_Bundle");
+
+                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", "Library")
+                        .WithMany("Bundles")
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Bundle");
+
+                    b.Navigation("Library");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.LibraryCollectionEntity", b =>
                 {
                     b.HasOne("Romd.Persistence.Entities.CollectionEntity", null)
@@ -6518,6 +6831,30 @@ namespace Romd.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("SourceLibraryId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.LiveSelectionEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Identity.RomdUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.LiveSelectionItem", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.LiveSelectionEntity", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Romd.Persistence.Entities.MaterializedLibraryDiscSetEntity", b =>
@@ -6720,6 +7057,40 @@ namespace Romd.Persistence.Migrations
                     b.HasOne("Romd.Persistence.Identity.RomdUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.PublishedLibraryShelfEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.TitleMediaEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CoverMediaId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Entities.PlatformEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PlatformId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("Romd.Persistence.Entities.PublishedLibraryShelfItemEntity", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.TitleEntity", null)
+                        .WithMany()
+                        .HasForeignKey("TitleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Entities.PublishedLibraryShelfEntity", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId", "CollectionId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
@@ -6973,6 +7344,21 @@ namespace Romd.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Identity.AdditionalLibraryMembership", b =>
+                {
+                    b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
+                        .WithMany()
+                        .HasForeignKey("LibraryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Romd.Persistence.Identity.RomdUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Romd.Persistence.Identity.RomdUser", b =>
                 {
                     b.HasOne("Romd.Persistence.Entities.LibraryEntity", null)
@@ -7063,6 +7449,13 @@ namespace Romd.Persistence.Migrations
                     b.Navigation("Variants");
                 });
 
+            modelBuilder.Entity("Romd.Persistence.Entities.BundleEntity", b =>
+                {
+                    b.Navigation("Libraries");
+
+                    b.Navigation("Members");
+                });
+
             modelBuilder.Entity("Romd.Persistence.Entities.CollectionEntity", b =>
                 {
                     b.Navigation("Items");
@@ -7077,6 +7470,8 @@ namespace Romd.Persistence.Migrations
 
             modelBuilder.Entity("Romd.Persistence.Entities.LibraryEntity", b =>
                 {
+                    b.Navigation("Bundles");
+
                     b.Navigation("Dependencies");
 
                     b.Navigation("SelectionSources");

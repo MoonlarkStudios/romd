@@ -785,7 +785,18 @@ public sealed class RomdHostingBoundaryTests
             .Distinct()
             .ToArray();
 
-        libraryHandlerServiceTypes.Length.ShouldBe(20);
+        libraryHandlerServiceTypes.Length.ShouldBe(26);
+        libraryHandlerServiceTypes.ShouldContain(typeof(ICommandHandler<Romd.Admin.Application.Libraries.Commands.EditLiveSelection.EditLiveSelectionCommand,
+            Romd.Contracts.Management.Libraries.LiveSelectionReceipt>));
+        services.ShouldNotResolveService<Romd.Admin.Application.Libraries.ILiveCuration>();
+        libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<Romd.Admin.Application.Libraries.Queries.BrowseLibrary.ListLibraryPicksQuery,
+            Romd.Contracts.Management.Libraries.LibraryPickPage>));
+        libraryHandlerServiceTypes.ShouldContain(typeof(ICommandHandler<Romd.Admin.Application.Libraries.Commands.UpdateLibrary.UpdateLibraryPicksCommand,
+            Romd.Contracts.Management.Libraries.LibraryPickSummary>));
+        libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<Romd.Admin.Application.Libraries.Queries.BrowseLibrary.BrowseLibraryQuery,
+            Romd.Contracts.Management.Libraries.LibraryBrowsePage>));
+        libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<Romd.Admin.Application.Libraries.Queries.BrowseLibrary.CountLibraryTitlesQuery,
+            Romd.Contracts.Management.Libraries.LibraryBrowseCount>));
         libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<GetLibraryPreviewStatsQuery,
             Romd.Contracts.Management.Libraries.LibraryPreviewStats>));
         libraryHandlerServiceTypes.ShouldContain(typeof(IQueryHandler<GetLibraryDiscSetOptionsQuery,

@@ -22,6 +22,7 @@ using Romd.Admin.Application.Libraries.Commands.DeleteLibrary;
 using Romd.Admin.Application.Libraries.Commands.ForceMaterializeLibrary;
 using Romd.Admin.Application.Libraries.Commands.UpdateLibrary;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryById;
+using Romd.Admin.Application.Libraries.Queries.BrowseLibrary;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryDiscSetOptions;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryCollections;
 using Romd.Admin.Application.Libraries.Queries.GetLibraryGenreFacets;
@@ -72,12 +73,14 @@ public sealed class LibraryEndpointsTests
     {
         var handler = Substitute.For<ICommandHandler<SetLibraryAttachmentsCommand, Success>>();
         handler.HandleAsync(Arg.Any<SetLibraryAttachmentsCommand>(), Arg.Any<CancellationToken>()).Returns(Result.Success);
-        var response = await InvokeAsync("SetAttachments", new Sqid(7),
+        var context = new DefaultHttpContext();
+        context.Request.Headers.IfMatch = "\"observed\"";
+        var response = await InvokeAsync("SetAttachments", new Sqid(7), context,
             new SetLibraryAttachmentsRequest([new(IdCoder.Encode(12), false), new(IdCoder.Encode(9), true)]),
             handler, CancellationToken.None);
         response.ShouldBeOfType<NoContent>();
         await handler.Received(1).HandleAsync(Arg.Is<SetLibraryAttachmentsCommand>(c =>
-            c.LibraryId == 7 && c.Collections[0].CollectionId == 12 && !c.Collections[0].IsFeatured &&
+            c.LibraryId == 7 && c.SetupPrecondition.IsSatisfiedBy("observed") && c.Collections[0].CollectionId == 12 && !c.Collections[0].IsFeatured &&
             c.Collections[1].CollectionId == 9 && c.Collections[1].IsFeatured), Arg.Any<CancellationToken>());
     }
 
@@ -131,7 +134,9 @@ public sealed class LibraryEndpointsTests
     public async Task Attachments_InvalidCollectionId_IsRejectedWithItsField()
     {
         var handler = Substitute.For<ICommandHandler<SetLibraryAttachmentsCommand, Success>>();
-        var result = await InvokeAsync("SetAttachments", new Sqid(7),
+        var context = new DefaultHttpContext();
+        context.Request.Headers.IfMatch = "\"observed\"";
+        var result = await InvokeAsync("SetAttachments", new Sqid(7), context,
             new SetLibraryAttachmentsRequest([new(IdCoder.Encode(12), false), new("not-a-sqid", true)]),
             handler, CancellationToken.None);
         AssertFieldProblem(result, "Libraries.InvalidId", "collections");
@@ -228,7 +233,19 @@ public sealed class LibraryEndpointsTests
             typeof(string),
             typeof(string),
             typeof(CancellationToken),
-            typeof(int));
+            typeof(int),
+            typeof(bool));
+        AssertParameters("GetSetup",
+            typeof(Sqid),
+            typeof(HttpContext),
+            typeof(IQueryHandler<GetLibraryByIdQuery, ContractLibrary>),
+            typeof(CancellationToken));
+        AssertParameters("UpdateSetup",
+            typeof(Sqid),
+            typeof(HttpContext),
+            typeof(ContractLibraryConfiguration),
+            typeof(ICommandHandler<UpdateLibraryCommand, ContractLibrary>),
+            typeof(CancellationToken));
         AssertParameters("GetById",
             typeof(Sqid),
             typeof(IQueryHandler<GetLibraryByIdQuery, ContractLibrary>),
@@ -249,6 +266,7 @@ public sealed class LibraryEndpointsTests
         AssertParameters("ForceMaterialize",
             typeof(Sqid),
             typeof(Guid?),
+            typeof(string),
             typeof(ICommandHandler<ForceMaterializeLibraryCommand, Guid>),
             typeof(CancellationToken));
         AssertParameters("GetPlatformFacets",
@@ -470,6 +488,7 @@ public sealed class LibraryEndpointsTests
             "ForceMaterialize",
             new Sqid(7),
             null,
+            "approved-review",
             handler,
             CancellationToken.None);
 
@@ -477,7 +496,7 @@ public sealed class LibraryEndpointsTests
         accepted.Location.ShouldBe($"/api/jobs/{jobId}");
         accepted.Value.ShouldBe(new JobReference(jobId));
         await handler.Received(1).HandleAsync(
-            new ForceMaterializeLibraryCommand(7),
+            new ForceMaterializeLibraryCommand(7, null, "approved-review"),
             Arg.Any<CancellationToken>());
     }
 
@@ -497,12 +516,21 @@ public sealed class LibraryEndpointsTests
         [
             new("/libraries/{libraryId}/configuration/preview", "POST", "PreviewLibraryConfiguration", [200, 400, 404, 409], typeof(LibraryEvaluation)),
             new("/libraries/{libraryId}/attachments", "GET", "ListLibraryAttachments", [200, 404], typeof(IReadOnlyList<LibraryAttachment>)),
-            new("/libraries/{libraryId}/attachments", "PUT", "ReplaceLibraryAttachments", [204, 400, 404], typeof(void)),
+            new("/libraries/{libraryId}/attachments", "PUT", "ReplaceLibraryAttachments", [204, 400, 404, 412, 428], typeof(void)),
+            new("/collections/{collectionId}/picks", "GET", "ListCollectionPicks", [200, 400, 404, 409], typeof(LibraryPickPage)),
+            new("/game-selections/preview", "POST", "PreviewGameSelection", [200, 400, 404, 409], typeof(GameSelectionPreview)),
+            new("/game-selections/batch-apply", "POST", "ApplyGameSelection", [200, 400, 404, 409], typeof(LibraryPickSummary)),
+            new("/libraries/{libraryId}/picks", "GET", "ListLibraryPicks", [200, 400, 404, 409], typeof(LibraryPickPage)),
+            new("/libraries/{libraryId}/picks", "PATCH", "UpdateLibraryPicks", [200, 400, 404, 409, 412, 428], typeof(LibraryPickSummary)),
+            new("/libraries/{libraryId}/titles", "GET", "BrowseLibraryTitles", [200, 400, 404, 409], typeof(LibraryBrowsePage)),
+            new("/libraries/{libraryId}/titles/count", "GET", "CountLibraryTitles", [200, 400, 404, 409], typeof(LibraryBrowseCount)),
             new("/libraries/{libraryId}/preview", "GET", "ListLibraryPreviewTitles", [200, 400, 404, 409], typeof(Page<LibraryPreviewTitle>)),
             new("/libraries/{libraryId}/preview/stats", "GET", "GetLibraryPreviewStats", [200, 400, 404, 409], typeof(LibraryPreviewStats)),
             new("/collections/{collectionId}/library-placements", "GET", "ListCollectionLibraryPlacements", [200, 400, 404], typeof(Page<CollectionLibraryPlacement>)),
             new("/libraries", "GET", "ListLibraries", [200, 400], typeof(Page<ContractLibrary>)),
             new("/libraries/{libraryId}", "GET", "GetLibrary", [200, 404], typeof(ContractLibrary)),
+            new("/libraries/{libraryId}/setup", "GET", "GetLibrarySetup", [200, 404, 409], typeof(ContractLibrary)),
+            new("/libraries/{libraryId}/setup", "PUT", "UpdateLibrarySetup", [200, 400, 404, 409, 412, 428], typeof(ContractLibrary)),
             new("/libraries/{libraryId}/disc-set-options", "GET", "GetLibraryDiscSetOptions", [200, 400, 404], typeof(LibraryDiscSetOptions)),
             new("/libraries", "POST", "CreateLibrary", [201, 400, 409], typeof(ContractLibrary)),
             new("/libraries/{libraryId}", "PATCH", "UpdateLibrary", [200, 400, 404, 409], typeof(ContractLibrary)),
@@ -559,6 +587,8 @@ public sealed class LibraryEndpointsTests
     private static readonly string[] InScopeMethodNames =
     [
         "GetAll",
+        "GetSetup",
+        "UpdateSetup",
         "GetById",
         "Create",
         "Update",
@@ -597,7 +627,7 @@ public sealed class LibraryEndpointsTests
             "Delete" => await InvokeMissingCommand<DeleteLibraryCommand, Deleted>(methodName, new Sqid(7)),
             "ForceMaterialize" => await InvokeMissingCommand<ForceMaterializeLibraryCommand, Guid>(
                 methodName,
-                new Sqid(7), null!),
+                new Sqid(7), null!, null!),
             _ => throw new ArgumentOutOfRangeException(nameof(methodName))
         };
     }
@@ -635,6 +665,12 @@ public sealed class LibraryEndpointsTests
     {
         services.AddSingleton(Substitute.For<IQueryHandler<EvaluateLibraryQuery, LibraryEvaluation>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetLibraryAttachmentsQuery, IReadOnlyList<LibraryAttachment>>>());
+        services.AddSingleton(Substitute.For<IQueryHandler<ListLibraryPicksQuery, LibraryPickPage>>());
+        services.AddSingleton(Substitute.For<IQueryHandler<Romd.Admin.Application.Curation.Queries.PreviewGameSelection.PreviewGameSelectionQuery, GameSelectionPreview>>());
+        services.AddSingleton(Substitute.For<ICommandHandler<Romd.Admin.Application.Curation.Commands.ApplyGameSelection.ApplyGameSelectionCommand, LibraryPickSummary>>());
+        services.AddSingleton(Substitute.For<ICommandHandler<UpdateLibraryPicksCommand, LibraryPickSummary>>());
+        services.AddSingleton(Substitute.For<IQueryHandler<BrowseLibraryQuery, LibraryBrowsePage>>());
+        services.AddSingleton(Substitute.For<IQueryHandler<CountLibraryTitlesQuery, LibraryBrowseCount>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetLibraryPreviewQuery, Page<LibraryPreviewTitle>>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetLibraryPreviewStatsQuery, LibraryPreviewStats>>());
         services.AddSingleton(Substitute.For<IQueryHandler<GetCollectionPlacementsQuery, Page<CollectionLibraryPlacement>>>());

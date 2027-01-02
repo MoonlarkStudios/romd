@@ -17,7 +17,8 @@ namespace Romd.Persistence.Repositories;
 public sealed partial class LibraryDraftEvaluator
 {
     private sealed record TitleFact(int Id, string Name, int Order, bool Published, bool Tracked, bool? Selected,
-        bool Eligible, bool Owned, bool Playable, string? Reason, int Coverage, RatingVerdict? Rating = null);
+        bool Eligible, bool Owned, bool Playable, string? Reason, int Coverage, RatingVerdict? Rating = null,
+        LibraryExceptionReview? Exception = null);
 
     private sealed record AudiencePosition(int Order, int Id, string ObservationId);
 
@@ -31,10 +32,12 @@ public sealed partial class LibraryDraftEvaluator
             var selected = LibrarySourcePlan.ExplicitTitles(context, config);
             titles = titles.Where(t => selected.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
         }
-        else if (config.TitleSelectionMode == SelectionMode.IncludeOnly)
+        else if (config.TitleSelectionMode == SelectionMode.IncludeOnly && !config.HasOpenSelection())
             titles = titles.Where(t => config.IncludeTitleIds.Contains(t.Id) || published.Any(p => p.TitleId == t.Id));
-        else if (config.AllowedPlatformIds.Count > 0)
-            titles = titles.Where(t => config.AllowedPlatformIds.Contains(t.PlatformId) || published.Any(p => p.TitleId == t.Id));
+        else if (config.TitleSelectionMode != SelectionMode.IncludeOnly && config.AllowedPlatformIds.Count > 0)
+            titles = titles.Where(t => config.AllowedPlatformIds.Contains(t.PlatformId) ||
+                config.TitleSelectionMode == SelectionMode.Builder && config.IncludeTitleIds.Contains(t.Id) ||
+                published.Any(p => p.TitleId == t.Id));
 
         return source.Restrict(context, titles, config, published.Select(p => p.TitleId));
     }
@@ -76,6 +79,7 @@ public sealed partial class LibraryDraftEvaluator
                     x.Title.Name,
                     x.Title.PlatformId,
                     x.Title.Genre,
+                    x.Title.HasLocalPayload,
                     x.Order,
                     Published = published.Any(p => p.TitleId == x.Title.Id),
                     // Probe the unique index rather than rebuilding a hash of all tracked titles per batch.
@@ -96,8 +100,11 @@ public sealed partial class LibraryDraftEvaluator
             var ids = rows.Select(t => t.Id).ToArray();
             var memberships = await LibrarySourcePlan.ReadMembershipsAsync(context, source.CollectionInputs(config), ids, ct);
             var snapshot = await source.ReadPublishedMembersAsync(context, ids, ct);
+            var genres = await LibrarySourcePlan.ReadRuleGenresAsync(context, source.UsesCatalogGenre(config), ids, ct);
             var batch = rows.Select(r => new TitleCandidates(r.Id, r.PlatformId, r.Genre, r.Ratings, [], r.Tracked)
             {
+                HasLocalPayload = r.HasLocalPayload,
+                CatalogGenre = genres.GetValueOrDefault(r.Id),
                 CollectionIds = memberships.GetValueOrDefault(r.Id) ?? [],
                 PublishedLibraryIds = snapshot.GetValueOrDefault(r.Id) ?? []
             }).ToArray();
@@ -124,7 +131,9 @@ public sealed partial class LibraryDraftEvaluator
                 facts[i] = new(row.Id, row.Name, row.Order, row.Published, row.Tracked,
                     MaterializedLibraryProjectionBuilder.IsSelected(candidate, config), title is not null,
                     title?.IsOwned == true, title?.IsPlayable == true, reason, coverage.GetValueOrDefault(row.Id),
-                    singleTitleId.HasValue ? ContentRatingPolicyEvaluator.Evaluate(config.ContentRatingPolicy, row.Ratings) : null);
+                    singleTitleId.HasValue ? ContentRatingPolicyEvaluator.Evaluate(config.ContentRatingPolicy, row.Ratings) : null,
+                    singleTitleId.HasValue && MaterializedLibraryProjectionBuilder.IsAllowance(row.Id, config)
+                        ? LibraryExceptionPublication.Describe(row.Name, candidate, config) : null);
             }
             yield return facts;
             if (rows.Count < size)
@@ -162,7 +171,8 @@ public sealed partial class LibraryDraftEvaluator
             var basis = fact.Rating?.Basis;
             return new LibraryTitleVisibility(IdCoder.Encode(titleId), fact.Name, library.LastMaterializedAt.HasValue,
                 fact.Published, library.NeedsRefresh, fact.Eligible, fact.Owned, fact.Reason,
-                basis?.Board.ToString(), basis?.Code, basis?.MinimumAge);
+                basis?.Board.ToString(), basis?.Code, basis?.MinimumAge)
+            { Exception = fact.Exception };
         }
         return CatalogErrors.TitleNotFound();
     }

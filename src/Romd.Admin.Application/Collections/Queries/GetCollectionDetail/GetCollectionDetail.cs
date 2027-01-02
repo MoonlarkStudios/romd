@@ -16,19 +16,6 @@ public sealed class GetCollectionDetailQueryHandler(IReferenceCatalogService ref
         CancellationToken ct = default)
     {
         var systemKeys = await referenceCatalog.GetSystemKeysAsync(ct);
-        var collection = await collectionRepository.GetByIdAsync(query.CollectionId, ct);
-        if (collection is null)
-            return CollectionErrors.NotFound();
-
-        var page = await collectionRepository.GetItemPageAsync(query.CollectionId, null, 50, ct);
-        if (page.IsError)
-            return page.Errors;
-        var detail = collection.ToDetail(page.Value.Items.ToItemDtos(systemKeys), systemKeys);
-        return detail with
-        {
-            ItemCount = await collectionRepository.CountItemsAsync(query.CollectionId, ct),
-            Items = new Romd.Contracts.Common.Models.Page<CollectionItem>
-            { Items = page.Value.Items.ToItemDtos(systemKeys), NextCursor = page.Value.NextCursor, HasNextPage = page.Value.HasNextPage }
-        };
+        return await collectionRepository.ReadDetailAsync(query.CollectionId, systemKeys, ct);
     }
 }

@@ -1,0 +1,31 @@
+.modal { container: ruleEditor / inline-size; }
+.groups { display: grid; gap: .35rem; min-width: 0; }
+.or { margin-inline-start: 1.25rem; letter-spacing: .06em; }
+.card {
+  padding: .8rem 1rem;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+}
+.card[data-open] { border-color: var(--mantine-primary-color-filled); }
+.summary {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.summary > svg { color: var(--mantine-primary-color-light-color); flex-shrink: 0; }
+.summary > :nth-child(2) { flex: 1; }
+.fields { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: .6rem; }
+.fields > * { min-width: 0; }
+.fields input { text-overflow: ellipsis; }
+.impact { padding: .75rem 1rem; border-radius: var(--mantine-radius-md); background: var(--mantine-primary-color-light); }
+.footer { position: sticky; margin-inline: -.5rem; padding-inline: .5rem; border-radius: var(--mantine-radius-md); bottom: 0; background: var(--mantine-color-default); padding-block: .65rem; display: grid; gap: .75rem; z-index: 1; }
+@container ruleEditor (max-width: 32rem) {
+  .fields { grid-template-columns: minmax(0, 1fr); }
+  .card, .impact { padding: .65rem; }
+  .summary { flex-wrap: wrap; }
+  .summary > :nth-child(2) { min-width: 40%; }
+  .footer button { padding-inline: .55rem; }
+}

@@ -112,6 +112,7 @@ public sealed class PostgreSqlSchemaProvisioner(
                 FROM romd_consumer;
 
             REVOKE ALL PRIVILEGES ON {{PostgreSqlConfiguration.SchemaName}}."AccountLinks",
+                {{PostgreSqlConfiguration.SchemaName}}."SelectionReceipts",
                 {{PostgreSqlConfiguration.SchemaName}}."AdminAuditEvents" FROM romd_consumer;
 
             GRANT INSERT, UPDATE ON {{PostgreSqlConfiguration.SchemaName}}."AccountSessions" TO romd_consumer;
@@ -128,6 +129,18 @@ public sealed class PostgreSqlSchemaProvisioner(
                 ON {{PostgreSqlConfiguration.SchemaName}}."AspNetUsers" TO romd_consumer;
         END
         $consumer$;
+
+        -- An Admin request can insert and replay its original receipt. Neither runtime can rewrite it.
+        DO $selection_receipts$
+        BEGIN
+            IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_admin') THEN
+                REVOKE UPDATE, DELETE ON {{PostgreSqlConfiguration.SchemaName}}."SelectionReceipts" FROM romd_admin;
+            END IF;
+            IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'romd_worker') THEN
+                REVOKE ALL PRIVILEGES ON {{PostgreSqlConfiguration.SchemaName}}."SelectionReceipts" FROM romd_worker;
+            END IF;
+        END
+        $selection_receipts$;
 
         DO $consumer_web_apps$
         BEGIN

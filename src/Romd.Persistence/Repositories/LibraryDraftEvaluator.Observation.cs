@@ -16,9 +16,11 @@ namespace Romd.Persistence.Repositories;
 public sealed partial class LibraryDraftEvaluator
 {
     private sealed record Shelf(int Id, string Name, string? Description, int? CoverMediaId,
-        int? PlatformId, int SortOrder, bool IsFeatured);
+        int? PlatformId, int SortOrder, bool IsFeatured, int TotalCount);
 
-    private sealed record Audience(Library Library, List<Shelf> Shelves, Dictionary<int, int> Totals,
+    private sealed record LiveShelf(Shelf Shelf, int Count);
+
+    private sealed record Audience(Library Library, Shelf[] Shelves, Dictionary<int, LiveShelf> LiveShelves,
         int? LiveCount, string LiveId, string DraftId, LibrarySourcePlan Source);
 
     private async Task<ErrorOr<Audience>> ObserveAsync(int libraryId, Guid? claimedRevision, bool draft, CancellationToken ct)
@@ -34,6 +36,8 @@ public sealed partial class LibraryDraftEvaluator
         var source = new LibrarySourcePlan();
         if (draft)
         {
+            if (!await SmartCollectionState.ReadyAsync(context, libraryId, false, ct))
+                return Error.Conflict("Libraries.SmartRefreshPending", "Draft is waiting for a Dynamic collection to refresh. Check its Selection before publishing.");
             var config = library.Configuration;
             source = await LibrarySourcePlan.ResolveAsync(context, libraryId, config, ct);
             if (source is null)
@@ -47,47 +51,41 @@ public sealed partial class LibraryDraftEvaluator
                 var systems = explicitSelection
                     ? await libraries.GetSelectedPlatformIdsAsync(config, ct)
                     : config.AllowedPlatformIds;
-                if ((!explicitSelection && systems.Count == 0) || systems.Any(dirty.Contains))
+                if ((!explicitSelection && (systems.Count == 0 || config.TitleSelectionMode == SelectionMode.IncludeOnly)) ||
+                    systems.Any(dirty.Contains) || !explicitSelection && config.TitleSelectionMode == SelectionMode.Builder &&
+                    config.IncludeTitleIds.Count > 0 && await context.Titles.AnyAsync(t =>
+                        config.IncludeTitleIds.Contains(t.Id) && dirty.Contains(t.PlatformId), ct))
                     return Error.Conflict("Libraries.CatalogUpdating", "A system used by this library is updating. Try again when it finishes.");
             }
         }
 
-        var shelves = await context.LibraryCollections.Where(a => a.LibraryId == libraryId)
-            .Join(context.Collections, a => a.CollectionId, c => c.Id, (a, c) => new { Placement = a, Collection = c })
-            .OrderBy(x => x.Placement.SortOrder).ThenBy(x => x.Collection.Name).ThenBy(x => x.Collection.Id)
-            .Select(x => new Shelf(x.Collection.Id, x.Collection.Name, x.Collection.Description, x.Collection.CoverMediaId,
-                x.Collection.PlatformId, x.Placement.SortOrder, x.Placement.IsFeatured)).ToListAsync(ct);
-
-        // A placement edit or a shared collection reorder need not change the library revision.
-        // Stream fixed-width keys in a deterministic order without keeping the shelf contents.
-        var totals = shelves.ToDictionary(s => s.Id, _ => 0);
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        if (shelves.Count != 0)
-        {
-            var ids = totals.Keys.ToArray();
-            var members = context.CollectionItems.Where(i => ids.Contains(i.CollectionId))
-                .OrderBy(i => i.CollectionId).ThenBy(i => i.SortOrder).ThenBy(i => i.TitleId)
-                .Select(i => new { i.CollectionId, i.SortOrder, i.TitleId });
-            byte[] key = new byte[12];
-            await foreach (var item in members.AsAsyncEnumerable().WithCancellation(ct))
-            {
-                BinaryPrimitives.WriteInt32LittleEndian(key, item.CollectionId);
-                BinaryPrimitives.WriteInt32LittleEndian(key.AsSpan(4), item.SortOrder);
-                BinaryPrimitives.WriteInt32LittleEndian(key.AsSpan(8), item.TitleId);
-                hash.AppendData(key);
-                totals[item.CollectionId]++;
-            }
-        }
-
-        // Hard deletion can cascade an unshelved title out of an active generation.
+        // Published shelf membership and order are immutable for this generation.
+        // Hard deletion can still remove an owned game, platform or cover.
+        var snapshot = library.LastMaterializedAt.HasValue
+            ? await context.PublishedShelfSummaries(libraryId)
+                .OrderBy(x => x.Shelf.SortOrder).ThenBy(x => x.Shelf.Name).ThenBy(x => x.Shelf.CollectionId)
+                .Select(x => new LiveShelf(new Shelf(x.Shelf.CollectionId, x.Shelf.Name, x.Shelf.Description,
+                    x.Shelf.CoverMediaId, x.Shelf.PlatformId, x.Shelf.SortOrder, x.Shelf.IsFeatured, x.Shelf.TotalCount),
+                    x.ItemCount)).ToArrayAsync(ct)
+            : [];
         int? liveCount = library.LastMaterializedAt.HasValue ? await PublishedTitles(library).CountAsync(ct) : null;
-        string liveId = "L" + KeysetCursor.Fingerprint("library.live.v1", library.Id,
-            library.MaterializationGeneration, library.LastMaterializedAt, liveCount, shelves, hash.GetHashAndReset());
+        string liveId = "L" + KeysetCursor.Fingerprint("library.live.v2", library.Id,
+            library.MaterializationGeneration, library.LastMaterializedAt, liveCount, snapshot);
+
+        // Placement, order, membership and presentation edits each rotate the saved
+        // revision. No full shelf member scan is needed to bind a continuation.
+        var shelves = draft
+            ? await context.LibraryCollections.Where(a => a.LibraryId == libraryId)
+                .Join(context.Collections, a => a.CollectionId, c => c.Id, (a, c) => new { Placement = a, Collection = c })
+                .OrderBy(x => x.Placement.SortOrder).ThenBy(x => x.Collection.Name).ThenBy(x => x.Collection.Id)
+                .Select(x => new Shelf(x.Collection.Id, x.Collection.Name, x.Collection.Description, x.Collection.CoverMediaId,
+                    x.Collection.PlatformId, x.Placement.SortOrder, x.Placement.IsFeatured, x.Collection.Items.Count)).ToArrayAsync(ct)
+            : snapshot.Select(x => x.Shelf).ToArray();
         string draftId = draft
-            ? "D" + KeysetCursor.Fingerprint("library.draft.v1", liveId, library.MaterializationRevision,
-                source.Inputs, await TrackingSignatureAsync(library, source, totals.Keys.ToArray(), ct))
+            ? "D" + KeysetCursor.Fingerprint("library.draft.v2", liveId, library.MaterializationRevision,
+                source.Inputs, await TrackingSignatureAsync(library, source, shelves.Select(s => s.Id).ToArray(), ct))
             : string.Empty;
-        return new Audience(library, shelves, totals, liveCount, liveId, draftId, source);
+        return new Audience(library, shelves, snapshot.ToDictionary(x => x.Shelf.Id), liveCount, liveId, draftId, source);
     }
 
     // Tracking-independent rules do not rotate the publication revision when a title is
@@ -115,8 +113,8 @@ public sealed partial class LibraryDraftEvaluator
     private IQueryable<MaterializedLibraryTitleEntity> PublishedTitles(Library library) =>
         context.MaterializedLibraryTitles.Where(t => t.LibraryId == library.Id && library.LastMaterializedAt.HasValue && t.IsOwned);
 
-    private static LibraryPreviewCollection DescribeShelf(Shelf shelf, int total, int? live, int? draft) =>
+    private static LibraryPreviewCollection DescribeShelf(Shelf shelf, int? live, int? draft) =>
         new(IdCoder.Encode(shelf.Id), shelf.Name, shelf.Description,
             shelf.CoverMediaId is int cover ? $"/media/{IdCoder.Encode(cover)}" : null,
-            shelf.SortOrder, shelf.IsFeatured, total, live, draft);
+            shelf.SortOrder, shelf.IsFeatured, shelf.TotalCount, live, draft);
 }

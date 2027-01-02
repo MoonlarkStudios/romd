@@ -35,10 +35,11 @@ returns a verdict, reason, and the basis rating when available.
 
 [`ContentRatingPolicy`](../../src/Romd.Domain/Libraries/ContentRatingPolicy.cs)
 defaults to Strictest, an age ceiling of 18, and review for missing ratings.
-Manual title inclusion can bypass genre filtering. Rating checks still apply to
-manual inclusions and titles shown through attached collections. To correct a
-title's rating, edit the title's board claim and let it go through the same
-policy evaluation.
+A collection pin changes membership only. In a library, an individual
+allowance bypasses the age ceiling and unrated policy after explicit review.
+A refused classification blocked by policy stays blocked. A new restriction
+or stricter rating can require a new acknowledgement before publication.
+Shelves show only the games the audience can access.
 
 [Library publication](library-publication.md) owns how edits, re-enrichment, and
 policy changes reach consumers. Published views remain in use until the Library

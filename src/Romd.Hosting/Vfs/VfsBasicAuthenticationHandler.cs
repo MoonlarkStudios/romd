@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
+using Romd.Consumer.Application.Libraries;
 using Romd.Consumer.Application.Vfs;
 
 namespace Romd.Hosting.Vfs;
@@ -46,6 +47,7 @@ public sealed class VfsBasicAuthenticationHandler : AuthenticationHandler<Authen
         var authenticated = await connections.AuthenticateAsync(username, decoded[(separator + 1)..], context.RequestAborted);
         if (authenticated is null || !VfsFormats.IsValid(authenticated.Format))
             return AuthenticateResult.Fail("Invalid VFS credentials.");
+        context.RequestServices.GetRequiredService<ConsumerLibrarySelection>().PinConnection(authenticated.LibraryId);
         var identity = new ClaimsIdentity([
             new Claim(ClaimTypes.NameIdentifier, authenticated.UserId.ToString()),
             new Claim(ConnectionClaim, authenticated.ConnectionId.ToString()),

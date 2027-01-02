@@ -10,12 +10,14 @@ namespace Romd.Persistence.Entities;
 public sealed class LibraryEntity : EntityBase, IEditableEntity
 {
     public List<LibraryDependencyEntity> Dependencies { get; set; } = [];
+    public List<LibraryBundleEntity> Bundles { get; set; } = [];
     public List<LibraryCollectionSourceEntity> SelectionSources { get; set; } = [];
     public int? SourceLibraryId { get; set; }
     public int[] HiddenInheritedCollectionIds { get; set; } = [];
     public bool HasCustomShelfOrder { get; set; }
     public string Name { get; set; } = null!;
     public string ConfigurationJson { get; set; } = "{}";
+    public string? PublishedExceptionsJson { get; set; }
     public string ConfigurationState { get; set; } = LibraryConfigurationState.Valid.ToString();
     public string? ConfigurationError { get; set; }
     public bool IsDefault { get; set; }
@@ -60,6 +62,8 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
             .IsRequired()
             .HasColumnType("TEXT");
 
+        builder.Property(l => l.PublishedExceptionsJson).HasColumnType("jsonb");
+
         builder.Property(l => l.ConfigurationState)
             .IsRequired()
             .HasMaxLength(50)
@@ -92,11 +96,14 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
             parsed = new(LibraryConfiguration.InvalidFailClosedSentinel, LibraryConfigurationState.Invalid,
                 "The source library does not match the saved library configuration.");
         var configuration = parsed.Configuration;
-        if (parsed.State == LibraryConfigurationState.Valid && SelectionSources.Count > 0)
+        if (parsed.State == LibraryConfigurationState.Valid && (SelectionSources.Count > 0 || Bundles.Count > 0))
         {
             int[] Ids(LibraryInputRole role) => SelectionSources.Where(s => s.Role == (int)role).Select(s => s.CollectionId).ToArray();
             configuration = configuration with
             {
+                Bundles = Bundles.Select(link => new LibraryBundleInput(link.BundleId, link.Bundle.Name, link.Bundle.Revision,
+                    link.Bundle.Members.Select(m => m.CollectionId).ToArray())
+                { SkippedCollectionIds = link.SkippedCollectionIds }).ToArray(),
                 SourceCollectionIds = Ids(LibraryInputRole.Include),
                 RequiredCollectionIds = Ids(LibraryInputRole.Require),
                 ExcludedCollectionIds = Ids(LibraryInputRole.Exclude)
@@ -134,7 +141,9 @@ public sealed class LibraryEntity : EntityBase, IEditableEntity
             Id = domain.Id,
             Name = domain.Name,
             SourceLibraryId = domain.Configuration.SourceLibraryId,
-            SelectionSources = domain.Configuration.CollectionInputs().Select(id =>
+            Bundles = domain.Configuration.Bundles.Select(b =>
+                new LibraryBundleEntity { LibraryId = domain.Id, BundleId = b.BundleId, SkippedCollectionIds = b.SkippedCollectionIds.ToArray() }).ToList(),
+            SelectionSources = domain.Configuration.DirectCollections().Select(id =>
                 new LibraryCollectionSourceEntity
                 {
                     LibraryId = domain.Id,

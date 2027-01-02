@@ -1,0 +1,85 @@
+.hero { composes: hero from "../../components/Workspace/Workspace.module.css"; }
+.tabs { composes: tabs from "../../components/Workspace/Workspace.module.css"; }
+.viewTitle { composes: sectionHeading from "../../components/Workspace/Workspace.module.css"; }
+.mobileBadge { display: none; }
+.workspace {
+  composes: workspace from "./LibraryBrowser.module.css";
+  border-top: 0;
+  padding-top: 0;
+}
+.main {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container: selection / inline-size;
+}
+.tally { composes: tally from "./LibraryBrowser.module.css"; white-space: nowrap; flex-shrink: 0; }
+.toolbar { composes: toolbar from "./LibraryBrowser.module.css"; }
+.section { margin: 1.35rem .5rem .35rem; text-transform: uppercase; letter-spacing: .06em; }
+.pending, .verdict {
+  margin-top: var(--mantine-spacing-sm);
+  padding: .8rem 1rem;
+  background: var(--mantine-primary-color-light);
+  border-radius: var(--mantine-radius-md);
+}
+.pending[data-smart] { border-inline-start: 3px solid var(--mantine-primary-color-filled); }
+.pending[data-smart="Failed"] { background: var(--mantine-color-red-light); border-color: var(--mantine-color-red-filled); }
+.pending[data-smart="Pending"] { background: var(--mantine-color-orange-light); border-color: var(--mantine-color-orange-filled); }
+.origin { padding-inline-start: .8rem; border-inline-start: 2px solid var(--mantine-color-default-border); }
+.filters { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr); gap: var(--mantine-spacing-sm); margin-block: var(--mantine-spacing-sm) .4rem; }
+.filters > * { min-width: 0; }
+.list { margin: 0; list-style: none; padding: 0; }
+.toolbar, .row {
+  display: grid;
+  grid-template-columns: minmax(0,1.35fr) minmax(0,1fr) 13.5rem;
+  gap: var(--mantine-spacing-md);
+  padding-inline: .3rem;
+}
+.toolbar > :last-child { justify-self: end; }
+.row {
+  align-items: center;
+  padding: .6rem .3rem;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+  scroll-margin-block: 9rem;
+}
+.row:hover { background:var(--mantine-color-default-hover); }
+.row[data-staged] { background: var(--mantine-primary-color-light); }
+.game { display: flex; gap: .8rem; align-items: center; }
+.cover { border-radius:var(--mantine-radius-xs); width: 2.55rem; height: 3.65rem; flex-shrink: 0; }
+.game a { text-decoration: none; color: var(--mantine-color-text); }
+.game a:hover { text-decoration: underline; }
+.marker { flex-shrink: 0; color: var(--mantine-primary-color-light-color); }
+.status > p { margin-inline-start: 1.3rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: flex-end; }
+@container selection (max-width: 800px) {
+ .toolbar { display: flex; }
+ .sourceColumn { display: none; }
+ .row { grid-template-columns: minmax(0,1fr) auto; gap: .2rem .6rem; }
+ .actions { grid-area: 1 / 2 / span 2 / 3; max-width: 11.5rem; }
+ .status { padding-inline-start: 3.35rem; }
+ .marker { display: none; }
+ .status > p { margin-inline-start: 0; }
+}
+@container selection (max-width: 510px) {
+ .filters { grid-template-columns: minmax(0,1.55fr) minmax(0,1fr); gap: .5rem; }
+ .actions { max-width: 6rem; flex-direction: column; align-items: stretch; }
+ .actions button { min-height: 2.15rem; height: auto; padding: .3rem .45rem; }
+ .actions button :global(.mantine-Button-label) { white-space: normal; line-height: 1.25; text-align: center; }
+ .row { gap: 0 .4rem; padding-inline: 0; }
+ .status { display: flex; align-items: baseline; gap: 0 .4rem; flex-wrap: wrap; }
+ .status > * { font-size:var(--mantine-font-size-xs); }
+ .game { align-items: flex-start; }
+ .game button { min-height: 1.75rem; }
+}
+@container selection (max-width: 330px) {
+ .filters { grid-template-columns: minmax(0,1fr); }
+ .actions { grid-area: auto; max-width: none; justify-content: flex-start; flex-direction: row; margin-top: .25rem; padding-inline-start: 3.35rem; }
+ .row { grid-template-columns: minmax(0,1fr); padding-block: .7rem; }
+}
+@media(max-width: 600px) {
+ .workspace.workspace { padding-top: 0; border-top: 0; gap: .5rem; }
+ .tabs.tabs { margin-bottom: .65rem; }
+ .hero.hero { margin-bottom: .65rem; padding-top: 0; }
+ .hero > a { padding-inline: .65rem; }
+ .mobileBadge { display: block; }
+ .desktopBadge, .viewTitle { display: none; }
+}

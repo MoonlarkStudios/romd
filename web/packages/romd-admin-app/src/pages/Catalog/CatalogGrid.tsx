@@ -1,10 +1,11 @@
 import { Box, Button, Group, Skeleton, Stack, VisuallyHidden } from '@mantine/core';
-import type { CatalogTitle } from '@romd/admin-api-client';
+import type { CatalogTitle, LibraryPreviewTitle } from '@romd/admin-api-client';
 import { type MouseEvent, type ReactNode, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { EmptyState } from '../../components/EmptyState';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { usePlatforms } from '../../hooks/api/usePlatforms';
+import type { AddToGame } from '../Libraries/AddTo';
 import classes from './Catalog.module.css';
 import { CatalogCard } from './CatalogCard';
 import { type CatalogPreview, CatalogRow } from './CatalogRow';
@@ -14,8 +15,10 @@ export type CatalogView = 'list' | 'grid';
 
 interface CatalogGridProps {
   titles: CatalogTitle[];
+  onAddTo?: (title: AddToGame) => void;
   selectAll?: ReactNode;
   selectionDisabled?: boolean;
+  skipLimitReached?: boolean;
   onResetFilters?: () => void;
   view: CatalogView;
   isLoading?: boolean;
@@ -25,7 +28,7 @@ interface CatalogGridProps {
   hasFilters?: boolean;
   selectable?: boolean;
   selectedIds?: Set<string>;
-  onToggleSelected?: (id: string) => void;
+  onToggleSelected?: (id: string, shift?: boolean) => void;
   preview?: CatalogPreview;
 }
 
@@ -66,24 +69,7 @@ function CatalogSkeleton({ view }: { view: CatalogView }) {
   );
 }
 
-export function CatalogGrid({
-  titles,
-  selectAll,
-  selectionDisabled,
-  onResetFilters,
-  view,
-  isLoading = false,
-  hasMore = false,
-  onLoadMore,
-  isLoadingMore = false,
-  hasFilters = false,
-  selectable = false,
-  selectedIds,
-  onToggleSelected,
-  preview,
-}: CatalogGridProps) {
-  const { pathname, search } = useLocation();
-  const navigate = useNavigate();
+export function CatalogGrid(props: CatalogGridProps) {
   const { data: platforms } = usePlatforms();
   const systemNames = useMemo(
     () =>
@@ -98,6 +84,64 @@ export function CatalogGrid({
     ],
   );
 
+  return (
+    <GameResults
+      {...props}
+      systemNames={systemNames}
+    />
+  );
+}
+
+type GameResultsProps =
+  | (CatalogGridProps & {
+      systemNames: Map<string, string>;
+      library?: false;
+    })
+  | (Pick<
+      CatalogGridProps,
+      | 'view'
+      | 'isLoading'
+      | 'hasFilters'
+      | 'onResetFilters'
+      | 'preview'
+      | 'selectionDisabled'
+      | 'selectedIds'
+      | 'selectable'
+      | 'onToggleSelected'
+    > & {
+      library: true;
+      titles: LibraryPreviewTitle[];
+      systemNames?: never;
+      selectAll?: never;
+      skipLimitReached?: never;
+      hasMore?: never;
+      onLoadMore?: never;
+      isLoadingMore?: never;
+      onAddTo?: never;
+    });
+
+export function GameResults({
+  library,
+  systemNames,
+  titles,
+  selectAll,
+  selectionDisabled,
+  skipLimitReached,
+  onResetFilters,
+  view,
+  isLoading = false,
+  hasMore = false,
+  onLoadMore,
+  isLoadingMore = false,
+  hasFilters = false,
+  selectable = false,
+  selectedIds,
+  onToggleSelected,
+  onAddTo,
+  preview,
+}: GameResultsProps) {
+  const { pathname, search, state } = useLocation();
+  const navigate = useNavigate();
   // Keep memoized result rows independent of URL changes. The anchors still support normal
   // browser link actions; this handler adds SPA navigation context to an ordinary activation.
   const activateResult = (event: MouseEvent<HTMLElement>) => {
@@ -115,9 +159,14 @@ export function CatalogGrid({
       if (!href) return;
       event.preventDefault();
       void navigate(href, {
-        state: {
-          catalogReturnTo: returnTo,
-        },
+        state: library
+          ? {
+              libraryReturnTo: returnTo,
+              libraryHistory: state?.libraryHistory,
+            }
+          : {
+              catalogReturnTo: returnTo,
+            },
       });
       return;
     }
@@ -135,11 +184,21 @@ export function CatalogGrid({
   if (titles.length === 0) {
     return (
       <EmptyState
-        title={hasFilters ? 'No titles found' : 'No titles'}
+        title={
+          library
+            ? hasFilters
+              ? 'No matching games'
+              : 'No games here yet'
+            : hasFilters
+              ? 'No titles found'
+              : 'No titles'
+        }
         description={
           hasFilters
             ? 'Try adjusting your search terms or filters.'
-            : 'Import a DAT file to populate your catalog.'
+            : library
+              ? 'Check your published game access and shelf placement.'
+              : 'Import a DAT file to populate your catalog.'
         }
       >
         {hasFilters && onResetFilters && (
@@ -165,7 +224,7 @@ export function CatalogGrid({
         <table
           className={classes.table}
           data-testid="catalog-list"
-          aria-label="Catalog titles"
+          aria-label={library ? 'Library games' : 'Catalog titles'}
         >
           <thead>
             <tr>
@@ -178,9 +237,15 @@ export function CatalogGrid({
               <th className={classes.platform}>System</th>
               <th className={classes.year}>Year</th>
               <th className={classes.availability}>Availability</th>
-              <th className={classes.status}>Enrichment</th>
-              <th className={classes.artwork}>Artwork</th>
-              {selectable && <th className={classes.actions}>Actions</th>}
+              {library ? (
+                <th className={classes.shelfCount}>Shelves</th>
+              ) : (
+                <>
+                  <th className={classes.status}>Enrichment</th>
+                  <th className={classes.artwork}>Artwork</th>
+                </>
+              )}
+              {!library && selectable && <th className={classes.actions}>Actions</th>}
             </tr>
           </thead>
           <tbody>
@@ -189,12 +254,19 @@ export function CatalogGrid({
                 key={title.id}
                 title={title}
                 selectable={selectable}
-                selectionDisabled={selectionDisabled}
+                selectionDisabled={
+                  selectionDisabled || (skipLimitReached && selectedIds?.has(title.id))
+                }
                 selected={selectedIds?.has(title.id) ?? false}
                 onToggleSelected={onToggleSelected}
+                onAddTo={onAddTo}
                 showPreview={!!preview}
                 previewed={preview?.selectedId === title.id}
-                systemName={systemNames.get(title.systemKey)}
+                systemName={
+                  'systemKey' in title
+                    ? systemNames?.get(title.systemKey)
+                    : title.system?.compactLabel || title.platformName
+                }
               />
             ))}
           </tbody>
@@ -209,12 +281,19 @@ export function CatalogGrid({
               key={title.id}
               title={title}
               selectable={selectable}
-              selectionDisabled={selectionDisabled}
+              selectionDisabled={
+                selectionDisabled || (skipLimitReached && selectedIds?.has(title.id))
+              }
               selected={selectedIds?.has(title.id) ?? false}
               onToggleSelected={onToggleSelected}
+              onAddTo={onAddTo}
               showPreview={!!preview}
               previewed={preview?.selectedId === title.id}
-              systemName={systemNames.get(title.systemKey)}
+              systemName={
+                'systemKey' in title
+                  ? systemNames?.get(title.systemKey)
+                  : title.system?.compactLabel || title.platformName
+              }
             />
           ))}
         </Box>

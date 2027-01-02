@@ -13,7 +13,8 @@ public sealed record User(
     bool IsSuspended = false,
     bool RequiresActivation = false,
     DateTimeOffset? LastSignedInAt = null,
-    string? AssignmentRevision = null);
+    string? AssignmentRevision = null,
+    IReadOnlyList<string>? AdditionalLibraryIds = null);
 
 /// <summary>
 ///     Request to create a new user.
@@ -36,8 +37,3 @@ public sealed record UpdateUserRequest(
 ///     Request to assign a role to a user.
 /// </summary>
 public sealed record AssignRoleRequest(string Role);
-
-/// <summary>
-///     Request to assign a library to a user.
-/// </summary>
-public sealed record AssignLibraryRequest(string? LibraryId);

@@ -5,14 +5,13 @@ import {
   Group,
   Modal,
   NativeSelect,
-  Radio,
-  Select,
   Skeleton,
   Stack,
   Text,
   TextInput,
   Title,
 } from '@mantine/core';
+import type { Library } from '@romd/admin-api-client';
 import { IconArrowRight, IconPlus, IconSearch } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
@@ -20,15 +19,8 @@ import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useCreateLibrary, useLibraries } from '../../hooks/api/useLibraryManagement';
 import classes from './Libraries.module.css';
-import { hasInclusions, LibraryBuilder } from './LibraryBuilder';
-import { requiresSource } from './LibrarySource';
 import { toConfiguration, toFormState } from './libraryForm';
 import { libraryDirectory } from './libraryNavigation';
-import {
-  allTitlesLibraryConfiguration,
-  type MaxMinimumAgeValue,
-  maxMinimumAgeOptions,
-} from './libraryOptions';
 import { publicationStatus } from './libraryRefresh';
 
 function emptyBuilder(ids: string[] = []): ReturnType<typeof toFormState> {
@@ -39,8 +31,41 @@ function emptyBuilder(ids: string[] = []): ReturnType<typeof toFormState> {
   };
 }
 
+function sourceSummary(library: Library) {
+  const config = library.configuration;
+  if (!config) return 'Review library settings';
+  if (config.titleSelectionMode === 'IncludeOnly') return 'Individual exceptions';
+  if (config.titleSelectionMode !== 'Builder') {
+    const broad =
+      config.includeUntrackedTitles &&
+      !config.sourceLibraryId &&
+      !config.allowedSystemKeys?.length &&
+      !config.allowedGenres?.length &&
+      !library.excludedCount &&
+      config.contentRatingPolicy?.maxMinimumAge == null &&
+      config.contentRatingPolicy?.allowRefusedClassification &&
+      config.contentRatingPolicy.unknownRatingPolicy === 'Allow';
+    return broad ? 'All Titles' : 'Selected by rules';
+  }
+  const direct = config.sourceCollectionIds?.length ?? 0;
+  const bundles = config.bundles?.length ?? 0;
+  return (
+    [
+      config.includeAllTitles && 'All titles',
+      config.includeAllTrackedGames && 'All tracked games',
+      bundles && `${bundles} ${bundles === 1 ? 'bundle' : 'bundles'}`,
+      direct && `${direct} direct ${direct === 1 ? 'collection' : 'collections'}`,
+      library.handpickedCount && `${library.handpickedCount.toLocaleString()} allowed`,
+      (config.includeMatchingGames || config.sourceLibraryId || config.libraryInputs?.length) &&
+        'Existing filters',
+    ]
+      .filter(Boolean)
+      .join(' · ') || (library.catalogRuleCount ? 'Automatic selection' : 'No game sources')
+  );
+}
+
 export function Libraries() {
-  const libraries = useLibraries();
+  const libraries = useLibraries(true, true);
   const create = useCreateLibrary();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -58,19 +83,35 @@ export function Libraries() {
     });
   };
   const { state } = useLocation();
-  const [sourceIds] = useState<string[]>(() => {
-    const selected: unknown = state?.buildFromCollections;
+  const [sourceIds, setSourceIds] = useState<string[]>(() => {
+    const selected: unknown =
+      params.get('new') === '1'
+        ? params.getAll('collection').filter(Boolean)
+        : state?.buildFromCollections;
     return Array.isArray(selected)
       ? [
           ...new Set(selected.filter((id): id is string => typeof id === 'string')),
         ].slice(0, 500)
       : [];
   });
-  const [opened, setOpened] = useState(sourceIds.length > 0);
+  const [opened, setOpened] = useState(sourceIds.length > 0 || params.get('new') === '1');
   const [name, setName] = useState('');
-  const [form, setForm] = useState(() => emptyBuilder(sourceIds));
-  const [all, setAll] = useState(false);
-  const incomplete = !all && (requiresSource(form) || !hasInclusions(form));
+  const fromCollection = params.get('new') === '1' || !!state?.buildFromCollections;
+  const close = () => {
+    if (create.isPending) return;
+    setOpened(false);
+    if (!fromCollection) return;
+    const next = new URLSearchParams(params);
+    next.delete('new');
+    next.delete('collection');
+    setParams(next, {
+      replace: true,
+      state: {
+        ...state,
+        buildFromCollections: undefined,
+      },
+    });
+  };
   const filtered = (libraries.data ?? []).filter((library) => {
     if (!library.name.toLowerCase().includes(search.toLowerCase())) return false;
     const state = publicationStatus(library);
@@ -100,8 +141,7 @@ export function Libraries() {
             leftSection={<IconPlus size={18} />}
             onClick={() => {
               setName('');
-              setForm(emptyBuilder());
-              setAll(false);
+              setSourceIds([]);
               create.reset();
               setOpened(true);
             }}
@@ -256,15 +296,9 @@ export function Libraries() {
                     size="sm"
                     mt={4}
                   >
-                    {library.configuration?.titleSelectionMode === 'IncludeOnly'
-                      ? 'Handpicked games'
-                      : library.configuration?.titleSelectionMode === 'Builder'
-                        ? 'Library builder · ' +
-                          (library.configuration.sourceCollectionIds?.length ?? 0) +
-                          (library.configuration.sourceCollectionIds?.length === 1
-                            ? ' included collection'
-                            : ' included collections')
-                        : 'Selected by rules'}
+                    {sourceSummary(library)}
+                    {!!library.catalogRuleCount &&
+                      ` · ${library.catalogRuleCount} ongoing ${library.catalogRuleCount === 1 ? 'filter' : 'filters'}`}
                   </Text>
                 </div>
                 <Text
@@ -303,9 +337,7 @@ export function Libraries() {
       )}
       <Modal
         opened={opened}
-        onClose={() => {
-          if (!create.isPending) setOpened(false);
-        }}
+        onClose={close}
         title="New library"
         xOffset="var(--mantine-spacing-sm)"
         styles={{
@@ -313,21 +345,24 @@ export function Libraries() {
             minWidth: 0,
           },
         }}
-        size="lg"
+        size="md"
         radius="lg"
         centered
       >
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (incomplete || !name.trim() || create.isPending) return;
+            if (!name.trim() || create.isPending) return;
             const library = await create
               .mutateAsync({
                 name: name.trim(),
-                configuration: all ? allTitlesLibraryConfiguration : toConfiguration(form),
+                configuration: toConfiguration(emptyBuilder(sourceIds)),
               })
               .catch(() => null);
-            if (library) navigate(`/libraries/${library.id}?tab=games`);
+            if (library)
+              navigate(`/libraries/${library.id}?tab=sources`, {
+                replace: fromCollection,
+              });
           }}
         >
           <Stack>
@@ -339,62 +374,15 @@ export function Libraries() {
               value={name}
               onChange={(e) => setName(e.currentTarget.value)}
             />
-            <Radio.Group
-              label="Starting point"
-              value={all ? 'all' : 'builder'}
-              onChange={(v) => {
-                setAll(v === 'all');
-                if (v === 'all' && !name.trim()) setName('All Titles');
-                if (v === 'builder' && name === 'All Titles') setName('');
-              }}
+            <Text
+              size="sm"
+              c="dimmed"
             >
-              <Group mt="xs">
-                <Radio
-                  value="builder"
-                  label="Library builder"
-                />
-                <Radio
-                  value="all"
-                  label="All Titles"
-                />
-              </Group>
-            </Radio.Group>
-            {all ? (
-              <Alert color="yellow">
-                All Titles includes owned games across all systems, including untracked and unrated
-                games.
-              </Alert>
-            ) : (
-              <>
-                <LibraryBuilder
-                  value={form}
-                  inModal
-                  onChange={(patch) =>
-                    setForm((v) => ({
-                      ...v,
-                      ...patch,
-                    }))
-                  }
-                />
-                <Select
-                  label="Maximum content-rating age"
-                  description="Unrated games are held for review."
-                  data={maxMinimumAgeOptions}
-                  comboboxProps={{
-                    withinPortal: false,
-                  }}
-                  value={form.maxMinimumAge}
-                  allowDeselect={false}
-                  onChange={(v) => {
-                    if (v)
-                      setForm((current) => ({
-                        ...current,
-                        maxMinimumAge: v as MaxMinimumAgeValue,
-                      }));
-                  }}
-                />
-              </>
-            )}
+              {sourceIds.length
+                ? `Start with ${sourceIds.length} selected ${sourceIds.length === 1 ? 'collection' : 'collections'}. `
+                : 'Add collections and bundles next. '}
+              Only you and other administrators can see the draft until it’s published.
+            </Text>
             {create.isError && <Alert color="red">{create.error.message}</Alert>}
             <Group
               justify="flex-end"
@@ -404,14 +392,14 @@ export function Libraries() {
                 variant="subtle"
                 color="gray"
                 disabled={create.isPending}
-                onClick={() => setOpened(false)}
+                onClick={close}
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
                 {...workspaceActionProps}
-                disabled={incomplete || !name.trim()}
+                disabled={!name.trim()}
                 loading={create.isPending}
               >
                 Create draft

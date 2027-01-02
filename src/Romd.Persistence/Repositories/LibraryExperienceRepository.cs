@@ -1,9 +1,11 @@
 using ErrorOr;
+using Romd.Application.Common.Concurrency;
 using Microsoft.EntityFrameworkCore;
 using Romd.Admin.Application.Libraries;
 using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Libraries;
-using Romd.Persistence.Entities;
+using Romd.Persistence.Queries;
+using Romd.Domain.Collections;
 
 namespace Romd.Persistence.Repositories;
 
@@ -42,6 +44,7 @@ public sealed partial class LibraryExperienceRepository(RomdDbContext context) :
 
     public async Task<IReadOnlyList<LibraryAttachment>> GetAttachmentsAsync(int libraryId, CancellationToken ct)
     {
+        var live = context.PublishedShelfItems(libraryId);
         var rows = await context.LibraryCollections.Where(x => x.LibraryId == libraryId)
             .Join(context.Collections, a => a.CollectionId, c => c.Id, (a, c) => new { Attachment = a, Collection = c })
             .OrderBy(x => x.Attachment.SortOrder).ThenBy(x => x.Collection.Id)
@@ -49,28 +52,41 @@ public sealed partial class LibraryExperienceRepository(RomdDbContext context) :
             {
                 x.Collection.Id,
                 x.Collection.Name,
+                x.Collection.Behavior,
                 x.Collection.Description,
                 x.Collection.CoverMediaId,
                 x.Attachment.SortOrder,
                 x.Attachment.IsFeatured,
                 x.Attachment.IsInherited,
                 Total = context.CollectionItems.Count(i => i.CollectionId == x.Collection.Id),
-                Visible = context.CollectionItems.Count(i => i.CollectionId == x.Collection.Id &&
-                    context.MaterializedLibraryTitles.Any(t => t.LibraryId == libraryId && t.TitleId == i.TitleId && t.IsOwned) &&
-                    context.Libraries.Any(l => l.Id == libraryId && l.ConfigurationState == "Valid")),
+                Visible = live.Count(i => i.CollectionId == x.Collection.Id),
                 Libraries = context.LibraryCollections.Count(a => a.CollectionId == x.Collection.Id)
             }).ToListAsync(ct);
         return rows.Select(x => new LibraryAttachment(IdCoder.Encode(x.Id), x.Name, x.Description,
             x.CoverMediaId is int cover ? $"/media/{IdCoder.Encode(cover)}" : null,
-            x.SortOrder, x.IsFeatured, x.Visible, x.Total, x.Libraries, x.IsInherited)).ToList();
+            x.SortOrder, x.IsFeatured, x.Visible, x.Total, x.Libraries, x.IsInherited, x.Behavior == CollectionBehavior.Smart)).ToList();
     }
 
-    public async Task<ErrorOr<Success>> SetAttachmentsAsync(int libraryId, IReadOnlyList<(int CollectionId, bool IsFeatured)> items, CancellationToken ct)
+    public async Task<ErrorOr<Success>> SetAttachmentsAsync(int libraryId, IReadOnlyList<(int CollectionId, bool IsFeatured)> items,
+        RevisionPrecondition setupPrecondition, CancellationToken ct, IReadOnlyList<int>? confirmedSmart = null)
     {
         if (items.Count > 500 || items.Select(x => x.CollectionId).Distinct().Count() != items.Count)
             return Error.Validation("Libraries.InvalidAttachments", "Choose each collection once, up to 500 collections.");
-        await new LibraryRepository(context).LockLibraryGraphAsync(null, ct);
         var ids = items.Select(x => x.CollectionId).ToList();
+        var libraries = new LibraryRepository(context);
+        await libraries.LockSelectionSourcesAsync(ids, ct);
+        await libraries.LockLibraryGraphAsync(null, ct);
+        await libraries.LockSelectionAudiencesAsync(libraryId, false, ct);
+        var revision = await context.Libraries.Where(l => l.Id == libraryId)
+            .Select(l => (Guid?)l.MaterializationRevision).SingleOrDefaultAsync(ct);
+        if (revision is null)
+            return LibraryErrors.NotFound();
+        if (!setupPrecondition.IsSatisfiedBy(revision.Value))
+            return Error.Custom(412, "Libraries.PreconditionFailed", "This draft changed. Reload the saved setup before continuing.");
+        var uncheckedIds = ids.Except(confirmedSmart ?? []).ToArray();
+        if (await context.Collections.AnyAsync(c => uncheckedIds.Contains(c.Id) && c.Behavior == CollectionBehavior.Smart &&
+            !context.LibraryCollections.Any(s => s.LibraryId == libraryId && s.CollectionId == c.Id), ct))
+            return Error.Validation("Libraries.ConfirmSmartShelf", "Review the automatic shelf updates before attaching a Dynamic collection.");
         if (await context.Collections.CountAsync(c => ids.Contains(c.Id), ct) != ids.Count)
             return Error.Validation("Libraries.CollectionNotFound", "One or more collections no longer exist.");
         return await new LibraryShelfInheritance(context).ReconcileAsync(libraryId, items, ct);

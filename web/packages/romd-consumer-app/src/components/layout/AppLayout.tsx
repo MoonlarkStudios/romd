@@ -8,6 +8,7 @@ import { IconArrowRight, IconKeyboard, IconSearch } from '@tabler/icons-react';
 import { type FormEvent, type MouseEvent, Suspense, useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../contexts/AuthContext';
+import { useLibrarySelection } from '../../contexts/LibrarySession';
 import { useBrowserPlaybackCapability } from '../../hooks/useBrowserPlaybackCapability';
 import { InstantSearch } from '../discovery/SearchResults';
 import { useRecentSearches } from '../discovery/useRecentSearches';
@@ -61,7 +62,11 @@ function isNavActive(path: string, pathname: string, state: unknown): boolean {
   return pathname === path || pathname.startsWith(`${path}/`);
 }
 
-export function AppLayout() {
+export function AppLayout({ accountOnly = false }: { accountOnly?: boolean }) {
+  const libraries = useLibrarySelection();
+  const searchLibrary =
+    libraries && libraries.choices.length > 1 ? libraries.current.name : undefined;
+  const searchTitle = searchLibrary ? `Search ${searchLibrary}` : 'Search games and collections';
   const [opened, { toggle, close }] = useDisclosure();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -282,9 +287,9 @@ export function AppLayout() {
               variant="subtle"
               color="gray"
               size={romdLayout.headerControlSize}
-              aria-label="Search games"
+              aria-label={searchLibrary ? searchTitle : 'Search games'}
               aria-keyshortcuts="/"
-              title="Search games and collections (/)"
+              title={`${searchTitle} (/)`}
               className="romd-catalog-search"
               data-controller-action="search"
               onClick={openSearch}
@@ -294,7 +299,11 @@ export function AppLayout() {
                 className="romd-catalog-search-label"
                 aria-hidden
               >
-                Search<kbd>/</kbd>
+                <span>
+                  Search
+                  {searchLibrary && <span className="romd-search-library"> {searchLibrary}</span>}
+                </span>
+                <kbd>/</kbd>
               </span>
             </ActionIcon>
             <QuickMenu />
@@ -310,7 +319,7 @@ export function AppLayout() {
       <Modal
         opened={searchOpened}
         onClose={() => setSearchOpened(false)}
-        title="Search games and collections"
+        title={searchTitle}
         size="lg"
         centered
       >
@@ -382,7 +391,7 @@ export function AppLayout() {
             </Group>
           </Box>
         </search>
-        {searchOpened && (
+        {searchOpened && !accountOnly && (
           <Stack mt="md">
             <InstantSearch
               query={search}

@@ -6,6 +6,7 @@ import { titleSectionPath } from '../../components/Title/titleSections';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import type { useLibraryTitleVisibility } from '../../hooks/api/useLibraryManagement';
 import { boardLabel } from '../TitleDetail/contentRatings';
+import { ExceptionReview } from './ExceptionReview';
 import classes from './Libraries.module.css';
 import { exclusionReasons } from './libraryEvaluation';
 
@@ -70,7 +71,8 @@ export function GameVisibility({
         ? 'releases'
         : undefined;
   const selection = new URLSearchParams(params);
-  selection.set('tab', 'games');
+  selection.set('tab', 'exceptions');
+  selection.set('choiceGame', game.titleId);
   const readyToPublish = game.needsPublish && game.isEligible && game.isOwned && !game.isPublished;
   const VisibilityIcon = game.isPublished ? IconEye : IconEyeOff;
   const eligibleAndOwned = game.isEligible && game.isOwned;
@@ -161,6 +163,14 @@ export function GameVisibility({
           )}
         </Stack>
       </div>
+      {game.exception && <Text size="sm">Allowed by a library exception</Text>}
+      {game.exception && (
+        <ExceptionReview
+          exceptions={[
+            game.exception,
+          ]}
+        />
+      )}
       {collectionLibrary && readyToPublish && (
         <Text size="sm">Publishing {collectionLibrary.name} will include this game.</Text>
       )}
@@ -207,7 +217,7 @@ export function GameVisibility({
             variant="subtle"
             {...workspaceActionProps}
           >
-            Review game selection
+            Manage exception
           </Button>
         )}
         {collectionLibrary && (

@@ -55,6 +55,10 @@ function TitlePage({
   const returnToLibrary = canManageUsers && libraryPreviewReturnPath(state?.libraryReturnTo);
   const returnToCollection =
     canManageUsers && collectionPreviewReturnPath(state?.collectionReturnTo);
+  const systemReturn =
+    typeof returnTo === 'string' && /^\/systems\/[a-z0-9-]+(?:\?|$)/i.test(returnTo)
+      ? returnTo
+      : undefined;
   const catalog =
     typeof returnTo === 'string' && /^\/catalog(?:\?|$)/.test(returnTo) ? returnTo : '/catalog';
   const query = useTitleDetail(titleId);
@@ -92,16 +96,27 @@ function TitlePage({
       <Breadcrumbs aria-label="Breadcrumb">
         <Anchor
           component={Link}
-          to={returnToLibrary || returnToCollection || catalog}
+          to={returnToLibrary || returnToCollection || systemReturn || catalog}
+          state={
+            returnToLibrary
+              ? {
+                  libraryHistory: state?.libraryHistory,
+                }
+              : undefined
+          }
           size="sm"
         >
           {returnToLibrary
-            ? 'Back to library preview'
+            ? returnToLibrary.includes('tab=browse')
+              ? 'Back to library games'
+              : 'Back to library preview'
             : returnToCollection
               ? 'Back to collection preview'
               : returnToReview
                 ? 'Back to review'
-                : 'Catalog'}
+                : systemReturn
+                  ? 'Back to system'
+                  : 'Catalog'}
         </Anchor>
         {title && (
           <Anchor

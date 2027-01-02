@@ -157,7 +157,11 @@ public sealed class AdminSeeder : IHostedService
         int? starterLibraryId = null;
         if (!await db.Libraries.AnyAsync(ct))
         {
-            var library = Library.CreateNew("All Titles", LibraryConfiguration.AllOwnedTitles, now);
+            var library = Library.CreateNew("All Titles", LibraryConfiguration.AllOwnedTitles with
+            {
+                TitleSelectionMode = LibraryTitleSelectionMode.Builder,
+                IncludeAllTitles = true
+            }, now);
             var row = LibraryEntity.FromDomain(library);
             row.CreatedByUserId = SystemActor.UserId;
             db.Libraries.Add(row);

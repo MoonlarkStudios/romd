@@ -58,17 +58,19 @@ the current process map and its operation.
   never writes OpenIddict applications or scopes.
 - Why: a consumer client can then affect only its own account.
 
-### Consumer Library Scope Is Implicit
+### Consumer library selection
 
-- The caller's library comes from their account, read live at request time,
-  never from a token claim, the route or the request body.
-- Consumer routes carry no library segment. Browse resources sit at the API
-  root, and library context sits under `/api/me/library`.
-- `/api/me/library` returns the consumer library-context projection: display
-  name, facets, counts and browse context. It never returns the admin library
-  representation, its configuration, materialization state or curation state.
-- **Re-decision trigger:** letting a user switch between or browse several
-  libraries reopens this rule, most likely with nested library routes.
+- Each request uses one published library. `GET /api/me/libraries` lists the
+  caller's available choices. A consumer may send one canonical Sqid in
+  `Romd-Library-Id`. Omission selects the account's starting assignment.
+- The server resolves membership and the live projection in one snapshot.
+  An invalid or unavailable choice never falls back to another library.
+  Token claims and client preferences grant no access.
+- Selection belongs to the client. Changing a browser selection cannot
+  change another tab, an installed client's catalog or a WebDAV mount.
+- Browse resources keep their root paths. `/api/me/library` returns the
+  selected consumer projection, including facets and counts. Keep account
+  administration, library configuration and unpublished choices private.
 
 ### Collections Are Admin-Curated
 
@@ -122,8 +124,8 @@ the current process map and its operation.
   scaling within that one process until a distributed claim protocol exists.
 - **New consumer writes need a deliberate widening.** A consumer feature that
   writes new state changes this rule and its write guard first.
-- **No library switching.** A user who needs several libraries needs a new
-  decision.
+- **Cache isolation.** The same browse URL can represent different libraries.
+  Prevent shared caching and isolate local results by account and library.
 
 ## Rejected Alternatives
 
@@ -137,9 +139,8 @@ the current process map and its operation.
 - **Executing jobs on the API hosts.** Rejected: request lifetimes cannot own
   long-running recovery, and several executors per job family would need
   cross-host claims.
-- **A library segment in consumer routes.** Rejected while a user has one
-  library: the account already determines it, and a route segment would let
-  a client assert library authority it does not hold.
+- **A mutable account-wide selection.** Two browsers using the same account
+  would overwrite each other's browsing context.
 - **User-owned lists as collections.** Rejected: collections are curated
   catalog constructs, and personal lists have different ownership and
   privacy.

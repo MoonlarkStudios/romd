@@ -13,7 +13,7 @@ public sealed record CollectionChange(int CollectionId, int[] TitleIds, bool Add
 public interface ILibraryDraftEvaluator
 {
     Task<ErrorOr<LibraryEvaluation>> EvaluateAsync(int libraryId, LibraryConfiguration configuration,
-        string view, string? search, int afterId, CancellationToken ct, string? cursor = null, int limit = 48, CollectionChange? change = null);
+        string view, string? search, int afterId, CancellationToken ct, string? cursor = null, int limit = 48, CollectionChange? change = null, bool useSavedChoices = false);
 
     Task<ErrorOr<LibraryPreviewStats>> GetPreviewStatsAsync(GetLibraryPreviewStatsQuery query, Guid? claimedRevision, CancellationToken ct);
     Task<ErrorOr<Page<LibraryPreviewTitle>>> GetPreviewPageAsync(GetLibraryPreviewQuery query, CancellationToken ct);

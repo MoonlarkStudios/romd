@@ -130,6 +130,12 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "MetadataProviders/ProviderIdentityFingerprintRefreshStore.cs", "ProviderIdentityFingerprintRefreshStore", "RemoveOrphansAsync", "ExecuteSqlAsync"),
         // Join parameterized bundled hardware facts before ordering the system keyset and bounded era suggestions.
         Sql(Persistence + "Repositories/ConsumerBrowseRepository.cs", "ConsumerBrowseRepository", "ProjectPlatformSummaries", "SqlQuery"),
+        Sql(Persistence + "Repositories/LibraryDraftEvaluator.Browse.cs", "LibraryDraftEvaluator", "BrowseVersionsAsync", "SqlQuery"),
+        // Use the parameterized Live query with a fixed window order for server-side range and all-match capture.
+        Sql(Persistence + "Repositories/LibraryDraftEvaluator.LiveSelection.cs", "LibraryDraftEvaluator", "CaptureAsync", "CommandText"),
+        // Lock the owner, create the selection and append a bounded array in the caller's order.
+        Sql(Persistence + "Repositories/LibraryDraftEvaluator.LiveSelection.cs", "LibraryDraftEvaluator", "EditStagedAsync", "ExecuteSqlInterpolatedAsync", count: 2),
+        Sql(Persistence + "Repositories/LibraryDraftEvaluator.LiveSelection.cs", "LibraryDraftEvaluator", "LockLiveOwnerAsync", "ExecuteSqlInterpolatedAsync"),
         // Serializes retryable session upserts for one user inside the application-owned transaction.
         Sql(Persistence + "PlayActivityUnitOfWork.cs", "PlayActivityUnitOfWork", "BeginAsync", "ExecuteSqlInterpolatedAsync"),
         // Parameterized account lock serializes Play Later changes inside the caller-owned transaction.
@@ -176,7 +182,22 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireWithinAsync", "SqlQuery"),
         Sql(Persistence + "CatalogTopologyFence.cs", "CatalogTopologyFence", "AcquireWithinAsync", "ExecuteSqlAsync", 2),
         // Parameterized collection row lock serializes item mutations before membership is read.
-        Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "LockForItemMutationStagedAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "LockForAppendStagedAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "InsertMembersAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/TitleRepository.Grouping.cs", "TitleRepository", "ReassignTitleReferencesAsync", "ExecuteSqlInterpolatedAsync"),
+        // Smart refresh observation, row claim, activation and publication safeguards.
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "Read", "SqlQuery"),
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "VersionAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "TryGuardAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "CompleteAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "ClearAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/SmartCollectionState.cs", "SmartCollectionState", "ReadyAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/CollectionRepository.Smart.cs", "CollectionRepository", "StageRefreshAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/CollectionRepository.Smart.cs", "CollectionRepository", "InsertArrivalsAsync", "CommandText"),
+        Sql(Persistence + "Repositories/CollectionRepository.Smart.cs", "CollectionRepository", "RecordFailureAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "CompactOrderAsync", "ExecuteSqlInterpolatedAsync"),
+        // Re-rank only changed positions under the collection lock, without materializing the full list.
+        Sql(Persistence + "Repositories/CollectionRepository.cs", "CollectionRepository", "MoveItemStagedAsync", "ExecuteSqlInterpolatedAsync"),
         // Lock mode depends on which titles need protection against FK inserts.
         Sql(Persistence + "Repositories/TitleRepository.cs", "TitleRepository", "LockMergeSnapshotAsync", "SqlQuery", 2),
         // Merge and lifecycle apply lock links and entries against BIOS unlinks and new DAT game references.
@@ -249,10 +270,15 @@ public sealed class PersistenceBoundaryArchitectureTests
         Sql(Persistence + "Repositories/LibraryMaterializationClaim.cs", "LibraryMaterializationClaim", "GetRevisionAsync", "SqlQuery"),
         // Parameterized claim tuples preserve the member scope. Disc-set deltas run in the caller's publication transaction.
         Sql(Persistence + "Catalog/DiscSetService.ReadFacts.cs", "DiscSetService", "ReadPublicationClaimsAsync", "SqlQuery"),
+        Sql(Persistence + "Repositories/LibraryRepository.Shelves.cs", "LibraryRepository", "PublishShelvesAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.DiscSets.cs", "LibraryRepository", "PublishDiscSetsAsync", "ExecuteSqlInterpolatedAsync", 2),
         // Serialize graph edits with a fixed advisory key and hold a shared lock on the proposed source row.
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockLibraryGraphAsync", "ExecuteSqlRawAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockLibraryGraphAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/BundleRepository.cs", "BundleRepository", "LockAsync", "ExecuteSqlInterpolatedAsync", 2),
+        Sql(Persistence + "Repositories/BundleRepository.cs", "BundleRepository", "InvalidateStagedAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockSelectionAudiencesAsync", "ExecuteSqlInterpolatedAsync"),
+        Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockBundlesAsync", "ExecuteSqlInterpolatedAsync"),
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "LockSelectionSourcesAsync", "ExecuteSqlInterpolatedAsync"),
         // A recursive ancestor query rejects cycles. Compare staged and published keys before replacing the snapshot.
         Sql(Persistence + "Repositories/LibraryRepository.Sources.cs", "LibraryRepository", "WouldCreateCycleAsync", "SqlQuery"),

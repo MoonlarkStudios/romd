@@ -8,6 +8,7 @@ public sealed class VfsConnectionEntity
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
+    public int? LibraryId { get; set; }
     public string Name { get; set; } = "";
     public string Format { get; set; } = "stored";
     public byte[] PasswordVerifier { get; set; } = [];

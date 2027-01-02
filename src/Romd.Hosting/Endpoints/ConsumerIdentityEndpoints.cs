@@ -1,8 +1,10 @@
+using System.ComponentModel.DataAnnotations;
 using Romd.Application.Common.Security;
 using Romd.Application.Common.Cqrs;
 using Romd.Consumer.Application.Auth.Queries.GetCurrentConsumerUser;
 using Romd.Consumer.Application.Libraries.Queries.GetCurrentLibraryContext;
 using Romd.Consumer.Application.Libraries.Queries.GetCurrentLibraryPublication;
+using Romd.Consumer.Application.Libraries.Queries.ListConsumerLibraries;
 using Romd.Contracts.Consumer.Auth;
 using Romd.Contracts.Consumer.Libraries;
 using Romd.Host.Authorization;
@@ -23,14 +25,26 @@ public static class ConsumerIdentityEndpoints
             .Produces<CurrentUser>()
             .Produces(StatusCodes.Status401Unauthorized);
 
-        group.MapGet("me/library", GetCurrentLibrary)
+        group.MapGet("me/libraries", async (
+            IQueryHandler<ListConsumerLibrariesQuery, LibraryDirectory> handler,
+            HttpContext context, string? cursor = null, [Range(1, 100)] int limit = 50, CancellationToken ct = default) =>
+        {
+            context.Response.Headers.CacheControl = "private, no-store";
+            var result = await handler.HandleAsync(new(cursor, limit), ct);
+            return result.IsError ? result.Errors.ToProblem() : Results.Ok(result.Value);
+        }).WithName("ListConsumerLibraries")
+            .WithMetadata(new ThirdPartyConsumerScope(ConsumerGrantScopes.Library))
+            .Produces<LibraryDirectory>().Produces(401).ProducesProblems(400);
+
+        var library = group.MapGroup("").WithConsumerLibrary();
+        library.MapGet("me/library", GetCurrentLibrary)
             .WithName("GetConsumerCurrentLibrary")
             .WithMetadata(new ThirdPartyConsumerScope(ConsumerGrantScopes.Library))
             .Produces<LibraryContext>()
             .Produces(StatusCodes.Status401Unauthorized)
             .ProducesProblems(StatusCodes.Status404NotFound);
 
-        group.MapGet("me/library/publication", async (
+        library.MapGet("me/library/publication", async (
             IQueryHandler<GetCurrentLibraryPublicationQuery, LibraryPublicationVersion> handler, CancellationToken ct) =>
         {
             var result = await handler.HandleAsync(new(), ct);

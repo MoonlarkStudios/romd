@@ -4,9 +4,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { defaultLibraryConfiguration } from '../../pages/Libraries/libraryOptions';
 import { server } from '../../test/msw/server';
-import { useSetLibraryAttachments } from './useLibraryExperience';
-import { invalidateLibraryPreviews } from './useLibraryManagement';
+import { invalidateLibraryPreviews, useUpdateLibrary } from './useLibraryManagement';
 import {
   cachedDraftObservation,
   useLibraryPreviewRails,
@@ -348,20 +348,26 @@ it.each([
       }
       return stats('D2');
     }),
-    http.get('*/api/libraries/:libraryId/attachments', () => HttpResponse.json([])),
-    http.put(
-      '*/api/libraries/:libraryId/attachments',
-      () =>
-        new HttpResponse(null, {
-          status: 204,
-        }),
+    http.get('*/api/libraries/:libraryId/setup', () =>
+      HttpResponse.json({
+        revision: 'D1',
+        configuration: {
+          shelves: [],
+        },
+      }),
+    ),
+    http.put('*/api/libraries/:libraryId/setup', () =>
+      HttpResponse.json({
+        id: 'essentials',
+        revision: 'D2',
+      }),
     ),
   );
   const { cache, wrapper } = harness();
   const { result } = renderHook(
     () => ({
       info: useLibraryPreviewStats('essentials'),
-      save: useSetLibraryAttachments('essentials'),
+      save: useUpdateLibrary(),
     }),
     {
       wrapper,
@@ -375,7 +381,21 @@ it.each([
   } else {
     act(() =>
       result.current.save.mutate({
-        append: 'B',
+        libraryId: 'essentials',
+        revision: 'D1',
+        request: {
+          name: 'Essentials',
+          isDefault: false,
+          configuration: {
+            ...defaultLibraryConfiguration,
+            shelves: [
+              {
+                collectionId: 'B',
+                isFeatured: false,
+              },
+            ],
+          },
+        },
       }),
     );
   }

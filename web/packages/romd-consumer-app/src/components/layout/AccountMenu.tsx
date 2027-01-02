@@ -4,7 +4,9 @@ import type { CurrentUser } from '@romd/consumer-api-client';
 import { ProfilePortrait } from '@romd/consumer-ui';
 import { romdLayout } from '@romd/foundation';
 import {
+  IconBooks,
   IconChevronDown,
+  IconChevronRight,
   IconDatabase,
   IconDeviceGamepad2,
   IconHistory,
@@ -13,14 +15,16 @@ import {
   IconPencil,
   IconShieldLock,
 } from '@tabler/icons-react';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { useLibrarySelection } from '../../contexts/LibrarySession';
 import { formatBytes } from '../../utils/format';
 import { ProfileAccountAvatar, ProfileSpotlight } from '../profile/ProfileSpotlight';
 import { appearanceColor } from '../profile/profileAppearance';
 import { useProfileAppearance } from '../profile/useProfileAppearance';
 import classes from './AccountMenu.module.css';
 import { GameCacheDialog, useGameCacheUsage } from './GameCacheDialog';
+import { LibrarySwitcher } from './LibrarySwitcher';
 
 function CacheSize() {
   const { data } = useGameCacheUsage();
@@ -42,6 +46,14 @@ export function AccountMenu({
   user: CurrentUser | null;
   onSignOut: () => void;
 }) {
+  const libraries = useLibrarySelection();
+  const [choosingLibrary, setChoosingLibrary] = useState(false);
+  const libraryRow = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!choosingLibrary) libraryRow.current?.focus();
+  }, [
+    choosingLibrary,
+  ]);
   const [opened, setOpened] = useState(false);
   // Start fresh even if the last close animation hasn't finished yet.
   const [editSession, setEditSession] = useState(0);
@@ -69,6 +81,11 @@ export function AccountMenu({
     <>
       <Menu
         position="bottom-end"
+        onOpen={() => {
+          setChoosingLibrary(false);
+          libraries?.refresh();
+        }}
+        closeOnEscape={!choosingLibrary}
         width="22rem"
         floatingStrategy="fixed"
         withOverlay
@@ -113,104 +130,145 @@ export function AccountMenu({
             />
           </UnstyledButton>
         </Menu.Target>
-        <Menu.Dropdown aria-label="Account settings">
-          {user && (
+        <Menu.Dropdown
+          data-library-chooser={choosingLibrary || undefined}
+          aria-label={choosingLibrary ? 'Switch library' : 'Account settings'}
+          onKeyDownCapture={(event) => {
+            if (choosingLibrary && (event.key === 'Escape' || event.key === 'ArrowLeft')) {
+              event.preventDefault();
+              event.stopPropagation();
+              setChoosingLibrary(false);
+            }
+          }}
+        >
+          {choosingLibrary ? (
+            <LibrarySwitcher onBack={() => setChoosingLibrary(false)} />
+          ) : (
             <>
-              <Menu.Item
-                className={classes.card}
-                aria-label={`Edit player card for ${playerName}`}
-                data-controller-default
-                onClick={openSpotlight}
-              >
-                {look && (
-                  <ProfilePortrait
-                    avatar={look.avatar}
-                    backdrop={look.backdrop}
-                    color={appearanceColor(look)}
-                  />
-                )}
-                <span className={classes.info}>
-                  <span
-                    className={
-                      playerName.length > 10 ? 'romd-section-heading' : 'romd-page-heading'
-                    }
-                    title={playerName}
+              {user && (
+                <>
+                  <Menu.Item
+                    className={classes.card}
+                    aria-label={`Edit player card for ${playerName}`}
+                    data-controller-default
+                    onClick={openSpotlight}
                   >
-                    {playerName}
-                  </span>
-                  <span className={classes.edit}>
-                    <IconPencil
-                      size={16}
-                      aria-hidden
-                    />
-                    Edit player card
-                  </span>
-                </span>
-              </Menu.Item>
+                    {look && (
+                      <ProfilePortrait
+                        avatar={look.avatar}
+                        backdrop={look.backdrop}
+                        color={appearanceColor(look)}
+                      />
+                    )}
+                    <span className={classes.info}>
+                      <span
+                        className={
+                          playerName.length > 10 ? 'romd-section-heading' : 'romd-page-heading'
+                        }
+                        title={playerName}
+                      >
+                        {playerName}
+                      </span>
+                      <span className={classes.edit}>
+                        <IconPencil
+                          size={16}
+                          aria-hidden
+                        />
+                        Edit player card
+                      </span>
+                    </span>
+                  </Menu.Item>
+                  {libraries && libraries.choices.length > 1 && (
+                    <Menu.Item
+                      ref={libraryRow}
+                      className={classes.library}
+                      aria-label={`Switch library, current library ${libraries.current.name}`}
+                      leftSection={<IconBooks size={20} />}
+                      rightSection={<IconChevronRight size={16} />}
+                      closeMenuOnClick={false}
+                      onClick={() => setChoosingLibrary(true)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'ArrowRight') {
+                          event.preventDefault();
+                          setChoosingLibrary(true);
+                        }
+                      }}
+                    >
+                      Library
+                      <span
+                        className={classes.libraryName}
+                        title={libraries.current.name}
+                      >
+                        {libraries.current.name}
+                      </span>
+                    </Menu.Item>
+                  )}
+                  <Menu.Item
+                    leftSection={<IconHistory size={20} />}
+                    component={Link}
+                    to="/activity"
+                  >
+                    Play history
+                  </Menu.Item>
+                  <Menu.Label>This browser</Menu.Label>
+                  <Menu.Item
+                    leftSection={<IconDeviceGamepad2 size={20} />}
+                    component={Link}
+                    to="/player-controls"
+                  >
+                    Player controls
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconDatabase size={20} />}
+                    rightSection={<CacheSize />}
+                    onClick={() => setCacheOpened(true)}
+                  >
+                    Game cache
+                  </Menu.Item>
+                  <Menu.Label>Account</Menu.Label>
+                  <Menu.Item
+                    leftSection={<IconShieldLock size={20} />}
+                    component={Link}
+                    to="/account"
+                  >
+                    Password &amp; sessions
+                  </Menu.Item>
+                </>
+              )}
               <Menu.Item
-                leftSection={<IconHistory size={20} />}
+                leftSection={<IconLink size={20} />}
                 component={Link}
-                to="/activity"
+                to="/connections"
               >
-                Play history
+                Connections
               </Menu.Item>
-              <Menu.Label>This browser</Menu.Label>
+              {!user && (
+                <>
+                  <Menu.Item
+                    leftSection={<IconHistory size={20} />}
+                    component={Link}
+                    to="/activity"
+                  >
+                    Play history
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconShieldLock size={20} />}
+                    component={Link}
+                    to="/sessions"
+                  >
+                    Sign-in sessions
+                  </Menu.Item>
+                </>
+              )}
+              <Menu.Divider />
               <Menu.Item
-                leftSection={<IconDeviceGamepad2 size={20} />}
-                component={Link}
-                to="/player-controls"
+                leftSection={<IconLogout size={20} />}
+                onClick={onSignOut}
               >
-                Player controls
-              </Menu.Item>
-              <Menu.Item
-                leftSection={<IconDatabase size={20} />}
-                rightSection={<CacheSize />}
-                onClick={() => setCacheOpened(true)}
-              >
-                Game cache
-              </Menu.Item>
-              <Menu.Label>Account</Menu.Label>
-              <Menu.Item
-                leftSection={<IconShieldLock size={20} />}
-                component={Link}
-                to="/account"
-              >
-                Password &amp; sessions
+                Sign out
               </Menu.Item>
             </>
           )}
-          <Menu.Item
-            leftSection={<IconLink size={20} />}
-            component={Link}
-            to="/connections"
-          >
-            Connections
-          </Menu.Item>
-          {!user && (
-            <>
-              <Menu.Item
-                leftSection={<IconHistory size={20} />}
-                component={Link}
-                to="/activity"
-              >
-                Play history
-              </Menu.Item>
-              <Menu.Item
-                leftSection={<IconShieldLock size={20} />}
-                component={Link}
-                to="/sessions"
-              >
-                Sign-in sessions
-              </Menu.Item>
-            </>
-          )}
-          <Menu.Divider />
-          <Menu.Item
-            leftSection={<IconLogout size={20} />}
-            onClick={onSignOut}
-          >
-            Sign out
-          </Menu.Item>
         </Menu.Dropdown>
       </Menu>
       {user && cacheOpened && (

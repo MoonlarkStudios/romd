@@ -1,10 +1,15 @@
 import { Alert, Button, Select, Stack, Text, Title } from '@mantine/core';
+import { useDebouncedValue } from '@mantine/hooks';
 import type { Library } from '@romd/admin-api-client';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AudiencePreview } from '../../components/AudiencePreview/AudiencePreview';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
-import type { CollectionDetailView as CollectionDetail } from '../../hooks/api/useCollectionManagement';
+import {
+  type CollectionDetailView as CollectionDetail,
+  useCollectionMember,
+  useMemberPage,
+} from '../../hooks/api/useCollectionManagement';
 import { useLibrary, useLibraryTitleVisibility } from '../../hooks/api/useLibraryManagement';
 import { GameVisibility, previewGameFacts } from '../Libraries/GameVisibility';
 import { needsLibraryRefresh } from '../Libraries/libraryRefresh';
@@ -17,10 +22,11 @@ export function CollectionPreview({ collection }: { collection: CollectionDetail
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
   const selected = params.get('library');
+  const shelves = placements.data?.filter((p) => p.hasShelf || p.publishedShelf) ?? [];
   const audience = selected
-    ? placements.data?.find((p) => p.libraryId === selected)
-    : placements.data?.length === 1
-      ? placements.data[0]
+    ? shelves.find((p) => p.libraryId === selected)
+    : shelves.length === 1
+      ? shelves[0]
       : undefined;
   const library = useLibrary(audience?.libraryId ?? null);
   if (placements.isError)
@@ -37,10 +43,10 @@ export function CollectionPreview({ collection }: { collection: CollectionDetail
       </Alert>
     );
   if (placements.isPending) return <Text role="status">Loading attached audiences…</Text>;
-  if (!placements.data.length)
+  if (!shelves.length)
     return (
       <div className={classes.panel}>
-        <Text c="dimmed">Attach this collection to a library to preview it.</Text>
+        <Text c="dimmed">Add this collection to Shelves in a library to preview it here.</Text>
         <Button
           component={Link}
           to={`?${collectionTab(params, 'audiences')}`}
@@ -49,7 +55,7 @@ export function CollectionPreview({ collection }: { collection: CollectionDetail
           mt="md"
           {...workspaceActionProps}
         >
-          Go to Audiences
+          Go to Used in
         </Button>
       </div>
     );
@@ -73,7 +79,7 @@ export function CollectionPreview({ collection }: { collection: CollectionDetail
           });
         }}
         allowDeselect={false}
-        data={placements.data.map((p) => ({
+        data={shelves.map((p) => ({
           value: p.libraryId,
           label: p.name,
         }))}
@@ -109,6 +115,7 @@ export function CollectionPreview({ collection }: { collection: CollectionDetail
           key={audience.libraryId}
           collection={collection}
           library={library.data}
+          liveOnly={!!audience.publishedShelf && !audience.hasShelf}
         />
       )}
     </Stack>
@@ -118,15 +125,36 @@ export function CollectionPreview({ collection }: { collection: CollectionDetail
 function AudienceGames({
   collection,
   library,
+  liveOnly,
 }: {
   collection: CollectionDetail;
   library: Library;
+  liveOnly: boolean;
 }) {
   const [params, setParams] = useSearchParams();
   const { pathname, state } = useLocation();
   const navigate = useNavigate();
   const inspect = params.get('inspect');
-  const chosen = collection.items.find((t) => t.titleId === inspect);
+  const [find, setFind] = useState('');
+  const [term] = useDebouncedValue(find.trim(), 250);
+  const search = useMemberPage(collection.id, collection.nextCursor ? term : '');
+  const options = search.data?.items ?? collection.items;
+  const listed =
+    options.find((t) => t.titleId === inspect) ??
+    collection.items.find((t) => t.titleId === inspect);
+  const single = useCollectionMember(
+    collection.id,
+    !listed && collection.nextCursor ? inspect : null,
+  );
+  const chosen = listed ?? single.data;
+  const choices =
+    chosen && !options.some((t) => t.titleId === chosen.titleId)
+      ? [
+          chosen,
+          ...options,
+        ]
+      : options;
+
   const valid = library.configurationState === 'Valid';
   const visibility = useLibraryTitleVisibility(library.id, valid && chosen ? chosen.titleId : null);
   function returnState(gameId?: string) {
@@ -159,7 +187,7 @@ function AudienceGames({
       )}
       <AudiencePreview
         libraryId={library.id}
-        defaultMode={needsLibraryRefresh(library) ? 'Draft' : 'Live'}
+        defaultMode={!liveOnly && needsLibraryRefresh(library) ? 'Draft' : 'Live'}
         collectionId={collection.id}
         onInspect={(title) => {
           const target = new URLSearchParams({
@@ -214,12 +242,16 @@ function AudienceGames({
                   preventScrollReset: true,
                 });
               }}
-              data={collection.items.map((t) => ({
+              onSearchChange={setFind}
+              nothingFoundMessage={search.isFetching ? 'Searching…' : 'No matching games'}
+              data={choices.map((t) => ({
                 value: t.titleId,
                 label: t.titleName,
               }))}
             />
-            {inspect && !chosen && (
+            {search.error && <Text c="red">{search.error.message}</Text>}
+            {single.error && <Text c="red">{single.error.message}</Text>}
+            {inspect && !chosen && !single.isFetching && !single.isError && (
               <Text
                 size="sm"
                 c="dimmed"

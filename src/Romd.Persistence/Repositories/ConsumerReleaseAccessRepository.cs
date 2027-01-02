@@ -41,7 +41,7 @@ public sealed class ConsumerReleaseAccessRepository(RomdDbContext context)
                 release.CatalogReleaseId == releaseId);
         // Read Committed play writes need one snapshot for the assignment and release grant.
         if (assignmentUserId is { } userId)
-            releases = releases.Where(release => context.Users.Any(user => user.Id == userId && user.LibraryId == release.LibraryId));
+            releases = releases.Where(release => context.UsersWithLibrary(libraryId).Any(user => user.Id == userId));
         var rows = await releases
             .Select(release => new
             {

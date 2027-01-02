@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Romd.Domain.Libraries;
 using Romd.Persistence.Entities;
+using Romd.Persistence.MetadataProviders;
 using Romd.Persistence.Repositories;
 
 namespace Romd.Persistence.Queries;
@@ -75,6 +76,17 @@ internal sealed class LibrarySourcePlan
     public IEnumerable<int> CollectionInputs(LibraryConfiguration local) =>
         local.CollectionInputs().Concat(_live.SelectMany(l => l.Configuration.CollectionInputs()));
 
+    // A catalog filter sees the same provisional metadata as the picker. The
+    // audience's genre policy still evaluates only authoritative title facts.
+    public bool UsesCatalogGenre(LibraryConfiguration configuration) =>
+        configuration.CatalogRules.Filters.Any(f => f.Genre is not null) ||
+        _live.Any(l => l.Configuration.CatalogRules.Filters.Any(f => f.Genre is not null));
+
+    public static async Task<Dictionary<int, string?>> ReadRuleGenresAsync(RomdDbContext context,
+        bool needed, int[] ids, CancellationToken ct) => !needed || ids.Length == 0 ? [] :
+        await context.PresentedTitles().Where(t => ids.Contains(t.Id))
+            .Select(t => new { t.Id, t.Genre }).ToDictionaryAsync(t => t.Id, t => t.Genre, ct);
+
     public static async Task<Dictionary<int, int[]>> ReadMembershipsAsync(
         RomdDbContext context, IEnumerable<int> sources, int[] titleIds, CancellationToken ct)
     {
@@ -92,7 +104,7 @@ internal sealed class LibrarySourcePlan
     public static IQueryable<int> ExplicitTitles(RomdDbContext context, LibraryConfiguration config)
     {
         var additions = config.IncludeTitleIds.ToArray();
-        var ids = config.SourceCollectionIds.ToArray();
+        var ids = config.IncludedCollections();
         var individual = context.Titles.Where(t => additions.Contains(t.Id)).Select(t => t.Id);
         var selected = ids.Length == 0 ? individual : individual.Concat(
             context.CollectionItems.Where(item => ids.Contains(item.CollectionId)).Select(item => item.TitleId));
@@ -122,7 +134,7 @@ internal sealed class LibrarySourcePlan
                 bound = ExplicitTitles(context, policy);
                 break;
             }
-            if (platforms is null && policy.AllowedPlatformIds.Count > 0)
+            if (platforms is null && policy.TitleSelectionMode != LibraryTitleSelectionMode.IncludeOnly && policy.AllowedPlatformIds.Count > 0)
                 platforms = policy.AllowedPlatformIds.ToArray();
             requiresTracking |= !policy.IncludeUntrackedTitles;
             exceptions.UnionWith(policy.SourceAdditions());

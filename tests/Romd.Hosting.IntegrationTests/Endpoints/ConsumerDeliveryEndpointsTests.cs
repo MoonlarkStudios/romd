@@ -1311,6 +1311,7 @@ public sealed partial class ConsumerDeliveryEndpointsTests
                 NewCollectionItem(secondCollection.Id, seed.OtherLibraryTitleId, now, userId));
             await context.PublishOriginalRomsAsync();
             await context.SaveChangesAsync();
+            await context.SeedPublishedShelvesAsync(seed.LibraryId, seed.OtherLibraryId);
             await SeedBiosDataAsync(seed);
 
             return (firstCollection.Id, secondCollection.Id);

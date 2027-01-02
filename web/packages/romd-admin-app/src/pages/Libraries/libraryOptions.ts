@@ -4,17 +4,7 @@ import type {
   UnknownMetadataPolicy,
 } from '@romd/admin-api-client';
 
-export type MaxMinimumAgeValue =
-  | '0'
-  | '8'
-  | '10'
-  | '12'
-  | '13'
-  | '15'
-  | '16'
-  | '17'
-  | '18'
-  | 'none';
+export type MaxMinimumAgeValue = `${number}` | 'none';
 export type UnknownMetadataPolicyValue = UnknownMetadataPolicy;
 export type TitleSelectionModeValue = LibraryTitleSelectionMode;
 export type ConfigurationState = 'Valid' | 'Invalid' | 'RequiresMigration';
@@ -37,46 +27,16 @@ export const titleSelectionModeOptions: {
   },
 ];
 
-export const maxMinimumAgeOptions: {
-  value: MaxMinimumAgeValue;
-  label: string;
-}[] = [
-  {
-    value: '0',
-    label: '0+',
-  },
-  {
-    value: '8',
-    label: '8+',
-  },
-  {
-    value: '10',
-    label: '10+',
-  },
-  {
-    value: '12',
-    label: '12+',
-  },
-  {
-    value: '13',
-    label: '13+',
-  },
-  {
-    value: '15',
-    label: '15+',
-  },
-  {
-    value: '16',
-    label: '16+',
-  },
-  {
-    value: '17',
-    label: '17+',
-  },
-  {
-    value: '18',
-    label: '18+',
-  },
+export const maxMinimumAgeOptions = [
+  ...Array.from(
+    {
+      length: 19,
+    },
+    (_, age) => ({
+      value: String(age),
+      label: `${age}+`,
+    }),
+  ),
   {
     value: 'none',
     label: 'No ceiling',
@@ -121,9 +81,13 @@ export const defaultContentRatingPolicy: NonNullable<LibraryConfiguration['conte
 export const defaultLibraryConfiguration: Required<LibraryConfiguration> = {
   titleSelectionMode: 'Rules',
   sourceCollectionIds: [],
+  bundles: [],
   excludedCollectionIds: [],
   requiredCollectionIds: [],
   libraryInputs: [],
+  includeAllTrackedGames: false,
+  includeAllTitles: false,
+  shelves: [],
   includeMatchingGames: false,
   matchingSystemKeys: [],
   matchingGenres: [],

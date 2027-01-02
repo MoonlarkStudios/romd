@@ -1,37 +1,65 @@
-import { Alert, Badge, Button, Group, Modal, Stack, Tabs, Text, Title } from '@mantine/core';
-import { IconArrowLeft } from '@tabler/icons-react';
-import { useEffect, useRef, useState } from 'react';
+import {
+  ActionIcon,
+  Alert,
+  Badge,
+  Button,
+  Group,
+  Menu,
+  Modal,
+  Stack,
+  Tabs,
+  Text,
+  Title,
+} from '@mantine/core';
+import { IconArrowLeft, IconDots, IconPlus, IconTrash } from '@tabler/icons-react';
+import { useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { DraftGuardProvider } from '../../components/Administration/DraftGuard';
 import { CurationHelp } from '../../components/Workspace/CurationHelp';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useCollection, useDeleteCollection } from '../../hooks/api/useCollectionManagement';
-import { useLibraries } from '../../hooks/api/useLibraryManagement';
 import { usePermissions } from '../../hooks/usePermissions';
-import {
-  CollectionAttachmentDialog,
-  CollectionAudiences,
-  useCollectionPlacements,
-} from './CollectionAudiences';
-import { CollectionBuild } from './CollectionBuild';
+import { LibraryPicks } from '../Libraries/LibraryPicks';
+import { SelectionWorkspace } from '../Libraries/SelectionWorkspace';
+import { CollectionAudiences, useCollectionPlacements } from './CollectionAudiences';
 import { CollectionFormModal } from './CollectionFormModal';
-import { affectedDrafts, collectionRole } from './CollectionImpact';
+import { CollectionGames } from './CollectionGames';
 import { CollectionPreview } from './CollectionPreview';
 import classes from './Collections.module.css';
+import { ContributorGamePicker } from './ContributorGamePicker';
+import { collectionBehaviorLabel } from './collectionBehavior';
 import { collectionDirectory, collectionTab, libraryPlacementReturn } from './collectionNavigation';
 
 export function CollectionWorkspace() {
   const { collectionId = '' } = useParams();
+  const [params] = useSearchParams();
+  const { canManageUsers } = usePermissions();
+  if (canManageUsers && params.get('tab') === 'selection')
+    return (
+      <DraftGuardProvider>
+        <SelectionWorkspace
+          key={collectionId}
+          targetId={collectionId}
+          collection
+        />
+      </DraftGuardProvider>
+    );
+  if (canManageUsers && params.get('tab') === 'picks')
+    return (
+      <LibraryPicks
+        key={collectionId}
+        libraryId={collectionId}
+        collection
+      />
+    );
+  return <CollectionEditor key={collectionId} />;
+}
+
+function CollectionEditor() {
+  const { collectionId = '' } = useParams();
   const permissions = usePermissions();
   const collection = useCollection(collectionId);
   const placements = useCollectionPlacements(collectionId, permissions.canManageUsers);
-  const libraries = useLibraries(permissions.canManageUsers);
-  const sources = permissions.canManageUsers
-    ? (libraries.data ?? []).filter((l) => collectionRole(l, collectionId))
-    : [];
-  const affected = permissions.canManageUsers
-    ? affectedDrafts(libraries.data ?? [], collectionId)
-    : [];
-  const indirect = affected.filter((l) => !collectionRole(l, collectionId));
   const remove = useDeleteCollection();
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
@@ -43,27 +71,15 @@ export function CollectionWorkspace() {
       'audiences',
       'preview',
     ].includes(params.get('tab') ?? '')
-      ? (params.get('tab') ?? 'build')
-      : 'build';
+      ? (params.get('tab') ?? 'games')
+      : 'games';
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [attaching, setAttaching] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
-  const previousResetKey = useRef(collectionId);
-  useEffect(() => {
-    if (previousResetKey.current === collectionId) return;
-    previousResetKey.current = collectionId;
-    setEditing(false);
-    setDeleting(false);
-    setAttaching(false);
-    setBusy(false);
-    setNotice(undefined);
-  }, [
-    collectionId,
-  ]);
-  if (collection.isError)
+  if (collection.isError && !collection.data)
     return (
       <div className={classes.page}>
         <Alert color="red">
@@ -94,7 +110,9 @@ export function CollectionWorkspace() {
   const detail = collection.data;
   const canEdit = permissions.canUploadRoms && !detail.isSystem;
   const canDelete = permissions.canManageTitles && !detail.isSystem;
-  const audienceNames = placements.data?.map((p) => p.name).join(', ');
+  const count = detail.itemCount ?? detail.items.length;
+  const names = placements.data?.filter((p) => p.hasShelf || p.direct || p.bundleNames?.length);
+  const audienceNames = names?.map((p) => p.name).join(', ');
   return (
     <div className={classes.page}>
       <Button
@@ -161,25 +179,40 @@ export function CollectionWorkspace() {
                   size="sm"
                   c="dimmed"
                 >
-                  {detail.items.length} {detail.items.length === 1 ? 'title' : 'titles'}
+                  {count.toLocaleString()} {count === 1 ? 'game' : 'games'}
                 </Text>
-                {detail.isSystem && <Badge color="gray">System managed</Badge>}
+                {detail.isSystem ? (
+                  <Badge color="gray">System managed</Badge>
+                ) : (
+                  <Badge
+                    variant="light"
+                    color="teal"
+                  >
+                    {collectionBehaviorLabel(detail.behavior)}
+                  </Badge>
+                )}
               </Group>
             </div>
           </Group>
           <Group>
-            {permissions.canManageUsers && !busy && (
+            {canEdit && permissions.canManageUsers && !busy && (
               <Button
+                leftSection={<IconPlus size={16} />}
                 component={Link}
-                to="/libraries"
-                state={{
-                  buildFromCollections: [
-                    collectionId,
-                  ],
-                }}
+                state={state}
+                to={`?${collectionTab(params, 'picks')}`}
                 {...workspaceActionProps}
               >
-                Build library
+                Add games
+              </Button>
+            )}
+            {canEdit && !permissions.canManageUsers && (
+              <Button
+                {...workspaceActionProps}
+                leftSection={<IconPlus size={16} />}
+                onClick={() => setPicking(true)}
+              >
+                Add games
               </Button>
             )}
             {canEdit && (
@@ -195,146 +228,77 @@ export function CollectionWorkspace() {
                 Edit details & artwork
               </Button>
             )}
-            {canDelete && !sources.length && (
-              <Button
-                variant="subtle"
-                color="red"
-                disabled={busy}
-                onClick={() => {
-                  remove.reset();
-                  setDeleting(true);
-                }}
-              >
-                Delete collection
-              </Button>
+            {canDelete && !names?.some((p) => p.direct || p.bundleNames?.length) && (
+              <Menu position="bottom-end">
+                <Menu.Target>
+                  <ActionIcon
+                    size="lg"
+                    variant="subtle"
+                    color="gray"
+                    disabled={busy}
+                    aria-label="More collection actions"
+                  >
+                    <IconDots size={18} />
+                  </ActionIcon>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item
+                    leftSection={<IconTrash size={16} />}
+                    color="red"
+                    onClick={() => {
+                      remove.reset();
+                      setDeleting(true);
+                    }}
+                  >
+                    Delete collection
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
             )}
           </Group>
         </Group>
       </div>
-      {permissions.canManageUsers && (
-        <Group
-          className={classes.shared}
-          gap="sm"
-        >
-          <Text
-            size="sm"
-            c="dimmed"
-          >
-            Shown as a shelf in
-          </Text>
-          {placements.isError ? (
-            <Button
-              variant="subtle"
-              size="compact-xs"
-              onClick={() => placements.refetch()}
-            >
-              Retry library associations
-            </Button>
-          ) : placements.isPending ? (
-            <Text size="sm">Loading libraries...</Text>
-          ) : placements.data?.length ? (
-            placements.data.map((p) => (
-              <Text
-                component={Link}
-                key={p.libraryId}
-                to={`/libraries/${p.libraryId}?tab=collections`}
-                size="sm"
-                className={classes.relationshipLink}
-              >
-                {p.name}
-              </Text>
-            ))
-          ) : (
-            <Text
-              component={Link}
-              to={`?${collectionTab(params, 'audiences')}`}
-              state={state}
-              size="sm"
-              className={classes.relationshipLink}
-            >
-              {sources.length || !libraries.isSuccess
-                ? 'Add to a library as a shelf'
-                : 'Not used in a library'}
-            </Text>
-          )}
-        </Group>
-      )}
-      {permissions.canManageUsers && (
-        <Stack
-          gap={4}
-          mt="xs"
-        >
-          {libraries.isError && (
-            <Button
-              variant="subtle"
-              size="compact-sm"
-              onClick={() => libraries.refetch()}
-            >
-              Retry game sources
-            </Button>
-          )}
-          {sources.length > 0 && (
-            <>
-              <Group gap="sm">
-                <Text
-                  size="sm"
-                  c="dimmed"
-                >
-                  {sources.every((l) => collectionRole(l, collectionId) === 'Includes')
-                    ? 'Supplies games to'
-                    : 'Used in game selection by'}
-                </Text>
-                {sources.map((library) => (
-                  <Text
-                    component={Link}
-                    key={library.id}
-                    to={`/libraries/${library.id}?tab=games`}
-                    size="sm"
-                    className={classes.relationshipLink}
-                  >
-                    {library.name}
-                    {collectionRole(library, collectionId) !== 'Includes'
-                      ? ` · ${collectionRole(library, collectionId)}`
-                      : ''}
-                  </Text>
-                ))}
-              </Group>
-              {indirect.length > 0 && (
-                <Group gap="xs">
-                  <Text size="sm">Also affected through Live rules</Text>
-                  {indirect.map((l) => (
-                    <Text
-                      component={Link}
-                      key={l.id}
-                      to={`/libraries/${l.id}?tab=games`}
-                      size="sm"
-                      className={classes.relationshipLink}
-                    >
-                      {l.name}
-                    </Text>
-                  ))}
-                </Group>
-              )}
-              <Text
-                size="sm"
-                c="dimmed"
-              >
-                Adding or removing games changes these drafts. Review and publish each library to
-                update access.
-                {canDelete && ' Remove this source from each library before deleting it.'}
-              </Text>
-            </>
-          )}
-        </Stack>
-      )}
-      {!permissions.canManageUsers && canEdit && (
+      {canEdit && tab === 'games' && (
         <Text
           size="sm"
           c="dimmed"
         >
-          Other libraries may use this collection. Edits update shared shelves immediately and can
-          change the next publication.
+          {audienceNames ? (
+            <>
+              Changes stay in the drafts for{' '}
+              <Text
+                component={Link}
+                state={state}
+                to={`?${collectionTab(params, 'audiences')}`}
+                size="sm"
+                className={classes.relationshipLink}
+              >
+                {(names?.length ?? 0) > 3 ? `${names?.length} libraries` : audienceNames}
+              </Text>{' '}
+              until each library publishes.
+            </>
+          ) : !permissions.canManageUsers ? (
+            'Each library publishes changes separately.'
+          ) : placements.isError ? (
+            <Button
+              variant="subtle"
+              onClick={() => placements.refetch()}
+            >
+              Retry library associations
+            </Button>
+          ) : null}
         </Text>
+      )}
+      {collection.isRefetchError && (
+        <Alert color="red">
+          Could not refresh these games. You’re seeing the last loaded page.{' '}
+          <Button
+            variant="subtle"
+            onClick={() => collection.refetch()}
+          >
+            Retry
+          </Button>
+        </Alert>
       )}
       {notice && (
         <Text
@@ -364,18 +328,26 @@ export function CollectionWorkspace() {
       >
         <Tabs.List>
           <Tabs.Tab
-            value="build"
+            value="games"
             disabled={busy}
           >
-            Build
+            Games
           </Tabs.Tab>
           {permissions.canManageUsers && (
             <>
+              {!detail.isSystem && (
+                <Tabs.Tab
+                  value="selection"
+                  disabled={busy}
+                >
+                  Rules
+                </Tabs.Tab>
+              )}
               <Tabs.Tab
                 value="audiences"
                 disabled={busy}
               >
-                Audiences
+                Used in
               </Tabs.Tab>
               <Tabs.Tab
                 value="preview"
@@ -387,44 +359,37 @@ export function CollectionWorkspace() {
           )}
         </Tabs.List>
       </Tabs>
-      {tab === 'build' && (
-        <CollectionBuild
-          key={collectionId}
+      {tab === 'games' && (
+        <CollectionGames
           collection={detail}
-          affected={affected}
-          audienceNames={audienceNames}
-          impactUnavailable={permissions.canManageUsers && !libraries.isSuccess}
+          refreshing={collection.fetchStatus !== 'idle'}
+          stale={collection.isRefetchError}
           canEdit={canEdit}
-          onBusyChange={setBusy}
-          onAttach={
-            permissions.canManageUsers
-              ? () => {
-                  setNotice(undefined);
-                  setAttaching(true);
-                }
-              : undefined
-          }
+          canReview={permissions.canManageUsers && !detail.isSystem}
         />
       )}
-      {tab === 'audiences' && (
-        <div className={classes.panel}>
-          <CollectionAudiences collectionId={collectionId} />
-        </div>
-      )}
+      {tab === 'audiences' && <CollectionAudiences collectionId={collectionId} />}
       {tab === 'preview' && (
         <CollectionPreview
           key={collectionId}
           collection={detail}
         />
       )}
-      {permissions.canManageUsers && (
-        <CollectionAttachmentDialog
-          key={`attach-${collectionId}`}
-          collectionId={collectionId}
-          opened={attaching}
-          onAttached={setNotice}
-          onClose={() => setAttaching(false)}
-        />
+      {canEdit && !permissions.canManageUsers && picking && (
+        <Modal
+          centered
+          opened
+          onClose={() => {
+            if (!busy) setPicking(false);
+          }}
+          title={`Add games to ${detail.name}`}
+          size="lg"
+        >
+          <ContributorGamePicker
+            collection={detail}
+            onBusyChange={setBusy}
+          />
+        </Modal>
       )}
       <CollectionFormModal
         opened={editing}
@@ -444,15 +409,15 @@ export function CollectionWorkspace() {
       >
         <Stack>
           <Text>
-            This removes the collection from every attached library. Games and their files are
-            retained.
+            This removes the collection from library drafts. Published shelves stay visible until
+            each library publishes. Games and files are retained.
           </Text>
           {audienceNames && (
             <Text
               size="sm"
               c="dimmed"
             >
-              Affected audiences: {audienceNames}
+              Affected drafts include {audienceNames}.
             </Text>
           )}
           {remove.isError && <Alert color="red">{remove.error.message}</Alert>}

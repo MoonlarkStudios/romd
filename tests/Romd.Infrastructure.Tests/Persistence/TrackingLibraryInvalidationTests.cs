@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Romd.Domain.Catalog.Ratings;
 using Romd.Domain.Libraries;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
@@ -16,6 +17,39 @@ namespace Romd.Infrastructure.Tests.Persistence;
 public sealed class TrackingLibraryInvalidationTests : IDisposable
 {
     private readonly PostgreSqlTestDatabase database = PostgreSqlTestDatabase.Create();
+
+    [Fact]
+    public async Task TrackBatch_OffSystemAllowanceAndAllTitles_RotateReviewRevisions()
+    {
+        await using var db = database.CreateContext();
+        await SeedAsync(db);
+        var all = new LibraryConfiguration { TitleSelectionMode = LibraryTitleSelectionMode.Builder, IncludeAllTitles = true };
+        var restricted = all with { AllowedPlatformIds = [2] };
+        foreach (var config in new[] { all, restricted, restricted with { IncludeTitleIds = [1] } })
+        {
+            var id = config == all ? 6 : config == restricted ? 7 : 8;
+            db.Libraries.Add(new LibraryEntity
+            {
+                Id = id,
+                Name = $"Builder {id}",
+                ConfigurationJson = JsonSerializer.Serialize(config),
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+        }
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var before = await db.Libraries.Where(l => l.Id >= 6).ToDictionaryAsync(l => l.Id, l => l.MaterializationRevision);
+        await new TrackedTitleRepository(db, TimeProvider.System).TrackAsync(1);
+        var after = await db.Libraries.Where(l => l.Id >= 6).ToDictionaryAsync(l => l.Id, l => l.MaterializationRevision);
+        after[6].ShouldNotBe(before[6]);
+        after[7].ShouldBe(before[7]);
+        after[8].ShouldNotBe(before[8]);
+        await new LibraryRepository(db).MarkUpdatesAvailableByPlatformAsync(1);
+        var updated = await db.Libraries.Where(l => l.Id >= 6).ToDictionaryAsync(l => l.Id, l => l.MaterializationRevision);
+        updated[6].ShouldNotBe(after[6]);
+        updated[7].ShouldBe(after[7]);
+        updated[8].ShouldNotBe(after[8]);
+    }
 
     [Fact]
     public async Task TrackBatch_ScopeAndNoOps_MarksUpdatesWithoutRevokingAccessOrScheduling()
@@ -276,6 +310,75 @@ public sealed class TrackingLibraryInvalidationTests : IDisposable
     private static Task<bool> IsClaimBusyAsync(RomdDbContext db, int libraryId) =>
         db.Database.SqlQuery<bool>(
             $"""SELECT "Busy" AS "Value" FROM romd.claim_library_materialization_revision({libraryId})""").SingleAsync();
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClaimMaterializationRevision_FirstOffSystemAllowance_WaitsForOpenPlatformWriter(bool revoke)
+    {
+        await using var writer = database.CreateContext();
+        await using var curator = database.CreateContext();
+        await SeedAsync(writer);
+        await writer.Libraries.Where(l => l.Id != 1).ExecuteDeleteAsync();
+        var family = new LibraryConfiguration
+        {
+            TitleSelectionMode = LibraryTitleSelectionMode.Builder,
+            AllowedPlatformIds = [1],
+            ContentRatingPolicy = new() { MaxMinimumAge = 7 }
+        };
+        var policy = JsonSerializer.Serialize(family);
+        await writer.Libraries.ExecuteUpdateAsync(set => set.SetProperty(l => l.ConfigurationJson, policy));
+        writer.TitleContentRatings.Add(new TitleContentRatingEntity
+        {
+            TitleId = 3,
+            Board = (int)RatingBoard.Pegi,
+            Code = "PEGI 12",
+            MinimumAge = 12,
+            Designation = (int)RatingDesignation.Rated,
+            SourceId = "user",
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+        await writer.SaveChangesAsync();
+
+        var changes = new LibraryRepository(writer);
+        var reviews = new LibraryRepository(curator);
+        await using var pending = await writer.Database.BeginTransactionAsync();
+        // The writer checks platform 2 before changing its title. No library uses it yet.
+        if (revoke)
+            await changes.FlagForRematerializationByPlatformAsync(2);
+        else
+            await changes.MarkUpdatesAvailableByPlatformAsync(2);
+        (await IsClaimBusyAsync(curator, 1)).ShouldBeFalse();
+
+        var library = (await reviews.GetByIdAsync(1)).ShouldNotBeNull();
+        library.UpdateConfiguration(library.Name, family with { IncludeTitleIds = [3] }, DateTimeOffset.UtcNow);
+        await reviews.UpdateStagedAsync(library);
+        await curator.SaveChangesAsync();
+        var expanded = (await reviews.GetByIdAsync(1)).ShouldNotBeNull();
+        var before = await LibraryExceptionPublication.ReviewAsync(curator, expanded, default);
+        before.Exceptions.Single().MinimumAge.ShouldBe(12);
+        (await IsClaimBusyAsync(curator, 1)).ShouldBeTrue();
+        // A caller may know the draft revision without having claimed it via the review endpoint.
+        await using (var direct = await curator.Database.BeginTransactionAsync())
+        {
+            (await reviews.FlagReviewedPublicationAsync(1, expanded.MaterializationRevision, default)).ShouldBeFalse();
+            await direct.RollbackAsync();
+        }
+
+        if (revoke)
+            await writer.TitleContentRatings.Where(r => r.TitleId == 3).ExecuteUpdateAsync(set =>
+                set.SetProperty(r => r.MinimumAge, 18).SetProperty(r => r.Code, "PEGI 18"));
+        await pending.CommitAsync();
+        var revision = (await reviews.ClaimMaterializationRevisionAsync(1, default)).Value;
+        revision.ShouldBe(expanded.MaterializationRevision);
+        var after = await LibraryExceptionPublication.ReviewAsync(curator, expanded, default);
+        after.Exceptions.Single().MinimumAge.ShouldBe(revoke ? 18 : 12);
+        if (revoke)
+            after.ExceptionReviewId.ShouldNotBe(before.ExceptionReviewId);
+        await using var confirmed = await curator.Database.BeginTransactionAsync();
+        (await reviews.FlagReviewedPublicationAsync(1, revision, default)).ShouldBeTrue();
+        await confirmed.CommitAsync();
+    }
 
     [Fact]
     public async Task Track_InCallerTransaction_RollbackRestoresMembershipFlagsAndJobs()

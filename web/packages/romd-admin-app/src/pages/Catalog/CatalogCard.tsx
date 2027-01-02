@@ -4,7 +4,12 @@ import { ArtworkFrame } from '../../components/ArtworkFrame';
 import { titleSectionPath } from '../../components/Title/titleSections';
 import classes from './Catalog.module.css';
 import { CatalogEnrichmentStatus } from './CatalogEnrichmentStatus';
-import { CatalogAvailability, CatalogPreviewButton, type CatalogRowProps } from './CatalogRow';
+import {
+  CatalogAvailability,
+  CatalogPreviewButton,
+  type CatalogRowProps,
+  GameShelves,
+} from './CatalogRow';
 import { CatalogTrackingAction } from './CatalogTrackingAction';
 
 export const CatalogCard = memo(function CatalogCard({
@@ -13,9 +18,10 @@ export const CatalogCard = memo(function CatalogCard({
   selected = false,
   selectionDisabled = false,
   onToggleSelected,
+  onAddTo,
   showPreview = false,
   previewed = false,
-  systemName = title.systemKey,
+  systemName = 'systemKey' in title ? title.systemKey : title.platformName,
 }: CatalogRowProps) {
   const poster = title.artwork?.find((item) => item.role === 'Poster');
   return (
@@ -62,21 +68,46 @@ export const CatalogCard = memo(function CatalogCard({
         align="start"
       >
         <CatalogAvailability title={title} />
-        <CatalogEnrichmentStatus title={title} />
+        {'platformName' in title ? (
+          <GameShelves title={title} />
+        ) : (
+          <CatalogEnrichmentStatus title={title} />
+        )}
       </Group>
       {selectable && (
         <Group
           justify="space-between"
           mt="xs"
-          className={classes.cardActions}
+          className={'systemKey' in title ? classes.cardActions : classes.coverPick}
         >
           <Checkbox
             disabled={selectionDisabled}
             checked={selected}
-            onChange={() => onToggleSelected?.(title.id)}
+            onChange={(e) => {
+              if ('systemKey' in title) onToggleSelected?.(title.id);
+              else
+                onToggleSelected?.(
+                  title.id,
+                  e.nativeEvent instanceof MouseEvent && e.nativeEvent.shiftKey,
+                );
+            }}
             aria-label={`Select ${title.name}`}
           />
-          <CatalogTrackingAction title={title} />
+          {'systemKey' in title && (
+            <CatalogTrackingAction
+              title={title}
+              onAddTo={
+                onAddTo
+                  ? (trigger) =>
+                      onAddTo({
+                        trigger,
+                        ...title,
+                        systemLabel: systemName,
+                      })
+                  : undefined
+              }
+            />
+          )}
         </Group>
       )}
       {showPreview && (

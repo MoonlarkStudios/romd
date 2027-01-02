@@ -94,7 +94,7 @@ export function AppLayout() {
           >
             Skip to content
           </button>
-          <AppShell.Header>
+          <AppShell.Header data-order-toolbar="">
             <Header
               opened={opened}
               toggle={toggle}

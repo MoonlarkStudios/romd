@@ -12,4 +12,11 @@ public sealed record LibraryTitleVisibility(
     string? Reason,
     string? RatingBoard,
     string? RatingCategory,
-    int? RatingAge);
+    int? RatingAge)
+{
+    public LibraryExceptionReview? Exception { get; init; }
+}
+
+/// <summary>The limits crossed by an individual allowance, separate from release availability.</summary>
+public sealed record LibraryExceptionReview(string Id, string Name, int? MinimumAge, int? MaximumAge,
+    IReadOnlyList<string> Reasons);

@@ -24,6 +24,28 @@ namespace Romd.Infrastructure.Tests.Libraries;
 
 public sealed partial class LibraryMaterializationServiceTests
 {
+    [Fact]
+    public async Task MaterializeAsync_AllowanceNeedsConfirmation_DirectRefreshCannotPublish()
+    {
+        var repository = Substitute.For<ILibraryRepository>();
+        var provider = Substitute.For<IMaterializationDataProvider>();
+        var library = NewLibrary(7, "Family", needsMaterialization: true);
+        library.UpdateConfiguration(library.Name, new LibraryConfiguration
+        {
+            TitleSelectionMode = LibraryTitleSelectionMode.Builder,
+            IncludeTitleIds = [68]
+        }, DateTimeOffset.UtcNow);
+        repository.ClaimMaterializationRevisionAsync(7, Arg.Any<CancellationToken>())
+            .Returns((ErrorOr.ErrorOr<Guid>)library.MaterializationRevision);
+        repository.GetByIdAsync(7, Arg.Any<CancellationToken>()).Returns(library);
+        repository.GetExceptionReviewIdAsync(library, Arg.Any<CancellationToken>()).Returns("pending");
+        var service = new LibraryMaterializationService(repository, provider, CleanCatalogProjection(),
+            Substitute.For<IAdminEventOutbox>(), Substitute.For<IUnitOfWork>(), Substitute.For<ILogger<LibraryMaterializationService>>());
+
+        (await service.MaterializeAsync(7)).ShouldBe(MaterializationResult.Deferred());
+        await provider.DidNotReceiveWithAnyArgs().GetCandidatesAsync(default!, default);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

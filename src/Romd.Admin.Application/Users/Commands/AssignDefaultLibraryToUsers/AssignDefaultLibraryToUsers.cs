@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Libraries;
 using Romd.Application.Common.Cqrs;
+using Romd.Application.Common.Concurrency;
 
 namespace Romd.Admin.Application.Users.Commands.AssignDefaultLibraryToUsers;
 
@@ -48,7 +49,8 @@ public sealed class AssignDefaultLibraryToUsersCommandHandler(
                         return UserErrors.NotFound();
                     if (user.LibraryId is not null || user.IsSuspended)
                         continue;
-                    var assigned = await users.AssignLibraryAsync(userId, defaultLibrary.Id, timeProvider.GetUtcNow(), token);
+                    var assigned = await users.AssignLibraryAsync(userId, defaultLibrary.Id, timeProvider.GetUtcNow(), token,
+                        user.AssignmentRevision is { } revision ? RevisionPrecondition.For(revision) : null);
                     if (assigned.IsError)
                         return assigned.Errors;
                     updatedCount++;

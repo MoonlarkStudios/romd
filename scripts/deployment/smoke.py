@@ -335,14 +335,38 @@ def main():
             library_id = json.loads(body)['id']
             assert request(admin, f'/api/libraries/{library_id}/materialize', token=admin_token,
                            method='POST')[0] == 202, 'VFS publication did not queue'
-            # Changing our own library revokes existing sessions, including admin_token.
-            # Finish admin operations before assigning access, then sign in again as a consumer.
-            status, _, account = request(admin, f'/api/users/{user_id}', token=admin_token)
+            # Publication changes the membership revision. Wait before reviewing either edit.
+            deadline = time.monotonic() + 90
+            while True:
+                status, _, body = request(admin, f'/api/libraries/{library_id}', token=admin_token)
+                assert status == 200, f'VFS library lookup failed ({status})'
+                library = json.loads(body)
+                if library['lastMaterializedAt'] and library['needsMaterialization'] is False:
+                    break
+                assert time.monotonic() < deadline, 'VFS library did not publish'
+                time.sleep(1)
+            # Mount issuance pins the starting library. A fresh account may already have one.
+            access_path = f'/api/users/{user_id}/library-access'
+            status, _, body = request(admin, access_path, token=admin_token)
             assert status == 200, 'VFS account lookup failed'
-            revision = json.loads(account)['assignmentRevision']
-            assert request(admin, f'/api/users/{user_id}/library', token=admin_token,
-                           method='PUT', payload={'libraryId': library_id},
-                           extra_headers={'If-Match': f'"{revision}"'})[0] == 200, 'VFS assignment failed'
+            access = json.loads(body)
+            for action in ('Add', 'SetStarting'):
+                if action == 'SetStarting':
+                    admin_token = sign_in(admin, 'romd-admin-spa')  # Add revoked the previous session.
+                    status, _, body = request(admin, access_path, token=admin_token)
+                    assert status == 200, 'VFS account recheck failed'
+                    current = json.loads(body)
+                    assert current['memberships'] == access['memberships'], 'VFS memberships changed during sign-in'
+                    access = current
+                status, _, body = request(admin, access_path, token=admin_token, method='PATCH',
+                                          payload={'action': action, 'libraryId': library_id},
+                                          extra_headers={'If-Match': f'"{access["revision"]}"'})
+                assert status == 200, f'VFS library {action} failed ({status})'
+                access = json.loads(body)
+                if any(row['libraryId'] == library_id and row['isStarting'] for row in access['memberships']):
+                    break
+            else:
+                raise AssertionError('VFS library did not become the starting library')
             assert request(consumer, '/vfs/library/', method='PROPFIND', extra_headers={'Depth': '1'})[0] == 401
             # Release setup: consumer sign-in manages a registered connection whose app password reads /vfs.
             consumer_token = sign_in(consumer, 'romd-consumer-spa')
@@ -357,17 +381,11 @@ def main():
             connection = issued['connection']
             assert headers.get('location') == '/api/me/connections/' + connection['id'], 'VFS connection Location is not canonical'
             credential = 'Basic ' + base64.b64encode(f"{connection['username']}:{issued['password']}".encode()).decode()
-            deadline = time.monotonic() + 90
-            while True:
-                status, _, body = request(consumer, '/vfs/library/', authorization=credential,
-                                           method='PROPFIND', extra_headers={'Depth': '1'})
-                if status == 207:
-                    content_path = find_vfs_file(credential)
-                    verify_vfs_content(content_path, credential)
-                    break
-                # The library is unavailable (404) until its first publication completes.
-                assert status in (403, 404, 503) and time.monotonic() < deadline, f'VFS publication/listing failed ({status})'
-                time.sleep(1)
+            status, _, _ = request(consumer, '/vfs/library/', authorization=credential,
+                                   method='PROPFIND', extra_headers={'Depth': '1'})
+            assert status == 207, f'VFS listing failed ({status})'
+            content_path = find_vfs_file(credential)
+            verify_vfs_content(content_path, credential)
             assert request(consumer, '/api/me/connections/' + connection['id'], token=consumer_token,
                            method='DELETE')[0] == 204, 'VFS connection revocation failed'
             assert request(consumer, '/vfs/library/', authorization=credential, method='PROPFIND',

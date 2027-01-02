@@ -278,7 +278,41 @@ links, membership revisions and transactional invalidation for each dependent
 draft. Shelf placement does not populate these links.
 Migration `20261229213456_UnifiedLibraryInputs` records each collection's
 role, preserves existing inclusions and adds indexed `LibraryDependencies`
-for the builder. Schema readiness is version 114.
+for the builder. Migration `20261230010000_LibraryBrowseVersions` adds
+transactional change tracking for the [Live game browser](../architecture/library-publication.md#live-game-browser).
+Migration `20261230190854_CatalogSelectionRules` stores saved collection filters
+and marks new automatic items. Existing members remain manual.
+Migration `20261231004717_CuratedCollections` adds a Curated default to
+collections without rewriting rules, items or placements. System lists
+remain read-only. Migration `20261231013000_SmartCollections` records catalog
+writer versions and each Smart collection's last successful observation
+and failed attempt. It enables no automatic updates on upgrade.
+Migration `20261231124406_CatalogSelectionReceipts` records the actor,
+intent and original response for each reviewed collection creation from
+Catalog. Deleting the collection preserves the receipt to prevent a retry
+from creating another collection.
+Migration `20261231124553_CollectionBundles` adds flat collection bundles
+and library links. The effective source view combines direct links and
+bundle members for publication checks and invalidation. Existing library
+sources, selections and shelves keep their original relationships.
+Migration `20261231204853_LibraryComposition` adds skipped bundle members,
+published shelf snapshots and reviewed exceptions. The effective source view
+excludes skips per library and bundle. Migration `20261231205900_InitializePublishedLibraries`
+captures the visible shelves of published libraries, represents All Titles
+as a built-in source and invalidates pending approvals for individual picks.
+Migration `20261231210200_SerializeLibraryAllowanceReview` guards reviews
+against concurrent rating edits, including the first allowance for a game
+outside the library's selected systems.
+Migration `20261231222700_BatchCollectionMembershipChanges` collects the affected
+collections from PostgreSQL transition tables before invalidating dependent
+drafts. Migration `20270101044404_AdditionalLibraryMemberships` adds secondary
+grants with indexes in both directions. The user row retains the starting
+assignment. Migration `20270101135050_PinVfsConnections` pins existing WebDAV
+connections to their current starting library. Migration
+`20270101184002_LibraryLiveCuration` adds expiring, ordered Live selections
+with per-title exclusions. Migration `20270101194424_RemoveSavedLibraryViews`
+drops the obsolete `LibraryViews` table and its data. Schema readiness is
+version 128.
 
 Fingerprint input writes use read committed transactions. Their triggers take
 the shared fingerprint advisory guard and read input relationships after

@@ -313,9 +313,15 @@ source call sites does not update installed console builds.
   - `/api/me` is the caller.
   - `/api/me/password`, `/api/me/sessions`, `/api/me/settings` and
     `/api/me/connections` are the caller's own resources.
+  - Keep the Admin caller’s ordered Live picks under
+    `/api/me/library-selection`. Derive the owner from authentication
+    on reads, edits and collection writes so sharing a library never
+    shares a basket.
   - `/api/auth/*` holds only credential-flow endpoints.
-- **Consumer library scope is implicit**, per
-  [host plane ownership](plane-ownership.md#consumer-library-scope-is-implicit).
+- **Consumer library selection** follows
+  [host plane ownership](plane-ownership.md#consumer-library-selection).
+  - Document the optional `Romd-Library-Id` header on library-scoped operations.
+    Reject malformed or repeated values. Bind each cursor to its library.
   - Browse resources sit at the root: `/api/catalog`, `/api/titles` and
     `/api/collections`.
   - Library-context projections sit under `/api/me/library`.

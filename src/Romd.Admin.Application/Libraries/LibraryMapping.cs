@@ -20,13 +20,26 @@ namespace Romd.Admin.Application.Libraries;
 
 public static class LibraryMapping
 {
+    public static ContractLibrary WithShelves(this ContractLibrary library, IReadOnlyList<LibraryShelf> shelves) =>
+        library with
+        {
+            Configuration = library.Configuration! with
+            {
+                Shelves = shelves.Select(s => new LibraryAttachmentRequest(IdCoder.Encode(s.CollectionId), s.IsFeatured)).ToArray()
+            }
+        };
+
     public static ContractLibrary ToContract(this Library library, SystemKeys systemKeys, RomDeliveryPolicy deliveryPolicy,
-        int? publishedGameCount = null) =>
+        int? publishedGameCount = null, bool setupOnly = false) =>
         new()
         {
             Id = IdCoder.Encode(library.Id),
             Name = library.Name,
-            Configuration = library.HasValidConfiguration ? ToContract(library.Configuration, systemKeys) : null,
+            CatalogRuleCount = library.HasValidConfiguration ? library.Configuration.CatalogRules.Filters.Count : 0,
+            Configuration = library.HasValidConfiguration ? ToContract(library.Configuration, systemKeys, setupOnly) : null,
+            Revision = setupOnly && library.HasValidConfiguration ? library.MaterializationRevision.ToString() : null,
+            HandpickedCount = library.HasValidConfiguration ? library.Configuration.IncludeTitleIds.Count : 0,
+            ExcludedCount = library.HasValidConfiguration ? library.Configuration.ExcludeTitleIds.Count : 0,
             ConfigurationState = library.ConfigurationState.ToString(),
             ConfigurationError = library.ConfigurationError,
             StarterSetupComplete = library.IsStarter ? library.MaterializationGeneration > 0 : null,
@@ -87,7 +100,7 @@ public static class LibraryMapping
             library.ItemCount,
             library.ConfigurationState.ToString());
 
-    private static ContractLibraryConfiguration ToContract(LibraryConfiguration config, SystemKeys systemKeys) =>
+    private static ContractLibraryConfiguration ToContract(LibraryConfiguration config, SystemKeys systemKeys, bool setupOnly) =>
         new()
         {
             SourceLibraryId = config.SourceLibraryId is int sourceId ? IdCoder.Encode(sourceId) : null,
@@ -106,15 +119,20 @@ public static class LibraryMapping
             ExcludedCollectionIds = config.ExcludedCollectionIds.Select(IdCoder.Encode).ToArray(),
             LibraryInputs = config.LibraryInputs.Select(i => new Romd.Contracts.Management.Libraries.LibraryInput(
                 IdCoder.Encode(i.LibraryId), i.Mode.ToContract(), i.Role.ToContract())).ToArray(),
+            IncludeAllTitles = config.IncludeAllTitles,
+            IncludeAllTrackedGames = config.IncludeAllTrackedGames,
             IncludeMatchingGames = config.IncludeMatchingGames,
             MatchingSystemKeys = config.MatchingPlatformIds.Select(systemKeys.Required).ToArray(),
             MatchingGenres = config.MatchingGenres,
+            Bundles = config.Bundles.Select(b => new LibraryBundle(IdCoder.Encode(b.BundleId), b.Name,
+                b.Revision.ToString(), b.CollectionIds.Select(IdCoder.Encode).ToArray(),
+                b.SkippedCollectionIds.Select(IdCoder.Encode).ToArray())).ToArray(),
             SourceCollectionIds = config.SourceCollectionIds.Select(IdCoder.Encode).ToArray(),
-            IncludeTitleIds = config.IncludeTitleIds.Select(IdCoder.Encode).ToList(),
-            ExcludeTitleIds = config.ExcludeTitleIds.Select(IdCoder.Encode).ToList()
+            IncludeTitleIds = setupOnly ? [] : config.IncludeTitleIds.Select(IdCoder.Encode).ToList(),
+            ExcludeTitleIds = setupOnly ? [] : config.ExcludeTitleIds.Select(IdCoder.Encode).ToList()
         };
 
-    private static ContractContentRatingPolicy ToContract(ContentRatingPolicy policy) =>
+    public static ContractContentRatingPolicy ToContract(this ContentRatingPolicy policy) =>
         new()
         {
             BasisSelection = policy.BasisSelection.ToContract(),

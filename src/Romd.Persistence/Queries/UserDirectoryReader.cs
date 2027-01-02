@@ -53,16 +53,18 @@ public sealed class UserDirectoryReader(RomdDbContext db) : IUserDirectoryReader
         if (input.LibraryId == "none")
             query = query.Where(user => user.LibraryId == null);
         else if (libraryId.HasValue)
-            query = query.Where(user => user.LibraryId == libraryId);
+            query = query.Where(user => db.UsersWithLibrary(libraryId.Value).Any(member => member.Id == user.Id));
         if (decoded.Value is { } position)
             query = query.Where(user => string.Compare(user.NormalizedEmail ?? "", position.Email) > 0 || (user.NormalizedEmail ?? "") == position.Email && user.Id.CompareTo(position.Id) > 0);
         var users = await query.OrderBy(user => user.NormalizedEmail ?? "").ThenBy(user => user.Id).Take(input.Limit + 1).ToListAsync(ct);
         var page = users.Take(input.Limit).ToArray();
         var ids = page.Select(user => user.Id).ToArray();
         var memberships = await (from membership in db.UserRoles join role in db.Roles on membership.RoleId equals role.Id where ids.Contains(membership.UserId) select new { membership.UserId, role.Name }).ToListAsync(ct);
+        var grants = (await db.AdditionalLibraryMemberships.Where(row => ids.Contains(row.UserId))
+            .OrderBy(row => row.LibraryId).ToListAsync(ct)).ToLookup(row => row.UserId, row => IdCoder.Encode(row.LibraryId));
         return new Page<User>
         {
-            Items = page.Select(user => new User(user.Id, user.Email ?? "", memberships.Where(role => role.UserId == user.Id).Select(role => role.Name!).Order().ToArray(), user.LibraryId.HasValue ? IdCoder.Encode(user.LibraryId.Value) : null, user.CreatedAt, user.UpdatedAt, user.IsSuspended, user.RequiresActivation, user.LastSignedInAt, ManagedUser.AssignmentRevisionFor(user.Id, user.ConcurrencyStamp, user.LibraryId))).ToArray(),
+            Items = page.Select(user => new User(user.Id, user.Email ?? "", memberships.Where(role => role.UserId == user.Id).Select(role => role.Name!).Order().ToArray(), user.LibraryId.HasValue ? IdCoder.Encode(user.LibraryId.Value) : null, user.CreatedAt, user.UpdatedAt, user.IsSuspended, user.RequiresActivation, user.LastSignedInAt, ManagedUser.AssignmentRevisionFor(user.Id, user.ConcurrencyStamp, user.LibraryId), grants[user.Id].ToArray())).ToArray(),
             HasNextPage = users.Count > input.Limit,
             NextCursor = users.Count > input.Limit ? KeysetCursor.Encode(new DirectoryPosition(page[^1].NormalizedEmail ?? "", page[^1].Id), fingerprint) : null
         };

@@ -1215,6 +1215,7 @@ public sealed class ConsumerVfsEndpointTests
                 .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
             builder.Services.AddHttpContextAccessor();
             builder.Services.AddScoped<ICurrentUser, CurrentUser>();
+            builder.Services.AddScoped<Romd.Consumer.Application.Libraries.ConsumerLibrarySelection>();
             builder.Services.AddRomdConsumerVfs(builder.Configuration);
             builder.Services.AddAuthorization(options => options.AddPolicy(VfsBasicAuthenticationHandler.PolicyName,
                 policy =>

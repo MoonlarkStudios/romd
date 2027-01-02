@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Romd.Application.Common.Ids;
 using Romd.Contracts.Management.Artwork;
 using Romd.Contracts.Management.Enrichment;
+using Romd.Contracts.Management.Libraries;
 using Romd.Domain.Catalog;
 using Romd.Domain.Jobs;
 using Romd.Hosting.IntegrationTests.Infrastructure;
@@ -510,6 +511,12 @@ public class CatalogEndpointsTests : IDisposable
                     Scope: "Filtered", Filters: new(Query: token, Enrichment: flags), Mode: "Enrich"));
                 preview.StatusCode.ShouldBe(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
                 (await preview.Content.ReadFromJsonAsync<ArtworkCompletionPreview>())!.Titles.ShouldBe(expected, string.Join("+", flags));
+                using var capture = await _client.PostAsJsonAsync("/api/game-selections/catalog/preview",
+                    new CaptureCatalogGamesRequest(new(Query: token, Enrichment: flags)));
+                capture.StatusCode.ShouldBe(HttpStatusCode.OK, await capture.Content.ReadAsStringAsync());
+                var result = (await capture.Content.ReadFromJsonAsync<CatalogGameCapture>()).ShouldNotBeNull();
+                result.Count.ShouldBe(expected);
+                result.CanKeepUpdated.ShouldBeFalse();
             }
         }
         finally

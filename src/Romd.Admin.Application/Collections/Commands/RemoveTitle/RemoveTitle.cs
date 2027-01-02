@@ -2,14 +2,17 @@ using Romd.Application.Common.ReferenceCatalog;
 using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Common.Persistence;
+using Romd.Application.Common.Concurrency;
 using Romd.Application.Common.Cqrs;
 using Romd.Contracts.Management.Collections;
+using Romd.Domain.Collections;
 
 namespace Romd.Admin.Application.Collections.Commands.RemoveTitle;
 
 public sealed record RemoveTitleFromCollectionCommand(
     int CollectionId,
-    int TitleId
+    int TitleId,
+    RevisionPrecondition IfMatch
 ) : ICommand<CollectionDetail>;
 
 public sealed class RemoveTitleFromCollectionCommandHandler(IReferenceCatalogService referenceCatalog,
@@ -29,16 +32,26 @@ public sealed class RemoveTitleFromCollectionCommandHandler(IReferenceCatalogSer
             if (collection is null)
                 return CollectionErrors.NotFound();
 
-            if (!collection.RemoveItem(command.TitleId))
+            // Re-read the observed membership under the lock. A replay must never act
+            // on a different handpick, a changed note or a different collection mode.
+            var item = await collectionRepository.GetItemDetailAsync(command.CollectionId, command.TitleId, token);
+            if (item is null)
                 return CollectionErrors.TitleNotInCollection();
+            if (!command.IfMatch.IsSatisfiedBy(item.Revision))
+                return CollectionErrors.MembershipChanged();
 
-            await collectionRepository.RemoveItemStagedAsync(command.CollectionId, command.TitleId, token);
-            // RemoveItem compacted the order of the remaining, currently locked membership.
-            await collectionRepository.ApplyItemOrderStagedAsync(command.CollectionId, collection.Items, token);
+            if (item.IsAutomatic || collection.Behavior != CollectionBehavior.Smart ||
+                !await collectionRepository.TryUnpinStagedAsync(command.CollectionId, command.TitleId, token))
+            {
+                if (!collection.RemoveItem(command.TitleId))
+                    return CollectionErrors.TitleNotInCollection();
+
+                await collectionRepository.RemoveItemStagedAsync(command.CollectionId, command.TitleId, token);
+                await collectionRepository.ApplyItemOrderStagedAsync(command.CollectionId, collection.Items, token);
+            }
             await unitOfWork.FlushAsync(token);
 
-            var itemDetails = await collectionRepository.GetItemDetailsAsync(command.CollectionId, token);
-            return collection.ToDetail(itemDetails.ToItemDtos(systemKeys), systemKeys);
+            return await collectionRepository.ReadDetailAsync(command.CollectionId, systemKeys, token);
         }, logger, ct);
     }
 }

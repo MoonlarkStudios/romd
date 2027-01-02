@@ -50,6 +50,9 @@ internal static class TrackingLibraryInvalidation
                     SELECT (
                         cardinality(@linkedPlatformIds) > 0 AND policy.config IS NOT NULL
                         AND (policy.config->'TitleSelectionMode' = '1'::jsonb
+                             OR policy.config->'TitleSelectionMode' = '2'::jsonb AND EXISTS (
+                                 SELECT 1 FROM romd."Titles" t WHERE t."PlatformId" = ANY(@linkedPlatformIds)
+                                 AND policy.config->'IncludeTitleIds' @> jsonb_build_array(t."Id"))
                              OR COALESCE(policy.config->'AllowedPlatformIds', '[]'::jsonb) = '[]'::jsonb
                              OR EXISTS (
                                  SELECT 1 FROM unnest(@linkedPlatformIds) AS scope(id)
@@ -63,6 +66,7 @@ internal static class TrackingLibraryInvalidation
                       (reason.linked AND NOT library."HasUnclaimedMaterializationUpdates")
                       -- A live ancestor can require tracking even if the child allows untracked titles.
                       OR ((NOT reason.tracking_config @> '{{"IncludeUntrackedTitles":true}}'::jsonb
+                           OR reason.tracking_config->'IncludeAllTrackedGames' = 'true'::jsonb
                            OR reason.tracking_config->'SourceMode' = '1'::jsonb
                            OR EXISTS (SELECT 1 FROM romd."LibraryDependencies" d
                                WHERE d."LibraryId" = library."Id" AND d."Mode" = 1))
@@ -70,14 +74,21 @@ internal static class TrackingLibraryInvalidation
                               SELECT 1 FROM romd."Titles" title
                               WHERE title."Id" IN (SELECT "TitleId" FROM changed WHERE "MembershipChanged")
                                 AND NOT COALESCE(reason.tracking_config->'ExcludeTitleIds', '[]'::jsonb) @> jsonb_build_array(title."Id")
-                                AND CASE WHEN reason.tracking_config->'TitleSelectionMode' = '1'::jsonb
+                                AND CASE WHEN jsonb_array_length(COALESCE(reason.tracking_config->'CatalogRules'->'Filters', '[]'::jsonb)) > 0
+                                    THEN true
+                                    WHEN reason.tracking_config->'TitleSelectionMode' = '1'::jsonb
                                     THEN COALESCE(reason.tracking_config->'IncludeTitleIds', '[]'::jsonb) @> jsonb_build_array(title."Id")
                                     WHEN reason.tracking_config->'TitleSelectionMode' = '2'::jsonb
+                                        AND reason.tracking_config->'IncludeTitleIds' @> jsonb_build_array(title."Id")
+                                    THEN true
+                                    WHEN reason.tracking_config->'TitleSelectionMode' = '2'::jsonb
+                                        AND NOT COALESCE(reason.tracking_config->'IncludeAllTitles' = 'true'::jsonb, false)
+                                        AND NOT COALESCE(reason.tracking_config->'IncludeAllTrackedGames' = 'true'::jsonb, false)
                                         AND NOT COALESCE(reason.tracking_config->'IncludeMatchingGames' = 'true'::jsonb, false)
                                         AND NOT EXISTS (SELECT 1 FROM romd."LibraryDependencies" d WHERE d."LibraryId" = library."Id")
                                         -- A title may enter a collection concurrently. Only narrow
                                         -- to explicit picks if no collection can add a title.
-                                        AND NOT EXISTS (SELECT 1 FROM romd."LibraryCollectionSources" src
+                                        AND NOT EXISTS (SELECT 1 FROM romd."EffectiveLibraryCollectionSources" src
                                             WHERE src."LibraryId" = library."Id" AND src."Role" = 0)
                                     THEN COALESCE(reason.tracking_config->'IncludeTitleIds', '[]'::jsonb) @> jsonb_build_array(title."Id")
                                     ELSE COALESCE(reason.tracking_config->'AllowedPlatformIds', '[]'::jsonb) = '[]'::jsonb

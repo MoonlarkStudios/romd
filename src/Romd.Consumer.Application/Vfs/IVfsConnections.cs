@@ -19,7 +19,7 @@ public interface IVfsConnections
     Task<AuthenticatedVfsConnection?> AuthenticateAsync(string username, string password, CancellationToken ct);
 }
 
-public sealed record AuthenticatedVfsConnection(Guid UserId, Guid ConnectionId, VfsFormat Format = VfsFormat.Stored);
+public sealed record AuthenticatedVfsConnection(Guid UserId, Guid ConnectionId, VfsFormat Format = VfsFormat.Stored, int? LibraryId = null);
 
 // Only issuance returns a secret. Listing and authentication cannot recover one.
 public sealed record IssuedVfsCredential(VfsConnection Connection, string Password);

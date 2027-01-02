@@ -52,6 +52,9 @@ public interface ISearchRepository
         bool includeTotal = true,
         bool countOnly = false);
 
+    /// <summary>All matching Admin catalog IDs, ordered by name and ID, without title or artwork hydration.</summary>
+    Task<int[]> CaptureTitleIdsAsync(string? query, TitleSearchFilters filters, CancellationToken ct);
+
     /// <summary>
     ///     Gets aggregated filter facets with counts for catalog filtering.
     /// </summary>

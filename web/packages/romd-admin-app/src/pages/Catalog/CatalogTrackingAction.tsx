@@ -1,9 +1,10 @@
 import { ActionIcon, Alert, Button, Group, Menu, Modal, Stack, Text } from '@mantine/core';
 import type { CatalogTitle } from '@romd/admin-api-client';
-import { IconBookmark, IconBookmarkOff, IconDotsVertical } from '@tabler/icons-react';
-import { useState } from 'react';
+import { IconBookmark, IconBookmarkOff, IconDotsVertical, IconPlus } from '@tabler/icons-react';
+import { useRef, useState } from 'react';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { useSetTitleTracking } from '../../hooks/api/useTitleActions';
+import classes from './Catalog.module.css';
 
 export function UntrackConfirmation({
   opened,
@@ -65,12 +66,15 @@ export function UntrackConfirmation({
 export function CatalogTrackingAction({
   title,
   expanded = false,
+  onAddTo,
 }: {
   title: Pick<CatalogTitle, 'id' | 'name' | 'isTracked'>;
   expanded?: boolean;
+  onAddTo?: (trigger: HTMLButtonElement | null) => void;
 }) {
   const mutation = useSetTitleTracking();
   const [confirm, setConfirm] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [menuOpened, setMenuOpened] = useState(false);
   const change = (tracked: boolean) =>
     mutation.mutate(
@@ -82,6 +86,19 @@ export function CatalogTrackingAction({
         onSuccess: () => setConfirm(false),
       },
     );
+  const track = (
+    <Button
+      {...workspaceActionProps}
+      size={expanded ? 'compact-sm' : 'compact-xs'}
+      variant={expanded ? 'default' : 'subtle'}
+      leftSection={<IconBookmark size={14} />}
+      aria-label={`Track ${title.name}`}
+      loading={mutation.isPending}
+      onClick={() => change(true)}
+    >
+      Track
+    </Button>
+  );
   return (
     <>
       {title.isTracked && expanded ? (
@@ -93,46 +110,61 @@ export function CatalogTrackingAction({
         >
           Untrack
         </Button>
-      ) : title.isTracked ? (
-        <Menu
-          withinPortal
-          opened={menuOpened && !confirm}
-          onChange={setMenuOpened}
-        >
-          <Menu.Target>
-            <ActionIcon
-              title="Title actions"
-              aria-label={`Actions for ${title.name}`}
-              variant="subtle"
-              color="gray"
-            >
-              <IconDotsVertical size={17} />
-            </ActionIcon>
-          </Menu.Target>
-          <Menu.Dropdown>
-            <Menu.Item
-              leftSection={<IconBookmarkOff size={16} />}
-              onClick={() => {
-                setMenuOpened(false);
-                setConfirm(true);
-              }}
-            >
-              Untrack {title.name}
-            </Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
+      ) : title.isTracked || onAddTo ? (
+        <span className={classes.titleActions}>
+          {!title.isTracked && <span className={classes.quickTrack}>{track}</span>}
+          <Menu
+            withinPortal
+            opened={menuOpened && !confirm}
+            onChange={setMenuOpened}
+          >
+            <Menu.Target>
+              <ActionIcon
+                ref={trigger}
+                title="Title actions"
+                aria-label={`Actions for ${title.name}`}
+                variant="subtle"
+                color="gray"
+              >
+                <IconDotsVertical size={17} />
+              </ActionIcon>
+            </Menu.Target>
+            <Menu.Dropdown>
+              {onAddTo && (
+                <Menu.Item
+                  leftSection={<IconPlus size={16} />}
+                  onClick={() => {
+                    setMenuOpened(false);
+                    onAddTo(trigger.current);
+                  }}
+                >
+                  Add to…
+                </Menu.Item>
+              )}
+              {title.isTracked ? (
+                <Menu.Item
+                  leftSection={<IconBookmarkOff size={16} />}
+                  onClick={() => {
+                    setMenuOpened(false);
+                    setConfirm(true);
+                  }}
+                >
+                  Untrack {title.name}
+                </Menu.Item>
+              ) : (
+                <Menu.Item
+                  leftSection={<IconBookmark size={16} />}
+                  disabled={mutation.isPending}
+                  onClick={() => change(true)}
+                >
+                  Track {title.name}
+                </Menu.Item>
+              )}
+            </Menu.Dropdown>
+          </Menu>
+        </span>
       ) : (
-        <Button
-          {...workspaceActionProps}
-          size={expanded ? 'compact-sm' : 'compact-xs'}
-          variant={expanded ? 'default' : 'subtle'}
-          leftSection={<IconBookmark size={14} />}
-          aria-label={`Track ${title.name}`}
-          loading={mutation.isPending}
-          onClick={() => change(true)}
-        >
-          Track
-        </Button>
+        track
       )}
       {mutation.isError && !confirm && (
         <Text

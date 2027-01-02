@@ -1,5 +1,5 @@
 # Consumer DTO snapshot; scope rules in docs/decisions/plane-ownership.md.
-# Scope is implicit /api/me and /api/me/library library context.
+# Library membership is verified live for the selected or starting library.
 # Collections are consumer-read-only browse projections; titles expose owned Releases.
 
 Romd.Contracts.Consumer.Account.ChangePasswordRequest
@@ -209,6 +209,11 @@ Romd.Contracts.Consumer.Delivery.ConsumerPlatformBiosItem
   Sha256: string?
   SizeBytes: ByteCount [required]
 
+Romd.Contracts.Consumer.Libraries.LibraryChoice
+  Id: string
+  IsStarting: bool
+  Name: string
+
 Romd.Contracts.Consumer.Libraries.LibraryContentCounts
   AvailableTitleCount: int
   CollectionCount: int
@@ -220,6 +225,11 @@ Romd.Contracts.Consumer.Libraries.LibraryContext
   Genres: IReadOnlyList<LibraryFacet> [required]
   Name: string [required]
   Platforms: IReadOnlyList<LibraryFacet> [required]
+
+Romd.Contracts.Consumer.Libraries.LibraryDirectory
+  Choices: Page<LibraryChoice>
+  HasMembership: bool
+  ServerInstanceId: Guid
 
 Romd.Contracts.Consumer.Libraries.LibraryFacet
   Count: int

@@ -6,7 +6,6 @@ using Romd.Consumer.Application.Browse.ReadModels;
 using Romd.Consumer.Application.Collections;
 using Romd.Consumer.Application.Libraries;
 using Romd.Persistence.MetadataProviders;
-using Romd.Persistence.Entities;
 using Romd.Persistence.Queries;
 
 namespace Romd.Persistence.Repositories;
@@ -22,30 +21,23 @@ public sealed partial class CollectionRepository
                 value => value.Id > 0 && value.Name is not null);
             if (decoded.IsError)
                 return new ConsumerLibraryProjectionResult<PagedList<ConsumerCollectionReadModel>>.Rejected(decoded.FirstError);
-            var query = from placement in context.LibraryCollections.AsNoTracking()
-                        join collection in context.Collections.AsNoTracking() on placement.CollectionId equals collection.Id
-                        where placement.LibraryId == libraryId
-                            && (platformId == null || collection.PlatformId == platformId || collection.PlatformId == null)
-                            && context.CollectionItems.Any(item => item.CollectionId == collection.Id
-                                && OwnedMaterializedLibraryTitles(libraryId).Any(title => title.TitleId == item.TitleId))
-                        select new { Collection = collection, Placement = placement };
+            var query = context.PublishedShelfSummaries(libraryId).Where(s => s.ItemCount > 0 &&
+                (platformId == null || s.Shelf.PlatformId == platformId || s.Shelf.PlatformId == null));
             if (decoded.Value is { } position)
-                query = query.Where(item => item.Placement.SortOrder > position.SortOrder
-                    || item.Placement.SortOrder == position.SortOrder && (item.Collection.Name.CompareTo(position.Name) > 0
-                        || item.Collection.Name == position.Name && item.Collection.Id > position.Id));
-            var rows = await query.OrderBy(item => item.Placement.SortOrder).ThenBy(item => item.Collection.Name).ThenBy(item => item.Collection.Id)
-                .Select(item => new
+                query = query.Where(s => s.Shelf.SortOrder > position.SortOrder
+                    || s.Shelf.SortOrder == position.SortOrder && (s.Shelf.Name.CompareTo(position.Name) > 0
+                        || s.Shelf.Name == position.Name && s.Shelf.CollectionId > position.Id));
+            var rows = await query.OrderBy(s => s.Shelf.SortOrder).ThenBy(s => s.Shelf.Name).ThenBy(s => s.Shelf.CollectionId)
+                .Select(s => new
                 {
-                    item.Collection.Id,
-                    item.Collection.Name,
-                    item.Collection.Description,
-                    item.Collection.CoverMediaId,
-                    item.Collection.PlatformId,
-                    item.Placement.SortOrder,
-                    item.Placement.IsFeatured,
-                    ItemCount = context.CollectionItems.Where(member => member.CollectionId == item.Collection.Id
-                        && OwnedMaterializedLibraryTitles(libraryId).Any(title => title.TitleId == member.TitleId))
-                        .Select(member => member.TitleId).Distinct().Count()
+                    Id = s.Shelf.CollectionId,
+                    s.Shelf.Name,
+                    s.Shelf.Description,
+                    s.Shelf.CoverMediaId,
+                    s.Shelf.PlatformId,
+                    s.Shelf.SortOrder,
+                    s.Shelf.IsFeatured,
+                    s.ItemCount
                 })
                 .Take(limit + 1).ToListAsync(token);
             bool more = rows.Count > limit;
@@ -95,10 +87,8 @@ public sealed partial class CollectionRepository
             return new ConsumerLibraryProjectionResult<IReadOnlyList<ConsumerCollectionTitleReadModel>>.ItemNotFound();
         }
 
-        var query = context.CollectionItems
-            .AsNoTracking()
+        var query = context.PublishedShelfItems(libraryId)
             .Where(i => i.CollectionId == collectionId)
-            .Where(i => OwnedMaterializedLibraryTitles(libraryId).Any(title => title.TitleId == i.TitleId))
             .Join(
                 context.PresentedTitles(),
                 i => i.TitleId,
@@ -160,63 +150,13 @@ public sealed partial class CollectionRepository
     }
 
 
-    private IQueryable<ConsumerCollectionReadModel> GetConsumerCollectionSummaries(
-        int libraryId,
-        int? platformId = null,
-        int? collectionId = null)
-    {
-        var ownedCollectionItemCounts = context.CollectionItems
-            .AsNoTracking()
-            .Join(
-                OwnedMaterializedLibraryTitles(libraryId),
-                ci => ci.TitleId,
-                title => title.TitleId,
-                (ci, _) => new { ci.CollectionId, ci.TitleId })
-            .Distinct()
-            .GroupBy(item => item.CollectionId)
-            .Select(group => new { CollectionId = group.Key, ItemCount = group.Count() });
-
-        var query = context.Collections
-            .AsNoTracking()
-            .Where(c => context.LibraryCollections.Any(a => a.LibraryId == libraryId && a.CollectionId == c.Id))
-            .Join(
-                ownedCollectionItemCounts,
-                collection => collection.Id,
-                count => count.CollectionId,
-                (collection, count) => new { Collection = collection, count.ItemCount })
-            .GroupJoin(
-                context.Platforms.AsNoTracking(),
-                x => x.Collection.PlatformId,
-                platform => platform.Id,
-                (x, platforms) => new { x.Collection, x.ItemCount, Platforms = platforms })
-            .SelectMany(
-                x => x.Platforms.DefaultIfEmpty(),
-                (x, platform) => new { x.Collection, x.ItemCount, Platform = platform });
-
-        if (platformId.HasValue)
-        {
-            query = query.Where(x => x.Collection.PlatformId == platformId.Value || x.Collection.PlatformId == null);
-        }
-
-        if (collectionId.HasValue)
-        {
-            query = query.Where(x => x.Collection.Id == collectionId.Value);
-        }
-
-        return query
-            .OrderBy(x => context.LibraryCollections.Where(a => a.LibraryId == libraryId && a.CollectionId == x.Collection.Id).Select(a => a.SortOrder).First())
-            .ThenBy(x => x.Collection.Name)
-            .Select(x => new ConsumerCollectionReadModel(
-                    x.Collection.Id,
-                    x.Collection.Name,
-                    x.Collection.Description,
-                    x.Collection.CoverMediaId,
-                    x.Collection.PlatformId,
-                    x.Platform == null ? null : new SystemSummaryData(x.Platform.CanonicalKey ?? x.Platform.ShortName, x.Platform.Name, x.Platform.Name, null),
-                    x.ItemCount,
-                    context.LibraryCollections.Any(a => a.LibraryId == libraryId && a.CollectionId == x.Collection.Id && a.IsFeatured))
-            { SortOrder = context.LibraryCollections.Where(a => a.LibraryId == libraryId && a.CollectionId == x.Collection.Id).Select(a => a.SortOrder).First() });
-    }
+    private IQueryable<ConsumerCollectionReadModel> GetConsumerCollectionSummaries(int libraryId, int collectionId) =>
+        context.PublishedShelfSummaries(libraryId)
+            .Where(s => s.Shelf.CollectionId == collectionId && s.ItemCount > 0)
+            .Select(s => new ConsumerCollectionReadModel(
+                s.Shelf.CollectionId, s.Shelf.Name, s.Shelf.Description, s.Shelf.CoverMediaId, s.Shelf.PlatformId,
+                null, s.ItemCount, s.Shelf.IsFeatured)
+            { SortOrder = s.Shelf.SortOrder });
 
     private ConsumerCollectionTitleReadModel AddReleaseSummary(
         ConsumerCollectionTitleReadModel item,
@@ -235,14 +175,4 @@ public sealed partial class CollectionRepository
             DefaultReleaseId = defaultRelease?.Id
         };
     }
-
-    private IQueryable<MaterializedLibraryTitleEntity> OwnedMaterializedLibraryTitles(int libraryId) =>
-        context.MaterializedLibraryTitles
-            .AsNoTracking()
-            .Where(title =>
-                title.LibraryId == libraryId &&
-                title.IsOwned &&
-                context.Libraries.Any(library =>
-                    library.Id == title.LibraryId &&
-                    library.ConfigurationState == ValidConfigurationState));
 }

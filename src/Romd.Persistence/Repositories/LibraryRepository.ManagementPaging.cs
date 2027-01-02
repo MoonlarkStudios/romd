@@ -4,6 +4,7 @@ using Romd.Admin.Application.Libraries;
 using Romd.Application.Common.Pagination;
 using Romd.Application.Common.Validation;
 using Romd.Domain.Libraries;
+using Romd.Persistence.Queries;
 
 namespace Romd.Persistence.Repositories;
 
@@ -18,12 +19,12 @@ public sealed partial class LibraryRepository
         var decoded = KeysetCursor.Decode<LibraryPosition>(cursor, fingerprint, p => p.Id > 0 && p.Name is not null);
         if (decoded.IsError)
             return InvalidPageCursor();
-        var libraries = context.Libraries.AsNoTracking();
+        var libraries = ConfiguredLibraries();
         if (!string.IsNullOrEmpty(term))
             libraries = libraries.Where(l => l.Name.ToLower().Contains(term));
         if (decoded.Value is { } position)
             libraries = libraries.Where(l => string.Compare(l.Name, position.Name) > 0 || l.Name == position.Name && l.Id > position.Id);
-        var rows = await libraries.Include(l => l.SelectionSources).OrderBy(l => l.Name).ThenBy(l => l.Id).Take(limit + 1).ToListAsync(ct);
+        var rows = await libraries.OrderBy(l => l.Name).ThenBy(l => l.Id).Take(limit + 1).ToListAsync(ct);
         return new PagedList<Library>(rows.Take(limit).Select(l => l.ToDomain()).ToArray(), rows.Count > limit ? KeysetCursor.Encode(new LibraryPosition(rows[limit - 1].Name, rows[limit - 1].Id), fingerprint) : null, rows.Count > limit);
     }
 
@@ -60,10 +61,11 @@ public sealed partial class LibraryRepository
         if (decoded.IsError)
             return InvalidPageCursor();
         int after = decoded.Value?.Id ?? 0;
-        var materialized = MaterializedTitlesForValidLibrary(libraryId);
-        var rows = await context.Collections.Where(c => c.Id > after && context.LibraryCollections.Any(a => a.LibraryId == libraryId && a.CollectionId == c.Id))
-            .Select(c => new { c.Id, c.Name, Total = c.Items.Count, Matching = c.Items.Count(item => materialized.Any(m => m.IsOwned && m.TitleId == item.TitleId)) })
-            .Where(c => c.Matching >= minimumItems).OrderBy(c => c.Id).Take(limit + 1).ToListAsync(ct);
+        var rows = await context.PublishedShelfSummaries(libraryId)
+            .Where(s => s.Shelf.CollectionId > after && s.ItemCount >= minimumItems)
+            .OrderBy(s => s.Shelf.CollectionId).Take(limit + 1)
+            .Select(s => new { Id = s.Shelf.CollectionId, s.Shelf.Name, Total = s.Shelf.TotalCount, Matching = s.ItemCount })
+            .ToListAsync(ct);
         return new PagedList<CollectionFacet>(rows.Take(limit).Select(c => new CollectionFacet(c.Id, c.Name, c.Matching, c.Total)).ToArray(), rows.Count > limit ? KeysetCursor.Encode(new IntegerPosition(rows[limit - 1].Id), fingerprint) : null, rows.Count > limit);
     }
 

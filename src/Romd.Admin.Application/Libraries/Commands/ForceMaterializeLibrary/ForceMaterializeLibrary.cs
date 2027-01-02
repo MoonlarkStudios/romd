@@ -10,7 +10,8 @@ using Romd.Domain.Libraries;
 
 namespace Romd.Admin.Application.Libraries.Commands.ForceMaterializeLibrary;
 
-public sealed record ForceMaterializeLibraryCommand(int LibraryId, Guid? ReviewedRevision = null) : ICommand<Guid>;
+public sealed record ForceMaterializeLibraryCommand(int LibraryId, Guid? ReviewedRevision = null,
+    string? ExceptionReviewId = null) : ICommand<Guid>;
 
 public sealed class ForceMaterializeLibraryCommandHandler(
     ILibraryRepository libraryRepository,
@@ -42,7 +43,7 @@ public sealed class ForceMaterializeLibraryCommandHandler(
                 {
                     return LibraryErrors.NotFound();
                 }
-                if (library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
+                if (library.Configuration.RequiresPublicationReview() &&
                     command.ReviewedRevision is null)
                     return LibraryErrors.PublicationReviewExpired();
                 if (command.ReviewedRevision is { } revision && library.MaterializationRevision != revision)
@@ -69,7 +70,15 @@ public sealed class ForceMaterializeLibraryCommandHandler(
                     if (library is null)
                         return LibraryErrors.NotFound();
 
-                    if (command.ReviewedRevision is null && library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder)
+                    if (command.ReviewedRevision is null && library.Configuration.RequiresPublicationReview())
+                        return LibraryErrors.PublicationReviewExpired();
+
+                    // The reviewed revision is locked. Never accept a new or stricter override
+                    // without an explicit acknowledgement of its current limits.
+                    string? requiredReview = library.Configuration.TitleSelectionMode == LibraryTitleSelectionMode.Builder &&
+                        library.Configuration.IncludeTitleIds.Count > 0
+                            ? await libraryRepository.GetExceptionReviewIdAsync(library, ct) : null;
+                    if (requiredReview != command.ExceptionReviewId)
                         return LibraryErrors.PublicationReviewExpired();
 
                     acceptedJob = MaterializationJob.Create(library.Id, library.Name, clock.GetUtcNow(), currentUser.UserId, command.ReviewedRevision);

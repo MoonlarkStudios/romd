@@ -314,31 +314,7 @@ public sealed class SearchRepository(RomdDbContext context, IArtworkReader artwo
         var cursorData = position.Value;
         string fingerprint = SearchCursors.TitlesFingerprint(query, filters, sortField, libraryId);
 
-        bool useSearch = !string.IsNullOrWhiteSpace(query);
-        string? tsQuery = useSearch ? SearchQuery.ToTsQueryText(query!, allowOmittedPossessive: true) : null;
-
-        var baseQuery = useSearch
-            ? SearchQuery.MatchTitleQuery(context.PresentedTitles(), context.TitleLookupNames, tsQuery)
-            : context.PresentedTitles();
-
-        // Apply filters (platform, genre, local payload)
-        var availability = await EnrichmentProviderAvailability.ReadAsync(identityAdapters ?? [], cancellationToken);
-        baseQuery = ApplyTitleFilters(baseQuery, filters, availability);
-
-        // Apply library filtering via materialized items
-        baseQuery = baseQuery.ApplyLibrary(libraryId, context.MaterializedLibraryTitles, context.Libraries);
-
-        if (filters.ReleaseReview is { } review)
-        {
-            // Reuse pin/region/revision and file-completeness policy, then intersect before
-            // pagination so every page uses the same complete release-review scope.
-            var repository = new TrackedCollectionReadRepository(context,
-                enrichmentOptions ?? Microsoft.Extensions.Options.Options.Create(new Romd.Admin.Application.Configuration.EnrichmentOptions()));
-            var matching = await repository.ListForTitlesAsync(review, baseQuery, cancellationToken);
-            var ids = matching.Select(title => title.TitleId).ToArray();
-            baseQuery = baseQuery.Where(title => ids.Contains(title.Id));
-        }
-
+        var (baseQuery, tsQuery, availability) = await CatalogScopeAsync(query, filters, libraryId, cancellationToken);
 
         // When requested, count the full scope before paging, without artwork or detail rows. EF prunes
         // unused columns; completeness needs the same release-count predicates as paging.
@@ -381,6 +357,40 @@ public sealed class SearchRepository(RomdDbContext context, IArtworkReader artwo
             }).ToList();
         }
         return new CatalogSearchPage(items, nextCursor, nextCursor is not null, totalCount);
+    }
+
+    public async Task<int[]> CaptureTitleIdsAsync(string? query, TitleSearchFilters filters, CancellationToken ct)
+    {
+        var (titles, _, _) = await CatalogScopeAsync(query, SearchCursors.Normalize(filters), null, ct);
+        var ordered = ApplyTitleOrdering(titles, TitleSortField.Name);
+        if (filters.ReleaseCompleteness == ReleaseCompletenessFilter.All)
+            return await ordered.Select(t => t.Id).ToArrayAsync(ct);
+        return await ApplyReleaseCompletenessFilter(ProjectToRankedCatalogTitles(ordered, null), filters.ReleaseCompleteness)
+            .Select(row => row.Item.Id).ToArrayAsync(ct);
+    }
+
+    private async Task<(IQueryable<TitleEntity> Titles, string? TsQuery, EnrichmentProviderAvailability Availability)>
+        CatalogScopeAsync(string? query, TitleSearchFilters filters, int? libraryId, CancellationToken ct)
+    {
+        bool useSearch = !string.IsNullOrWhiteSpace(query);
+        string? tsQuery = useSearch ? SearchQuery.ToTsQueryText(query!, allowOmittedPossessive: true) : null;
+        var titles = useSearch
+            ? SearchQuery.MatchTitleQuery(context.PresentedTitles(), context.TitleLookupNames, tsQuery)
+            : context.PresentedTitles();
+        var availability = await EnrichmentProviderAvailability.ReadAsync(identityAdapters ?? [], ct);
+        titles = ApplyTitleFilters(titles, filters, availability)
+            .ApplyLibrary(libraryId, context.MaterializedLibraryTitles, context.Libraries);
+
+        if (filters.ReleaseReview is { } review)
+        {
+            // Use the same pin, region, revision and file-completeness policy before paging or capture.
+            var repository = new TrackedCollectionReadRepository(context,
+                enrichmentOptions ?? Microsoft.Extensions.Options.Options.Create(new Romd.Admin.Application.Configuration.EnrichmentOptions()));
+            var matching = await repository.ListForTitlesAsync(review, titles, ct);
+            var ids = matching.Select(title => title.TitleId).ToArray();
+            titles = titles.Where(title => ids.Contains(title.Id));
+        }
+        return (titles, tsQuery, availability);
     }
 
     internal IQueryable<TitleEntity> ScopeTitles(string? query, TitleSearchFilters filters, EnrichmentProviderAvailability? availability = null)

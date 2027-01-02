@@ -4,7 +4,6 @@ import {
   deleteCollectionItem,
   getCollection,
   listCollectionItems,
-  replaceCollectionItemOrder,
   updateCollectionItemNote,
 } from '@romd/admin-api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,7 +11,7 @@ import { act, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { CollectionBuild } from '../../pages/Collections/CollectionBuild';
+import { ContributorGamePicker } from '../../pages/Collections/ContributorGamePicker';
 import { render } from '../../test/utils/render';
 import {
   type CollectionDetailView,
@@ -20,7 +19,6 @@ import {
   useAddCollectionItem,
   useCollection,
   useRemoveCollectionItem,
-  useReorderCollectionItems,
   useUpdateCollectionItemNote,
 } from './useCollectionManagement';
 import { libraryManagementKeys } from './useLibraryManagement';
@@ -31,7 +29,6 @@ vi.mock('@romd/admin-api-client', async (importOriginal) => ({
   deleteCollectionItem: vi.fn(),
   getCollection: vi.fn(),
   listCollectionItems: vi.fn(),
-  replaceCollectionItemOrder: vi.fn(),
   updateCollectionItemNote: vi.fn(),
 }));
 vi.mock('./useCatalogSearch', () => ({
@@ -114,26 +111,9 @@ const cache = () =>
 
 beforeEach(() => vi.resetAllMocks());
 
-it.each([
-  'parent',
-  'continuation',
-] as const)('keeps a 201 membership accepted when the %s refresh fails and leaves the complete cached view intact', async (failure) => {
+it('keeps a 201 membership accepted when refreshing the open page fails and leaves its cache intact', async () => {
   vi.mocked(createCollectionItem).mockResolvedValue(reply(accepted, 201));
-  if (failure === 'parent') vi.mocked(getCollection).mockResolvedValue(unavailable());
-  else {
-    const partial: CollectionDetail = {
-      ...previous,
-      items: {
-        items: [
-          accepted,
-        ],
-        nextCursor: 'page-2',
-        hasNextPage: true,
-      },
-    };
-    vi.mocked(getCollection).mockResolvedValue(reply(partial));
-    vi.mocked(listCollectionItems).mockResolvedValue(unavailable());
-  }
+  vi.mocked(getCollection).mockResolvedValue(unavailable());
   const client = cache();
   client.setQueryData(collectionKeys.detail(previous.id), previous);
   const invalidate = vi.spyOn(client, 'invalidateQueries');
@@ -174,16 +154,7 @@ it.each([
   expect(invalidate).toHaveBeenCalledWith({
     queryKey: libraryManagementKeys.all,
   });
-  if (failure === 'continuation')
-    expect(listCollectionItems).toHaveBeenCalledWith({
-      path: {
-        collectionId: previous.id,
-      },
-      query: {
-        cursor: 'page-2',
-        limit: 100,
-      },
-    });
+  expect(listCollectionItems).not.toHaveBeenCalled();
   unmount();
   client.clear();
 });
@@ -195,16 +166,11 @@ it.each([
     deleteCollectionItem,
   ],
   [
-    'reorder',
-    useReorderCollectionItems,
-    replaceCollectionItemOrder,
-  ],
-  [
     'note',
     useUpdateCollectionItemNote,
     updateCollectionItemNote,
   ],
-] as const)('keeps an accepted %s successful when its returned membership continuation fails', async (_name, useWrite, write) => {
+] as const)('keeps an accepted %s successful without fetching a continuation when refresh fails', async (_name, useWrite, write) => {
   const partial: CollectionDetail = {
     ...previous,
     items: {
@@ -216,7 +182,7 @@ it.each([
     },
   };
   vi.mocked(write).mockResolvedValue(reply(partial));
-  vi.mocked(getCollection).mockResolvedValue(reply(partial));
+  vi.mocked(getCollection).mockResolvedValue(unavailable());
   vi.mocked(listCollectionItems).mockResolvedValue(unavailable());
   const client = cache();
   client.setQueryData(collectionKeys.detail(previous.id), previous);
@@ -238,9 +204,7 @@ it.each([
     returned = await result.current.write.mutateAsync({
       collectionId: previous.id,
       titleId: 'existing',
-      titleIds: [
-        'existing',
-      ],
+      revision: 'initial',
       note: 'Updated note',
     });
   });
@@ -250,15 +214,7 @@ it.each([
   expect(result.current.write.isSuccess).toBe(true);
   expect(write).toHaveBeenCalledTimes(1);
   expect(client.getQueryData(collectionKeys.detail(previous.id))).toEqual(previous);
-  expect(listCollectionItems).toHaveBeenCalledWith({
-    path: {
-      collectionId: previous.id,
-    },
-    query: {
-      cursor: 'later-members',
-      limit: 100,
-    },
-  });
+  expect(listCollectionItems).not.toHaveBeenCalled();
   expect(invalidate).toHaveBeenCalledWith({
     queryKey: collectionKeys.detail(previous.id),
   });
@@ -302,9 +258,8 @@ it('removes an accepted game from batch retry after a failed refresh and retries
   const user = userEvent.setup();
   const builder = (collection: CollectionDetailView) => (
     <QueryClientProvider client={client}>
-      <CollectionBuild
+      <ContributorGamePicker
         collection={collection}
-        canEdit
         onBusyChange={vi.fn()}
       />
     </QueryClientProvider>

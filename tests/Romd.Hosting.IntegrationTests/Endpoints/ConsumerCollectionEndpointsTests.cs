@@ -532,6 +532,7 @@ public sealed class ConsumerCollectionEndpointsTests
             await context.PublishOriginalRomsAsync();
 
             await context.SaveChangesAsync();
+            await context.SeedPublishedShelvesAsync(library.Id);
 
             return new CollectionScenario(library.Id, platform.Id, collection.Id, platform.CanonicalKey!);
         }

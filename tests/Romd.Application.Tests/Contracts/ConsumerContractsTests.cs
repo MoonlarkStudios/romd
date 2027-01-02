@@ -140,7 +140,7 @@ public class ConsumerContractsTests
         var lines = new List<string>
         {
             "# Consumer DTO snapshot; scope rules in docs/decisions/plane-ownership.md.",
-            "# Scope is implicit /api/me and /api/me/library library context.",
+            "# Library membership is verified live for the selected or starting library.",
             "# Collections are consumer-read-only browse projections; titles expose owned Releases.",
             ""
         };

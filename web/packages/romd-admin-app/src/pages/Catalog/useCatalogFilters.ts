@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import type { TitleStatus } from '../../components/Title/enrichmentPresentation';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
@@ -98,12 +106,24 @@ export function useCatalogFilters(options: UseCatalogFiltersOptions = {}): UseCa
   const lockedTracked = lockedFilters?.tracked;
   const [searchParams, updateSearchParams] = useSearchParams();
   const { state } = useLocation();
-  const setSearchParams = useCallback<typeof updateSearchParams>(
-    (next, options) =>
+  // Router updates can overlap. Compose edits against the latest requested
+  // filters until navigation commits, including when two selects change quickly.
+  const latest = useRef(searchParams);
+  useLayoutEffect(() => {
+    latest.current = searchParams;
+  }, [
+    searchParams,
+  ]);
+  const setSearchParams = useCallback(
+    (edit: (prev: URLSearchParams) => URLSearchParams) => {
+      const next = edit(latest.current);
+      if (next.toString() === latest.current.toString()) return;
+      latest.current = next;
       updateSearchParams(next, {
         state,
-        ...options,
-      }),
+        replace: true,
+      });
+    },
     [
       state,
       updateSearchParams,
@@ -184,28 +204,23 @@ export function useCatalogFilters(options: UseCatalogFiltersOptions = {}): UseCa
 
   // Sync debounced search to URL
   useEffect(() => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
 
-        if (debouncedSearch === '') {
-          next.delete('q');
-          if (next.get('sortBy') === 'relevance') {
-            next.delete('sortBy');
-          }
-        } else {
-          next.set('q', debouncedSearch);
-          if (!prev.get('sortBy')) {
-            next.set('sortBy', 'relevance');
-          }
+      if (debouncedSearch === '') {
+        next.delete('q');
+        if (next.get('sortBy') === 'relevance') {
+          next.delete('sortBy');
         }
+      } else {
+        next.set('q', debouncedSearch);
+        if (!prev.get('sortBy')) {
+          next.set('sortBy', 'relevance');
+        }
+      }
 
-        return next;
-      },
-      {
-        replace: true,
-      },
-    );
+      return next;
+    });
   }, [
     debouncedSearch,
     setSearchParams,
@@ -226,16 +241,11 @@ export function useCatalogFilters(options: UseCatalogFiltersOptions = {}): UseCa
       return;
     }
 
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete('systemKey');
-        return next;
-      },
-      {
-        replace: true,
-      },
-    );
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('systemKey');
+      return next;
+    });
   }, [
     lockedPlatformId,
     searchParams,
@@ -247,16 +257,11 @@ export function useCatalogFilters(options: UseCatalogFiltersOptions = {}): UseCa
       return;
     }
 
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete('tracked');
-        return next;
-      },
-      {
-        replace: true,
-      },
-    );
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('tracked');
+      return next;
+    });
   }, [
     lockedTracked,
     searchParams,
@@ -265,17 +270,12 @@ export function useCatalogFilters(options: UseCatalogFiltersOptions = {}): UseCa
 
   useEffect(() => {
     if (legacyView !== 'missing' && legacyView !== 'upgrades') return;
-    setSearchParams(
-      (previous) => {
-        const next = new URLSearchParams(previous);
-        next.set('view', 'tracked');
-        if (!next.has('releaseReview')) next.set('releaseReview', legacyView);
-        return next;
-      },
-      {
-        replace: true,
-      },
-    );
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.set('view', 'tracked');
+      if (!next.has('releaseReview')) next.set('releaseReview', legacyView);
+      return next;
+    });
   }, [
     legacyView,
     setSearchParams,
@@ -292,19 +292,14 @@ export function useCatalogFilters(options: UseCatalogFiltersOptions = {}): UseCa
       return;
     }
 
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete('enrichment');
-        for (const value of urlEnrichment) next.append('enrichment', value);
-        if (urlEnrichmentStatus) next.set('enrichmentStatus', urlEnrichmentStatus);
-        else next.delete('enrichmentStatus');
-        return next;
-      },
-      {
-        replace: true,
-      },
-    );
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('enrichment');
+      for (const value of urlEnrichment) next.append('enrichment', value);
+      if (urlEnrichmentStatus) next.set('enrichmentStatus', urlEnrichmentStatus);
+      else next.delete('enrichmentStatus');
+      return next;
+    });
   }, [
     searchParams,
     setSearchParams,
@@ -319,42 +314,33 @@ export function useCatalogFilters(options: UseCatalogFiltersOptions = {}): UseCa
         return;
       }
 
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          const paramName = getFilterParamName(key);
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        const paramName = getFilterParamName(key);
 
-          if (value === null || value === '' || value === undefined) {
-            next.delete(paramName);
-          } else if (Array.isArray(value)) {
-            next.delete(paramName);
-            for (const item of canonicalEnrichment(value)) next.append(paramName, item);
-          } else if (
-            key === 'releaseCompleteness' ||
-            key === 'tracked' ||
-            key === 'releaseReview'
-          ) {
-            // Only set the param when not 'all' (all is the default)
-            if (value !== 'all') {
-              next.set(paramName, String(value));
-            } else {
-              next.delete(paramName);
-            }
-          } else {
+        if (value === null || value === '' || value === undefined) {
+          next.delete(paramName);
+        } else if (Array.isArray(value)) {
+          next.delete(paramName);
+          for (const item of canonicalEnrichment(value)) next.append(paramName, item);
+        } else if (key === 'releaseCompleteness' || key === 'tracked' || key === 'releaseReview') {
+          // Only set the param when not 'all' (all is the default)
+          if (value !== 'all') {
             next.set(paramName, String(value));
+          } else {
+            next.delete(paramName);
           }
+        } else {
+          next.set(paramName, String(value));
+        }
 
-          // If switching to relevance sort without a query, switch to name instead
-          if (key === 'sortBy' && value === 'relevance' && !next.get('q')) {
-            next.set('sortBy', 'name');
-          }
+        // If switching to relevance sort without a query, switch to name instead
+        if (key === 'sortBy' && value === 'relevance' && !next.get('q')) {
+          next.set('sortBy', 'name');
+        }
 
-          return next;
-        },
-        {
-          replace: true,
-        },
-      );
+        return next;
+      });
     },
     [
       lockedPlatformId,
@@ -364,20 +350,15 @@ export function useCatalogFilters(options: UseCatalogFiltersOptions = {}): UseCa
   );
 
   const clearFilters = useCallback(() => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
 
-        for (const key of FILTER_PARAM_KEYS) {
-          next.delete(key);
-        }
+      for (const key of FILTER_PARAM_KEYS) {
+        next.delete(key);
+      }
 
-        return next;
-      },
-      {
-        replace: true,
-      },
-    );
+      return next;
+    });
     setSearchInput('');
   }, [
     setSearchParams,

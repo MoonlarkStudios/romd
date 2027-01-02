@@ -9,6 +9,11 @@ public sealed record Library
     /// <summary>Attached collection IDs, populated by the library list query.</summary>
     public IReadOnlyList<string>? CollectionIds { get; init; }
     public LibraryConfiguration? Configuration { get; init; }
+    /// <summary>Compact setup reads omit both individual ID lists. Supply the revision in If-Match to edit sources and limits.</summary>
+    public string? Revision { get; init; }
+    public int HandpickedCount { get; init; }
+    public int ExcludedCount { get; init; }
+    public int CatalogRuleCount { get; init; }
     public required string ConfigurationState { get; init; }
     public string? ConfigurationError { get; init; }
     /// <summary>Whether the bootstrap library has ever been published. Null for other libraries.</summary>

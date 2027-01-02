@@ -12,6 +12,8 @@ using Romd.Admin.Application.Libraries.Commands.DeleteLibrary;
 using Romd.Admin.Application.Libraries.Commands.ForceMaterializeLibrary;
 using Romd.Admin.Application.Libraries.Commands.UpdateLibrary;
 using Romd.Admin.Application.Users;
+using Romd.Admin.Application.Users.Commands.ChangeLibraryAccess;
+using Romd.Contracts.Management.Users;
 using Romd.Admin.Application.Users.Commands.AssignDefaultLibraryToUsers;
 using Romd.Admin.Application.Users.Commands.AssignUserLibrary;
 using Romd.Admin.Application.Users.Commands.AssignUserRole;
@@ -41,6 +43,44 @@ namespace Romd.Infrastructure.Tests.Identity;
 public sealed class UserLibraryTransactionSettlementTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch.AddDays(1000);
+
+    [Fact]
+    public async Task ChangeLibraryAccess_PinStaysOnOriginalGrantAndRemovalPermanentlyRevokesIt()
+    {
+        await using var database = PostgreSqlTestDatabase.Create();
+        await using var provider = CreateServices(database);
+        var seed = await SeedAsync(database);
+        async Task Change(LibraryAccessAction action, int id)
+        {
+            await using var scope = provider.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<RomdDbContext>();
+            var store = ActivatorUtilities.CreateInstance<UserLibraryAccessStore>(scope.ServiceProvider);
+            var before = (await store.ReadAsync(seed.UserId, false, default)).Value.ToResponse();
+            var result = await new ChangeLibraryAccessCommandHandler(store, new LibraryRepository(db), new EfUnitOfWork(db),
+                new FixedClock(), NullLogger<ChangeLibraryAccessCommandHandler>.Instance)
+                .HandleAsync(new(seed.UserId, new(action, IdCoder.Encode(id)), RevisionPrecondition.For(before.Revision)));
+            result.IsError.ShouldBeFalse();
+        }
+
+        await Change(LibraryAccessAction.Add, seed.DefaultId);
+        await using var read = database.CreateContext();
+        var connections = new VfsConnectionStore(read, new FixedClock());
+        await using var transaction = await read.Database.BeginTransactionAsync();
+        var issued = (await connections.CreateAsync(seed.UserId, "Original", default)).Value;
+        await read.SaveChangesAsync();
+        await transaction.CommitAsync();
+        read.ChangeTracker.Clear();
+
+        await Change(LibraryAccessAction.Add, seed.TargetId);
+        await Change(LibraryAccessAction.SetStarting, seed.TargetId);
+        var pin = await connections.AuthenticateAsync(issued.Connection.Username, issued.Password, default);
+        pin.ShouldNotBeNull().LibraryId.ShouldBe(seed.DefaultId);
+        await Change(LibraryAccessAction.Remove, seed.DefaultId);
+        await Change(LibraryAccessAction.Add, seed.DefaultId);
+        (await connections.AuthenticateAsync(issued.Connection.Username, issued.Password, default)).ShouldBeNull();
+        (await read.VfsConnections.SingleAsync()).RevokedAt.ShouldNotBeNull();
+        (await read.AdminAuditEvents.CountAsync(row => row.Action == "Library access changed")).ShouldBe(5);
+    }
 
     [Fact]
     public async Task Assign_StaleUnassignAndRepeatedMove_DoNotRevokeCurrentAccess()

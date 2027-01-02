@@ -169,6 +169,8 @@ describe('Catalog tracking affordance', () => {
     const toolbar = screen.getByRole('region', {
       name: 'Selection actions',
     });
+    expect(within(toolbar).queryByText(/Select all .*match/)).toBeNull();
+    expect(within(toolbar).queryByText('Add to…')).toBeNull();
     expect(
       within(toolbar).queryByRole('button', {
         name: 'Track',

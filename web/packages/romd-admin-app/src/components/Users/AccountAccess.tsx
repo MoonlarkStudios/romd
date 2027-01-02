@@ -1,10 +1,9 @@
 import { Alert, Button, Group, Modal, Skeleton, Stack, Text } from '@mantine/core';
-import { getLibraryAccountAccess, type Library, type User } from '@romd/admin-api-client';
+import { getLibraryAccountAccess, type User } from '@romd/admin-api-client';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { ApiClientError } from '../../hooks/api/useLibraryManagement';
-import { useAssignUserLibrary, userKeys } from '../../hooks/api/useUsers';
+import { userKeys } from '../../hooks/api/useUsers';
 import { TitleSearchSelect } from '../TitleSearchSelect';
 import { workspaceActionProps } from '../Workspace/workspaceActions';
 
@@ -18,10 +17,12 @@ const unavailableAccess: Record<string, string> = {
 
 export function AccountAccess({
   account,
+  libraryId,
   close,
   showAccountLink = false,
 }: {
   account: User;
+  libraryId?: string;
   close: () => void;
   showAccountLink?: boolean;
 }) {
@@ -31,6 +32,7 @@ export function AccountAccess({
       ...userKeys.all,
       'library-access',
       account.id,
+      libraryId,
       titleId,
     ],
     queryFn: async ({ signal }) => {
@@ -39,10 +41,13 @@ export function AccountAccess({
           userId: account.id,
         },
         query: {
+          libraryId,
           titleId: titleId ?? undefined,
         },
         signal,
       });
+      if (result.response?.status === 404)
+        throw new Error('This membership is no longer available.');
       if (result.error || !result.data) throw new Error('Could not check library access.');
       return result.data;
     },
@@ -116,8 +121,8 @@ export function AccountAccess({
             role="status"
           >
             {access.selectedGameVisible
-              ? 'This game is visible to this account.'
-              : 'This game is hidden from this account.'}
+              ? `Visible in ${access.libraryName}.`
+              : `Hidden in ${access.libraryName}.`}
           </Text>
         )}
         <Group gap="xs">
@@ -134,120 +139,10 @@ export function AccountAccess({
           {showAccountLink && (
             <Button
               component={Link}
-              to={`/users/${account.id}`}
+              to={`/users/${account.id}?tab=access`}
               variant="subtle"
             >
               Open account
-            </Button>
-          )}
-        </Group>
-      </Stack>
-    </Modal>
-  );
-}
-
-export type LibraryChange = {
-  account: User;
-  currentLibrary?: string;
-  destination: Library | null;
-};
-
-export function LibraryAssignmentDialog({
-  change,
-  close,
-  saved,
-  reviewCurrent,
-}: {
-  change: LibraryChange;
-  close: () => void;
-  saved: (account: User) => void;
-  reviewCurrent: () => void;
-}) {
-  const { account, currentLibrary, destination } = change;
-  const assign = useAssignUserLibrary();
-  const conflict = assign.error instanceof ApiClientError && assign.error.status === 412;
-  const cancel = conflict ? reviewCurrent : close;
-  const source = currentLibrary ?? 'the current library';
-  return (
-    <Modal
-      opened
-      onClose={cancel}
-      title={
-        destination
-          ? account.libraryId
-            ? 'Move to another library'
-            : 'Assign library'
-          : 'Unassign library'
-      }
-      closeOnClickOutside={!assign.isPending}
-      closeOnEscape={!assign.isPending}
-      withCloseButton={!assign.isPending}
-      centered
-    >
-      <Stack gap="sm">
-        <Text
-          size="sm"
-          style={{
-            overflowWrap: 'anywhere',
-          }}
-        >
-          {destination
-            ? account.libraryId
-              ? `Move ${account.email} from ${source} to ${destination.name}.`
-              : `Assign ${account.email} to ${destination.name}.`
-            : `Remove ${account.email} from ${source}. They will have no library access.`}
-        </Text>
-        {destination && !destination.lastMaterializedAt && (
-          <Alert color="yellow">This person will get access after the library is published.</Alert>
-        )}
-        <Text size="sm">
-          Any active sessions for this account will end. The person will need to sign in again.
-        </Text>
-        {assign.isError && (
-          <Alert color="red">
-            {conflict
-              ? 'The assignment changed. Review the current library before trying again.'
-              : assign.error.message}
-          </Alert>
-        )}
-        <Group justify="end">
-          <Button
-            variant="default"
-            disabled={assign.isPending}
-            onClick={cancel}
-          >
-            Cancel
-          </Button>
-          {conflict ? (
-            <Button
-              {...workspaceActionProps}
-              onClick={reviewCurrent}
-            >
-              Review current assignment
-            </Button>
-          ) : (
-            <Button
-              {...workspaceActionProps}
-              color={destination ? undefined : 'red'}
-              loading={assign.isPending}
-              onClick={() =>
-                assign.mutate(
-                  {
-                    userId: account.id,
-                    libraryId: destination?.id ?? null,
-                    expectedRevision: account.assignmentRevision,
-                  },
-                  {
-                    onSuccess: saved,
-                  },
-                )
-              }
-            >
-              {destination
-                ? account.libraryId
-                  ? 'Move account'
-                  : 'Assign account'
-                : 'Unassign account'}
             </Button>
           )}
         </Group>

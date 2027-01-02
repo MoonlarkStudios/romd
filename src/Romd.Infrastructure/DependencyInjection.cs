@@ -17,6 +17,7 @@ using Romd.Admin.Application.Artwork;
 using Romd.Admin.Application.Artwork.Providers;
 using Romd.Admin.Application.Artwork.Settings;
 using Romd.Admin.Application.Catalog;
+using Romd.Admin.Application.Bundles;
 using Romd.Admin.Application.Collections;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Common.Realtime;
@@ -508,6 +509,10 @@ public static class DependencyInjection
     {
         services.TryAddScoped<ILibraryCandidateReader, MaterializationDataProvider>();
         services.AddScoped<ILibraryDraftEvaluator, LibraryDraftEvaluator>();
+        services.AddScoped<IBundlePlanner, LibraryDraftEvaluator>();
+        services.AddScoped<IBundleRepository, BundleRepository>();
+        services.AddScoped<Romd.Admin.Application.Libraries.Queries.BrowseLibrary.ILibraryBrowser, LibraryDraftEvaluator>();
+        services.AddScoped<Romd.Admin.Application.Libraries.ILiveCuration, LibraryDraftEvaluator>();
         services.AddScoped<ITaxonomyResolver<Region>>(sp =>
             new TaxonomyResolver<Region>(
                 sp.GetRequiredService<ITaxonomyRepository<Region>>(),
@@ -732,6 +737,8 @@ public static class DependencyInjection
         services.AddScoped<IRematerializationService, RematerializationService>();
         services.AddScoped<IMetadataRematerializationQueue, MetadataRematerializationQueue>();
         services.AddHostedService<MetadataRematerializationWorker>();
+        services.AddScoped<ISmartCollectionRefreshStore, CollectionRepository>();
+        services.AddHostedService<SmartCollectionWorker>();
         services.AddScoped<IMaterializationDataProvider, MaterializationDataProvider>();
         services.AddScoped<ILibraryPublicationTransactionFactory, EfUnitOfWork>();
         services.AddScoped<ILibraryMaterializationService, LibraryMaterializationService>();
@@ -1146,6 +1153,8 @@ public static class DependencyInjection
         services.AddScoped<ICollectionRepository, CollectionRepository>();
         services.AddScoped<ICollectionCoverMediaReader, Romd.Persistence.Queries.CollectionCoverMediaReader>();
         services.AddScoped<ISearchRepository, SearchRepository>();
+        services.AddScoped<Romd.Admin.Application.Curation.Queries.CaptureCatalogGames.CatalogCaptureService>();
+        services.AddScoped<Romd.Admin.Application.Curation.ISelectionReceipts, SelectionReceipts>();
         services.AddScoped<UploadJobRepository>();
         services.AddScoped<IUploadJobRepository>(sp => sp.GetRequiredService<UploadJobRepository>());
         services.AddScoped<IUploadJobAcceptance>(sp => sp.GetRequiredService<UploadJobRepository>());
@@ -1221,6 +1230,7 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         services.AddScoped<IReadSnapshotTransactionFactory, EfReadSnapshotTransactionFactory>();
         services.AddScoped<IUserAdministration, UserAdministration>();
+        services.AddScoped<IUserLibraryAccessStore, UserLibraryAccessStore>();
         services.AddScoped<IAccountLifecycle, Romd.Persistence.Identity.AccountLifecycle>();
         services.AddScoped<Romd.Admin.Application.Users.Queries.GetUserDirectory.IUserDirectoryReader, Romd.Persistence.Queries.UserDirectoryReader>();
         services.AddScoped<Romd.Admin.Application.Users.Queries.GetLibraryAccountAccess.ILibraryAccountAccessReader, Romd.Persistence.Queries.LibraryAccountAccessReader>();
@@ -1269,6 +1279,8 @@ public static class DependencyInjection
         services.AddScoped<IConsumerBiosRepository, ConsumerBiosRepository>();
         services.AddScoped<IConsumerCollectionReadRepository, CollectionRepository>();
         services.AddScoped<IConsumerLibraryContextRepository, LibraryRepository>();
+        services.AddScoped<ConsumerLibrarySelection>();
+        services.AddScoped<IConsumerLibraryDirectoryReader, Romd.Persistence.Queries.ConsumerLibraryDirectoryReader>();
         services.AddScoped<Romd.Consumer.Application.Libraries.Queries.GetCurrentLibraryPublication.IConsumerLibraryVersionReader, Romd.Persistence.Queries.ConsumerLibraryVersionReader>();
         services.AddScoped<IConsumerPasswordPolicy, ConsumerPasswordPolicy>();
         services.AddScoped<ConsumerAccountService>();
