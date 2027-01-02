@@ -32,6 +32,7 @@ interface PreviewProps {
   collectionId?: string;
   onInspect: (title: LibraryPreviewTitle) => void;
   onReview: () => void;
+  onEditShelves?: () => void;
 }
 
 export function AudiencePreview(props: PreviewProps) {
@@ -178,12 +179,31 @@ export function AudiencePreview(props: PreviewProps) {
   );
 }
 
+function shelfGuidance(
+  section: PreviewNavigation['section'],
+  shelves: ShelfCollection[],
+  visible: ShelfCollection[],
+) {
+  if (section === 'collections' && !visible.length)
+    return shelves.length
+      ? 'These shelves have no games this audience can see.'
+      : 'Add a shelf to show a collection here.';
+  if (section !== 'home' || visible.some((item) => item.isFeatured)) return;
+  if (shelves.some((item) => item.isFeatured))
+    return 'Starred shelves have no games this audience can see.';
+  if (visible.length) return 'Star a shelf to feature it on Home.';
+  return shelves.length
+    ? 'Shelves need visible games and a star to appear on Home.'
+    : 'Add a shelf and star it to feature it on Home.';
+}
+
 function PreviewContent({
   device,
   stats,
   group,
   nav,
   collectionId,
+  onEditShelves,
   onReview,
   onInspect,
 }: PreviewProps & {
@@ -244,80 +264,106 @@ function PreviewContent({
   const screen = previewDevices[device];
   const reviewing = !!nav.filter && nav.filter !== 'Draft';
 
+  const guidance =
+    nav.mode === 'Draft' && !collectionId && shelfGuidance(nav.section, shelves, visible);
+
   return (
-    <section
-      className={classes.window}
-      style={{
-        maxWidth: reviewing ? undefined : screen.width,
-      }}
-      aria-label={collectionId ? 'Collection preview' : 'Library preview'}
-    >
-      {!collectionId && (
-        <div className={classes.browserBar}>
-          <div
-            aria-hidden
-            className={classes.dots}
-          >
-            <span />
-          </div>
-          <SectionTabs
-            label="Audience content"
-            current={nav.section === 'shelf' ? 'collections' : nav.section}
-            state={nav.state}
-            items={[
-              {
-                id: 'home',
-                label: 'Home',
-                to: nav.sectionHref('home'),
-              },
-              {
-                id: 'collections',
-                label: 'Collections',
-                count: visible.length,
-                to: nav.sectionHref('collections'),
-              },
-              {
-                id: 'games',
-                label: 'Games',
-                count: count ?? undefined,
-                to: nav.sectionHref('games'),
-              },
-            ]}
-          />
+    <>
+      {onEditShelves && guidance && (
+        <Group
+          gap="xs"
+          justify="center"
+        >
           <Text
-            className={classes.resolution}
-            size="xs"
+            size="sm"
             c="dimmed"
           >
-            {reviewing ? 'Review' : `${screen.width} px wide`}
+            {guidance}
           </Text>
-        </div>
+          <Button
+            {...workspaceActionProps}
+            variant="light"
+            size="compact-sm"
+            onClick={onEditShelves}
+          >
+            Edit shelves
+          </Button>
+        </Group>
       )}
-      {nav.section === 'home' ? (
-        <AudienceHome
-          device={device}
-          group={group}
-          visible={visible}
-          nav={nav}
-        />
-      ) : nav.section === 'collections' ? (
-        <Directory
-          device={device}
-          visible={visible}
-          nav={nav}
-        />
-      ) : (
-        <AudienceGames
-          key={nav.shelf ?? nav.section}
-          device={device}
-          group={group}
-          nav={nav}
-          shelf={shelf}
-          onInspect={onInspect}
-          total={current?.totalCount}
-          collectionWorkspace={!!collectionId}
-        />
-      )}
-    </section>
+      <section
+        className={classes.window}
+        style={{
+          maxWidth: reviewing ? undefined : screen.width,
+        }}
+        aria-label={collectionId ? 'Collection preview' : 'Library preview'}
+      >
+        {!collectionId && (
+          <div className={classes.browserBar}>
+            <div
+              aria-hidden
+              className={classes.dots}
+            >
+              <span />
+            </div>
+            <SectionTabs
+              label="Audience content"
+              current={nav.section === 'shelf' ? 'collections' : nav.section}
+              state={nav.state}
+              items={[
+                {
+                  id: 'home',
+                  label: 'Home',
+                  to: nav.sectionHref('home'),
+                },
+                {
+                  id: 'collections',
+                  label: 'Collections',
+                  count: visible.length,
+                  to: nav.sectionHref('collections'),
+                },
+                {
+                  id: 'games',
+                  label: 'Games',
+                  count: count ?? undefined,
+                  to: nav.sectionHref('games'),
+                },
+              ]}
+            />
+            <Text
+              className={classes.resolution}
+              size="xs"
+              c="dimmed"
+            >
+              {reviewing ? 'Review' : `${screen.width} px wide`}
+            </Text>
+          </div>
+        )}
+        {nav.section === 'home' ? (
+          <AudienceHome
+            device={device}
+            group={group}
+            visible={visible}
+            nav={nav}
+          />
+        ) : nav.section === 'collections' ? (
+          <Directory
+            device={device}
+            visible={visible}
+            nav={nav}
+          />
+        ) : (
+          <AudienceGames
+            key={nav.shelf ?? nav.section}
+            device={device}
+            group={group}
+            nav={nav}
+            shelf={shelf}
+            onInspect={onInspect}
+            total={current?.totalCount}
+            collectionWorkspace={!!collectionId}
+          />
+        )}
+      </section>
+    </>
   );
 }

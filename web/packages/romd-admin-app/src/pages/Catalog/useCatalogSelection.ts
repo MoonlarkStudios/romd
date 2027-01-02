@@ -29,7 +29,7 @@ interface Review {
   exceptions: SkippedGame[];
 }
 
-async function captureMatches({
+export async function captureMatches({
   scope,
   signal,
 }: {

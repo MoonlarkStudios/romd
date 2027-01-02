@@ -13,6 +13,13 @@ export type Destination = {
   readOnly?: boolean;
 };
 
+export const recentDestinationsKey = (actor: string | undefined) =>
+  [
+    'add-to',
+    'recent',
+    actor,
+  ] as const;
+
 export function destinationKey(destination: Destination) {
   return `${destination.target}:${destination.id}`;
 }

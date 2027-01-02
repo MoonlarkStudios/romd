@@ -18,3 +18,25 @@
   .body { height: calc(100dvh - 3.75rem); max-height: none; padding-bottom: max(var(--mantine-spacing-md), env(safe-area-inset-bottom)); }
   .results { max-height: calc(100dvh - 22rem); }
 }
+
+.mode {
+  position: relative;
+  padding: var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-md);
+  border: 1px solid var(--mantine-color-default-border);
+}
+.mode:hover { background: var(--mantine-color-default-hover); }
+.mode[data-selected] {
+  border-color: var(--mantine-primary-color-filled);
+  background: var(--mantine-primary-color-light);
+}
+.creation { margin-inline: -4px; padding-inline: 4px; }
+.mode:has(input[type="radio"]:focus-visible) { outline: 2px solid var(--romd-admin-focus); outline-offset: -3px; }
+.mode > :first-child label { font-weight: 600; cursor: pointer; }
+.mode > :first-child label::after { content: ''; position: absolute; inset: 0; }
+.suggestions {
+  position: relative;
+  margin-block-start: var(--mantine-spacing-sm);
+  margin-inline-start: calc(1.25rem + var(--mantine-spacing-sm));
+}
+.suggestions label { cursor: pointer; }

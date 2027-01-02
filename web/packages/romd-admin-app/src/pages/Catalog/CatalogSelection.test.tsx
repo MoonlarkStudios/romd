@@ -1,11 +1,13 @@
 import type { CatalogTitle } from '@romd/admin-api-client';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { render } from '../../test/utils/render';
 import { finalPage } from '../../test/workspacePages';
 import type { BulkAddTo } from '../Libraries/BulkAddTo';
 import { TitlesLens } from './TitlesLens';
+import { useCatalogFilters } from './useCatalogFilters';
 
 const api = vi.hoisted(() => ({
   listAdminSystems: vi.fn(),
@@ -196,6 +198,43 @@ it('keeps loaded selections fixed when another page arrives and clears only afte
   expect(screen.getByLabelText('Select Alpine Circuit')).not.toBeChecked();
   expect(screen.getByLabelText('Select Coast Drive')).toBeVisible();
   expect(api.captureCatalogGames).not.toHaveBeenCalled();
+  expect(api.batchSetTitleTracking).not.toHaveBeenCalled();
+});
+
+it('keeps both filters when system and genre are chosen before the router finishes navigating', async () => {
+  const { result } = renderHook(() => useCatalogFilters(), {
+    wrapper: MemoryRouter,
+  });
+  await act(async () => {
+    result.current.setFilter('systemKey', 'snes');
+    result.current.setFilter('genre', 'Racing');
+  });
+  expect(result.current.filters).toMatchObject({
+    systemKey: 'snes',
+    genre: 'Racing',
+  });
+});
+
+it('offers every match at the result count before a manual pick', async () => {
+  open();
+  const all = await screen.findByRole('button', {
+    name: 'Select all 223 matches',
+  });
+  expect(screen.getByLabelText('Select loaded titles')).not.toBeChecked();
+  expect(
+    screen.getByRole('combobox', {
+      name: 'Genre',
+    }),
+  ).toHaveValue('Racing');
+  expect(
+    screen.getByRole('button', {
+      name: 'Filters',
+    }),
+  ).toHaveAttribute('aria-expanded', 'false');
+  expect(api.captureCatalogGames).not.toHaveBeenCalled();
+  fireEvent.click(all);
+  expect(await screen.findByText('223 selected · All matches')).toBeVisible();
+  expect(api.captureCatalogGames).toHaveBeenCalledOnce();
   expect(api.batchSetTitleTracking).not.toHaveBeenCalled();
 });
 

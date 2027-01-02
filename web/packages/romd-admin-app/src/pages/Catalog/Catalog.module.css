@@ -1,14 +1,26 @@
 .heading { composes: heading from "../../components/Workspace/Workspace.module.css"; }
 .toolbar { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
 .search { flex: 1 1 300px; min-width: 0; }
-.systemFilter { flex: 0 1 240px; min-width: 180px; }
+.systemFilter { flex: 0 1 13rem; min-width: 0; }
+.genreFilter { flex: 0 1 11rem; min-width: 0; }
+@container inspector-list (max-width: 56rem) {
+  .toolbar .search { flex-basis: 100%; }
+  .systemFilter, .genreFilter { flex: 1 1 0; }
+}
+@container inspector-list (max-width: 32rem) {
+  .moreFilters { padding-inline: var(--mantine-spacing-sm); }
+  .moreFilters :global(.mantine-Button-section[data-position="right"]) { display: none; }
+  .moreFilters :global(.mantine-Button-section[data-position="left"]) { margin: 0; }
+  .moreFilters :global(.mantine-Button-label) { display: none; }
+}
 .resultsToolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--mantine-spacing-xs) var(--mantine-spacing-md); min-height: 36px; }
 .resultCount { min-width: 12ch; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.viewControls { margin-left: auto; }
+.viewControls { margin-inline-start: auto; max-inline-size: 100%; }
+.viewControls > :last-child, .viewControls > button { flex-shrink: 0; }
+.sortTitles { width: 9.375rem; min-inline-size: 0; }
 @media (max-width: 600px) {
   .search { flex-basis: 100%; }
-  .systemFilter { flex: 1; }
-  .viewControls { flex-basis: 100%; justify-content: flex-end; }
+  .viewControls { justify-content: flex-end; }
 }
 .table { composes: table from "../../components/Workspace/WorkspaceTable.module.css"; }
 .selection { width: 32px; }
@@ -80,8 +92,13 @@
   .selectionTools > button [data-position="left"] { display: none; }
 }
 .table th { position: sticky; top: calc(var(--app-shell-header-offset, 60px) + var(--catalog-toolbar-height, 56px)); z-index: 4; background: var(--mantine-color-body); }
-@media (max-width: 600px) {
-  .viewControls { flex-basis: auto; }
+@media (max-width: 23rem) {
+  .catalogViews nav { gap: 0; justify-content: space-between; }
+  .catalogViews nav a { padding-inline: 2px; font-size: var(--mantine-font-size-xs); gap: 4px; }
+}
+@container inspector-list (width < 22rem) {
+  .viewControls > button [data-position="left"] { display: none; }
+  .viewControls > button { padding-inline: var(--mantine-spacing-xs); }
 }
 
 .filterPanel { flex-basis: 100%; min-width: 0; padding: var(--mantine-spacing-md); border: 1px solid var(--mantine-color-default-border); border-radius: var(--mantine-radius-sm); background: var(--mantine-color-body); }

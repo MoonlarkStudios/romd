@@ -24,14 +24,7 @@ import { GameCover } from '../../components/GameCover';
 import { workspaceActionProps } from '../../components/Workspace/workspaceActions';
 import { collectionBehaviorLabel } from '../Collections/collectionBehavior';
 import classes from './AddTo.module.css';
-import { type Destination, destinationKey } from './singleGameSelection';
-
-export const recentDestinationsKey = (actor: string | undefined) =>
-  [
-    'add-to',
-    'recent',
-    actor,
-  ] as const;
+import { type Destination, destinationKey, recentDestinationsKey } from './singleGameSelection';
 
 function useDestinations(
   target: Destination['target'],

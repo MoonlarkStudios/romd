@@ -41,7 +41,8 @@
 }
 
 .content > svg, .row > svg, .option > svg { flex-shrink: 0; }
-.option { cursor: pointer; padding-block: var(--mantine-spacing-sm); }
+.option { padding-block: var(--mantine-spacing-sm); }
+label.option { cursor: pointer; }
 .description { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .description > * { display: block; }
 .icon { color: var(--mantine-primary-color-light-color); }

@@ -78,17 +78,16 @@ Check **Libraries → All Titles → Preview → Draft** before sharing it.
 
 For a narrower audience, try building a library of SNES games.
 
-1. In **Catalog → All titles**, filter to SNES. Check a game and choose
-   **Select all … matches** to include the entire result. Uncheck games
-   to skip them.
-2. Choose **Add to… → New collection** and name the list. **Curated ·
-   Add once** keeps today's games. **Curated · Review suggestions** saves
-   the rule for your review. **Dynamic · Update automatically** follows
-   new matches and drops games that stop matching. Choose **Review
-   collection**, check the games and select **Create collection**.
+1. In **Catalog → All titles**, filter to SNES. Choose **Select all …
+   matches** to include every result. Uncheck any games to skip them.
+2. Choose **Add to… → New collection** and name the list. **Curated**
+   keeps today's games. Check **Keep this filter for suggestions** to
+   review future matches. **Dynamic** automatically adds new matches
+   and removes games that stop matching. Choose **Review collection**,
+   check the games and select **Create collection**.
 3. Open **Libraries → New library**, name it **Living room** and choose
    **Create draft**. In **Edit library**, choose **Add collections…**.
-   Find and check your SNES collection.
+   Check your SNES collection under **Recent** or search for it by name.
 4. Check the predicted game count and choose **Add 1 to draft**.
    To let people browse the SNES collection, drag it to **Shelves** or
    choose **+ Shelf**. Select its star to feature it on Home.

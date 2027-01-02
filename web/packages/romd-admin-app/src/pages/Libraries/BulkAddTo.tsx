@@ -5,7 +5,6 @@ import {
   Button,
   Group,
   Modal,
-  Radio,
   Skeleton,
   Stack,
   Text,
@@ -39,14 +38,16 @@ import { collectionKeys } from '../../hooks/api/useCollectionManagement';
 import { ApiClientError, invalidateLibraries } from '../../hooks/api/useLibraryManagement';
 import { usePermissions } from '../../hooks/usePermissions';
 import { createRequestId } from '../../utils/requestId';
+import { captureMatches } from '../Catalog/useCatalogSelection';
 import classes from './AddTo.module.css';
-import { DestinationPicker, recentDestinationsKey } from './DestinationPicker';
+import { type CollectionMode, CollectionModePicker, canUseAllTitles } from './CollectionModePicker';
+import { DestinationPicker } from './DestinationPicker';
 import { ExceptionReview, refusedGames } from './ExceptionReview';
 import { type Drill, Impact } from './GameSelectionReview';
 import { labels } from './selectionLabels';
-import { type Destination, destinationKey } from './singleGameSelection';
+import { type Destination, destinationKey, recentDestinationsKey } from './singleGameSelection';
 import { applyReviewedSelection, pickLimit, previewSelection } from './useLibraryPicks';
-import { gamesLabel, useSelectionSave } from './useSelectionSave';
+import { addToSuccessId, gamesLabel, useSelectionSave } from './useSelectionSave';
 
 type Game = Pick<CatalogTitle, 'id' | 'name' | 'systemKey'>;
 type Props = {
@@ -150,8 +151,8 @@ export function ReviewGame({
 export function BulkAddTo({
   games,
   live,
-  capture,
-  scope,
+  capture: original,
+  scope: originalScope,
   exceptions,
   onClose,
   onSaved,
@@ -167,9 +168,9 @@ export function BulkAddTo({
   const [destination, choose] = useState<Destination>();
   const [creating, setCreating] = useState(initialName !== undefined);
   const [name, setName] = useState(initialName ?? '');
-  const [mode, setMode] = useState('once');
+  const [mode, setMode] = useState<CollectionMode>('once');
   const [requestId] = useState(createRequestId);
-  const [skips, setSkips] = useState(
+  const [originalSkips, setOriginalSkips] = useState(
     () =>
       new Map(
         exceptions.map((g) => [
@@ -182,8 +183,50 @@ export function BulkAddTo({
   const [drill, setDrill] = useState<Drill>({});
   const [pages, setPages] = useState<string[]>([]);
   const [attempt, recheck] = useState(0);
+  // Dynamic rules never track a title's tracking state. Only an explicit
+  // choice can expand a captured selection. Preserve the original basket
+  // and its exclusions when returning to Curated or closing the dialog.
+  const expandable =
+    !!original && !live && !original.canKeepUpdated && canUseAllTitles(originalScope);
+  const expanded = expandable && creating && mode === 'dynamic';
+  const scope = expanded
+    ? {
+        ...originalScope,
+        tracked: 'all',
+      }
+    : originalScope;
+  const [ruleSkips, setRuleSkips] = useState<Map<string, Game>>();
+  const skips = expanded ? (ruleSkips ?? originalSkips) : originalSkips;
+  function setSkips(next: Map<string, Game>) {
+    if (expanded) setRuleSkips(next);
+    else {
+      setOriginalSkips(next);
+      setRuleSkips(undefined);
+    }
+  }
+  const allTitles = useQuery({
+    queryKey: [
+      'collection-all-titles',
+      actor,
+      scope,
+      requestId,
+    ],
+    enabled: canManageUsers && expanded,
+    queryFn: ({ signal }) =>
+      captureMatches({
+        scope,
+        signal,
+      }),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+    networkMode: 'always',
+  });
+  const capture = expanded ? allTitles.data : original;
+  const checked =
+    !expanded || (!!capture?.canKeepUpdated && allTitles.isSuccess && !allTitles.isFetching);
   const count = live?.selected ?? (capture?.count ?? games.length) - skips.size;
-  const canFollow = live ? !!live.dynamicScope : capture?.canKeepUpdated;
+  const canFollow = live ? !!live.dynamicScope : !!original?.canKeepUpdated;
   const liveSummary =
     live &&
     [
@@ -229,7 +272,7 @@ export function BulkAddTo({
       cursor,
       attempt,
     ],
-    enabled: canManageUsers && reviewing && (!creating || !!name.trim()),
+    enabled: canManageUsers && checked && reviewing && (!creating || !!name.trim()),
     gcTime: 0,
     staleTime: Infinity,
     retry: false,
@@ -279,6 +322,7 @@ export function BulkAddTo({
           queryKey: collectionKeys.all,
         });
       const id = notifications.show({
+        id: addToSuccessId,
         color: 'teal',
         icon: <IconCheck size={17} />,
         title: (creating ? 'Created ' : 'Added to ') + savedName + (collection ? '' : ' draft'),
@@ -342,7 +386,7 @@ export function BulkAddTo({
     if (mode === 'dynamic')
       return live
         ? `${filterLabel(scope)} · Follows the full catalog and remembers exclusions. No libraries linked.`
-        : 'Updates automatically and remembers skips.';
+        : 'New matches join automatically. Games that stop matching leave. Skips stay in place.';
     if (mode === 'review') return 'Review future matches and keep skips.';
     return live
       ? 'Add once in selection order. No libraries linked.'
@@ -368,7 +412,15 @@ export function BulkAddTo({
       closeOnClickOutside={!locked}
       closeOnEscape={!locked}
       size="lg"
-      title={reviewing ? 'Review addition' : creating ? 'New collection' : 'Add to'}
+      title={
+        reviewing
+          ? creating
+            ? 'Review collection'
+            : 'Review addition'
+          : creating
+            ? 'New collection'
+            : 'Add to'
+      }
       classNames={{
         body: classes.body,
       }}
@@ -376,7 +428,7 @@ export function BulkAddTo({
         disabled: pending,
       }}
       onClose={() => {
-        if (!pending) onClose(skips);
+        if (!pending) onClose(originalSkips);
       }}
     >
       <Group
@@ -389,7 +441,11 @@ export function BulkAddTo({
             fw={650}
             aria-live="polite"
           >
-            {count.toLocaleString()} selected
+            {!checked
+              ? allTitles.isFetching
+                ? 'Checking all titles…'
+                : 'Could not confirm matches'
+              : `${Math.max(0, count).toLocaleString()} selected`}
             {skips.size > 0 && ` · ${skips.size.toLocaleString()} skipped`}
           </Text>
           <Text
@@ -397,13 +453,17 @@ export function BulkAddTo({
             c="dimmed"
             lineClamp={2}
           >
-            {live
-              ? liveSummary
-              : capture
-                ? filterLabel(scope)
-                : games.length <= 2
-                  ? games.map((g) => g.name).join(' · ')
-                  : 'Individually selected games'}
+            {expanded
+              ? filterLabel(scope) === 'Entire catalog'
+                ? 'All titles'
+                : `All titles · ${filterLabel(scope)}`
+              : live
+                ? liveSummary
+                : capture
+                  ? filterLabel(scope)
+                  : games.length <= 2
+                    ? games.map((g) => g.name).join(' · ')
+                    : 'Individually selected games'}
           </Text>
         </div>
         {skips.size > 0 && (
@@ -484,10 +544,10 @@ export function BulkAddTo({
       )}
       {creating && !reviewing && (
         <form
-          className={classes.review}
+          className={`${classes.review} ${classes.creation}`}
           onSubmit={(e) => {
             e.preventDefault();
-            if (name.trim())
+            if (name.trim() && checked && (!expanded || count > 0))
               choose({
                 target: 'Collection',
                 id: '',
@@ -506,65 +566,55 @@ export function BulkAddTo({
               placeholder="SNES racers"
               onChange={(e) => setName(e.currentTarget.value)}
             />
-            <Radio.Group
-              value={mode}
+            <CollectionModePicker
+              mode={mode}
               onChange={(next) => {
                 if (live && next !== mode) setSkips(new Map());
                 setMode(next);
               }}
-              label="How should this collection grow?"
-            >
-              <Stack
-                gap="sm"
-                mt="xs"
-              >
-                <Radio
-                  value="once"
-                  label="Curated · Add once"
-                  description={
-                    live
-                      ? 'Keep these games in selection order. Arrange them anytime.'
-                      : 'Keep this selection in title order. Add or arrange games whenever you like.'
-                  }
-                />
-                {canFollow && (
-                  <>
-                    <Radio
-                      value="dynamic"
-                      label="Dynamic · Update automatically"
-                      description={
-                        live
-                          ? scope.systemKey || scope.genre
-                            ? `Follow ${filterLabel(scope)} across the full catalog. Matches update automatically. Exclusions stay in place.`
-                            : 'Include the entire catalog, even games outside this library. New games join automatically. Exclusions stay in place.'
-                          : 'New matches join automatically. Games that stop matching leave. Your skips stay in place.'
-                      }
-                    />
-                    {!live && (
-                      <Radio
-                        value="review"
-                        label="Curated · Review suggestions"
-                        description="Keep the filter and your skips. Choose when to apply changes."
-                      />
-                    )}
-                  </>
-                )}
-              </Stack>
-            </Radio.Group>
-            {!canFollow && (
-              <Text
-                size="sm"
-                c="dimmed"
-              >
-                {live?.dynamicUnavailableReason ??
-                  capture?.reason ??
-                  'To keep a filter updated, choose all matches in Catalog.'}
-              </Text>
-            )}
+              canFollow={canFollow}
+              live={!!live}
+              scope={originalScope}
+              filter={filterLabel(originalScope)}
+              reason={live?.dynamicUnavailableReason ?? original?.reason}
+              expandable={expandable}
+            />
+            {expanded &&
+              original &&
+              (allTitles.isError || (allTitles.isSuccess && !allTitles.data.canKeepUpdated) ? (
+                <Alert
+                  color="orange"
+                  role="alert"
+                >
+                  {allTitles.error?.message ??
+                    allTitles.data?.reason ??
+                    'This filter cannot update automatically.'}
+                  <Button
+                    variant="subtle"
+                    size="compact-sm"
+                    onClick={() => void allTitles.refetch()}
+                  >
+                    Retry
+                  </Button>
+                </Alert>
+              ) : (
+                checked &&
+                capture && (
+                  <Text
+                    size="sm"
+                    role="status"
+                  >
+                    {capture.count.toLocaleString()} {capture.count === 1 ? 'match' : 'matches'}{' '}
+                    across All titles before skips.
+                    {capture.count !== original.count &&
+                      ` Previously ${original.count.toLocaleString()} ${originalScope.tracked}.`}
+                  </Text>
+                )
+              ))}
             <Button
               {...workspaceActionProps}
               type="submit"
-              disabled={!name.trim()}
+              disabled={!name.trim() || !checked || (expanded && count < 1)}
             >
               Review collection
             </Button>
@@ -632,7 +682,19 @@ export function BulkAddTo({
                     >
                       Review again
                     </Button>
-                    {capture && onRecapture && (
+                    {expanded && (
+                      <Button
+                        size="compact-sm"
+                        variant="subtle"
+                        onClick={() => {
+                          back();
+                          void allTitles.refetch();
+                        }}
+                      >
+                        Check all titles again
+                      </Button>
+                    )}
+                    {!expanded && capture && onRecapture && (
                       <Button
                         size="compact-sm"
                         variant="subtle"
@@ -795,7 +857,14 @@ export function BulkAddTo({
               <Button
                 {...workspaceActionProps}
                 {...buttonProps}
-                disabled={pending || !preview?.reviewKey || !added || !!error || blocked.length > 0}
+                disabled={
+                  !checked ||
+                  pending ||
+                  !preview?.reviewKey ||
+                  !added ||
+                  !!error ||
+                  blocked.length > 0
+                }
                 leftSection={<IconPlus size={16} />}
                 onClick={() => {
                   if (preview?.reviewKey)

@@ -33,6 +33,21 @@ export function CatalogSelectionActions({
   const active = !!selected.length || matching != null || !!bulk?.capturing || !!bulk?.error;
   const disabled = busy || bulk?.capturing;
   const overLimit = matching == null && count > selectionLimit;
+  const selectMatches = bulk && matching == null && bulk.total != null && bulk.total > 0 && (
+    <Button
+      {...workspaceActionProps}
+      variant="subtle"
+      size="compact-sm"
+      disabled={disabled}
+      loading={bulk.capturing}
+      onClick={bulk.onCapture}
+    >
+      Select all {bulk.total.toLocaleString()} {bulk.total === 1 ? 'match' : 'matches'}
+    </Button>
+  );
+  // Offer the full result before requiring a manual pick. Once a selection
+  // exists the same action belongs beside the count in the selection bar.
+  if (!active && selectMatches) return selectMatches;
   return (
     <section
       className={classes.selectionActions}
@@ -50,18 +65,7 @@ export function CatalogSelectionActions({
           {matching != null &&
             (skipped ? ` · ${skipped.toLocaleString()} skipped` : ' · All matches')}
         </Text>
-        {bulk && matching == null && bulk.total != null && bulk.total > 0 && (
-          <Button
-            {...workspaceActionProps}
-            variant="subtle"
-            size="compact-sm"
-            disabled={disabled}
-            loading={bulk.capturing}
-            onClick={bulk.onCapture}
-          >
-            Select all {bulk.total.toLocaleString()} {bulk.total === 1 ? 'match' : 'matches'}
-          </Button>
-        )}
+        {selectMatches}
         {bulk && matching != null && (bulk.error || bulk.capturing) && (
           <Button
             {...workspaceActionProps}

@@ -19,17 +19,17 @@ import {
   type LibraryBundle,
 } from '@romd/admin-api-client';
 import {
+  IconCheck,
   IconChevronDown,
   IconChevronRight,
-  IconLayersLinked,
   IconPlus,
   IconSearch,
-  IconStack2,
 } from '@tabler/icons-react';
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { useDraft } from '../../components/Administration/DraftGuard';
+import { useAuth } from '../../contexts/AuthContext';
 import { useCollection } from '../../hooks/api/useCollectionManagement';
 import { libraryManagementKeys } from '../../hooks/api/useLibraryManagement';
 import { CollectionFormModal } from '../Collections/CollectionFormModal';
@@ -38,7 +38,8 @@ import { useBundle, useBundles } from '../Collections/useBundles';
 import classes from './BundlePicker.module.css';
 import { draftDelta, useDraftPreview } from './LibraryGames';
 import { type LibraryFormState, toConfiguration } from './libraryForm';
-import { CollectionRow, SourceArt, sourcePaths } from './SourceCards';
+import { CollectionRow, collectionGameCount, SourceArt, sourcePaths } from './SourceCards';
+import { type Destination, recentDestinationsKey } from './singleGameSelection';
 
 const builtIns = [
   {
@@ -61,7 +62,7 @@ type Choice = {
   detail: string;
   cover?: string | null;
 };
-const key = (item: Choice) => item.kind + ':' + item.id;
+const key = (item: Choice) => `${item.kind}:${item.id}`;
 function InspectBundle({ id }: { id: string }) {
   const bundle = useBundle(id);
   if (bundle.isPending)
@@ -172,6 +173,8 @@ export function BundlePicker({
 }) {
   const prefix = useId();
   const compact = useMediaQuery('(max-width: 38em)');
+  const actor = useAuth().user?.id;
+  const cache = useQueryClient();
   const [text, setText] = useState('');
   const [term] = useDebouncedValue(text.trim(), 200);
   const [limit, setLimit] = useState(32);
@@ -181,7 +184,7 @@ export function BundlePicker({
   const [chosen, choose] = useState<string[]>(() =>
     initialCollectionId && !form.sourceCollectionIds.includes(initialCollectionId)
       ? [
-          'collection:' + initialCollectionId,
+          `collection:${initialCollectionId}`,
         ]
       : [],
   );
@@ -307,6 +310,13 @@ export function BundlePicker({
   };
   const waiting = text.trim() !== term;
   const matches = (value: string) => value.toLocaleLowerCase().includes(term.toLocaleLowerCase());
+  const collectionChoice = (c: CollectionSummary): Choice => ({
+    kind: 'collection',
+    id: c.id,
+    name: c.name,
+    cover: c.coverUrl,
+    detail: `${c.isSystem ? 'System' : collectionBehaviorLabel(c.behavior)} collection`,
+  });
   const options: Choice[] = [
     ...(bundles.data?.pages.flatMap((page) => page.items) ?? []).map(
       (b): Choice => ({
@@ -317,26 +327,38 @@ export function BundlePicker({
       }),
     ),
     ...Array.from(byId.values())
-      .filter((item) => matches(item.name + ' ' + (item.systemKey ?? '')))
-      .map(
-        (c): Choice => ({
-          kind: 'collection',
-          id: c.id,
-          name: c.name,
-          cover: c.coverUrl,
-          detail: `${c.isSystem ? 'System' : collectionBehaviorLabel(c.behavior)} collection · ${(c.itemCount ?? 0).toLocaleString()} ${c.itemCount === 1 ? 'game' : 'games'}`,
-        }),
-      ),
+      .filter((item) => matches(`${item.name} ${item.systemKey ?? ''}`))
+      .map(collectionChoice),
     ...builtIns
       .filter((item) => matches(item.name))
       .map(
         (item): Choice => ({
           ...item,
           kind: 'builtIn',
-          detail: 'Built-in collection · ' + item.description,
+          detail: `Built-in collection · ${item.description}`,
         }),
       ),
   ].sort((a, b) => a.name.localeCompare(b.name));
+  // Recent links only rank current, available choices. Keep their positions
+  // stable as picks are toggled, even when a new bundle contains one of them.
+  const recent =
+    !actor || term || selectedOnly
+      ? []
+      : (cache.getQueryData<Destination[]>(recentDestinationsKey(actor)) ?? [])
+          .filter(
+            (d) =>
+              d.target === 'Collection' &&
+              !d.readOnly &&
+              !form.sourceCollectionIds.includes(d.id) &&
+              !sourcePaths(form, d.id).length,
+          )
+          .flatMap((d) => options.filter((item) => item.kind === 'collection' && item.id === d.id));
+  const ranked = recent.length
+    ? [
+        ...recent,
+        ...options.filter((item) => !recent.includes(item)),
+      ]
+    : options;
   const results = selectedOnly
     ? chosen.map((id): Choice => {
         const item = options.find((item) => key(item) === id);
@@ -348,7 +370,7 @@ export function BundlePicker({
             name: bundleNames[id],
             detail: 'Bundle',
           };
-        const builtIn = builtIns.find((b) => 'builtIn:' + b.id === id);
+        const builtIn = builtIns.find((b) => `builtIn:${b.id}` === id);
         if (builtIn)
           return {
             ...builtIn,
@@ -356,15 +378,16 @@ export function BundlePicker({
             detail: builtIn.description,
           };
         const c = byId.get(id.slice(11));
-        return {
-          kind: 'collection',
-          id: id.slice(11),
-          name: c?.name ?? 'Unavailable collection',
-          cover: c?.coverUrl,
-          detail: 'Collection',
-        };
+        return c
+          ? collectionChoice(c)
+          : {
+              kind: 'collection',
+              id: id.slice(11),
+              name: 'Unavailable collection',
+              detail: 'Collection',
+            };
       })
-    : options.slice(0, limit);
+    : ranked.slice(0, limit);
   const pending = !selectedOnly && (waiting || bundles.isPending);
   return (
     <Modal
@@ -467,7 +490,7 @@ export function BundlePicker({
               className={classes.list}
               aria-label="Collections and bundles"
             >
-              {results.map((item) => {
+              {results.map((item, index) => {
                 const id = key(item);
                 const bundle = item.kind === 'bundle';
                 const supplied = item.kind === 'collection' ? sourcePaths(next, item.id) : [];
@@ -482,9 +505,17 @@ export function BundlePicker({
                 const detail = locked
                   ? 'In this library'
                   : supplied.length
-                    ? 'Also in ' + supplied.join(' · ')
+                    ? `Also in ${supplied.join(' · ')}`
                     : '';
                 const editing = checked && !locked;
+                const Option = locked ? 'div' : 'label';
+                const collection = item.kind === 'collection' ? byId.get(item.id) : undefined;
+                const group =
+                  recent.length && index === 0
+                    ? 'Recent'
+                    : recent.length && index === recent.length
+                      ? 'Collections and bundles'
+                      : undefined;
                 const selectedBundle =
                   bundle && editing ? additions.find((b) => b.id === item.id) : undefined;
                 const open = inspect === id;
@@ -502,37 +533,53 @@ export function BundlePicker({
                     : [];
                 return (
                   <li key={id}>
+                    {group && (
+                      <Text
+                        className="romd-eyebrow"
+                        px="md"
+                        pt="sm"
+                      >
+                        {group}
+                      </Text>
+                    )}
                     <div
-                      className={classes.row + ' ' + classes.choice}
+                      className={`${classes.row} ${classes.choice}`}
                       data-chosen={(!locked && checked) || undefined}
                     >
-                      <label
+                      <Option
                         className={classes.option}
-                        htmlFor={prefix + id}
+                        htmlFor={locked ? undefined : prefix + id}
                       >
-                        <Checkbox
-                          id={prefix + id}
-                          checked={checked}
-                          aria-label={item.name}
-                          aria-describedby={prefix + id + '-detail'}
-                          disabled={locked}
-                          onChange={() => {
-                            if (bundle && !checked) setInspect(id);
-                            if (bundle)
-                              setBundleNames({
-                                ...bundleNames,
-                                [id]: item.name,
-                              });
-                            choose(
-                              checked
-                                ? chosen.filter((c) => c !== id)
-                                : [
-                                    ...chosen,
-                                    id,
-                                  ],
-                            );
-                          }}
-                        />
+                        {locked ? (
+                          <IconCheck
+                            size={20}
+                            aria-hidden
+                            className={classes.icon}
+                          />
+                        ) : (
+                          <Checkbox
+                            id={prefix + id}
+                            checked={checked}
+                            aria-label={item.name}
+                            aria-describedby={`${prefix + id}-detail`}
+                            onChange={() => {
+                              if (bundle && !checked) setInspect(id);
+                              if (bundle)
+                                setBundleNames({
+                                  ...bundleNames,
+                                  [id]: item.name,
+                                });
+                              choose(
+                                checked
+                                  ? chosen.filter((c) => c !== id)
+                                  : [
+                                      ...chosen,
+                                      id,
+                                    ],
+                              );
+                            }}
+                          />
+                        )}
                         <SourceArt
                           bundle={bundle}
                           covers={covers}
@@ -548,25 +595,16 @@ export function BundlePicker({
                           <Text
                             component="span"
                             c="dimmed"
-                            id={prefix + id + '-detail'}
+                            id={`${prefix + id}-detail`}
                             size="xs"
                           >
-                            {bundle ? (
-                              <IconLayersLinked
-                                size={13}
-                                aria-hidden
-                              />
-                            ) : (
-                              <IconStack2
-                                size={13}
-                                aria-hidden
-                              />
-                            )}{' '}
                             {item.detail}
-                            {detail && ' · ' + detail}
+                            {collection &&
+                              ` · ${collectionGameCount(collection, editing ? rowProps.eligible?.[item.id] : undefined)}`}
+                            {detail && ` · ${detail}`}
                           </Text>
                         </span>
-                      </label>
+                      </Option>
                       {item.kind !== 'builtIn' && (
                         <ActionIcon
                           variant="subtle"
@@ -664,7 +702,10 @@ export function BundlePicker({
               size="sm"
               fw={550}
             >
-              {draftDelta(preview.data)} · {preview.data.matchingCount.toLocaleString()} distinct{' '}
+              {(preview.data.removedCount > 0 ||
+                preview.data.addedCount !== preview.data.matchingCount) &&
+                `${draftDelta(preview.data)} · `}
+              {preview.data.matchingCount.toLocaleString()} distinct{' '}
               {preview.data.matchingCount === 1 ? 'game' : 'games'} after limits
             </Text>
           ) : (
@@ -699,7 +740,7 @@ export function BundlePicker({
           onSaved={(id) => {
             choose([
               ...chosen,
-              'collection:' + id,
+              `collection:${id}`,
             ]);
             setSelectedOnly(true);
           }}

@@ -15,6 +15,7 @@ import { createMemoryRouter, Outlet, Route, RouterProvider, Routes } from 'react
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DraftGuardProvider } from '../../components/Administration/DraftGuard';
 import { AudiencePreview } from '../../components/AudiencePreview/AudiencePreview';
+import { AuthContext } from '../../contexts/AuthContext';
 import { useUpdateCollection } from '../../hooks/api/useCollectionManagement';
 import { libraryPublicationKey } from '../../hooks/api/useLibraryPublication';
 import {
@@ -30,6 +31,7 @@ import { LibraryRules } from './LibraryRules';
 import { LibrarySetup } from './LibrarySetup';
 import { LibraryRelationships } from './LibrarySource';
 import { LibraryWorkspace } from './LibraryWorkspace';
+import { recentDestinationsKey } from './singleGameSelection';
 
 vi.mock('../../hooks/api/useJobs', async (original) => ({
   ...(await original<typeof import('../../hooks/api/useJobs')>()),
@@ -394,6 +396,7 @@ describe('Library sources and audience limits', () => {
         'arcade',
       ],
     },
+    recent: string[] = [],
   ) {
     let current: Library = {
       ...library,
@@ -441,6 +444,7 @@ describe('Library sources and audience limits', () => {
             setupRevision: current.revision,
             eligibleByCollection: {
               arcade: 10,
+              coop: 6,
             },
             visibleOwnedCount: 9,
             playableCount: 8,
@@ -474,10 +478,38 @@ describe('Library sources and audience limits', () => {
         },
       },
     });
+    client.setQueryData(
+      recentDestinationsKey('admin'),
+      recent.map((id) => ({
+        id,
+        name: 'Old name',
+        target: 'Collection',
+      })),
+    );
     renderBare(
       <MantineProvider env="test">
         <QueryClientProvider client={client}>
-          <RouterProvider router={router} />
+          <AuthContext.Provider
+            value={{
+              user: {
+                id: 'admin',
+                email: 'admin@example.com',
+                roles: [
+                  'Admin',
+                ],
+                libraryId: 'starter',
+                consumerPortalUrl: 'https://play.example.test',
+              },
+              isAuthenticated: true,
+              isLoading: false,
+              error: null,
+              retry: async () => {},
+              login: async () => {},
+              logout: async () => {},
+            }}
+          >
+            <RouterProvider router={router} />
+          </AuthContext.Provider>
         </QueryClientProvider>
       </MantineProvider>,
     );
@@ -522,6 +554,45 @@ describe('Library sources and audience limits', () => {
       }),
     );
   }
+
+  it('ranks only available recent choices, separates existing sources and checks eligibility', async () => {
+    setup(0, undefined, [
+      'arcade',
+      'gone',
+      'coop',
+    ]);
+    const picker = await openPicker();
+    await picker.findByText('Recent');
+    const first = within(picker.getAllByRole('listitem')[0]);
+    const choice = first.getByRole('checkbox', {
+      name: 'Couch Co-op',
+    });
+    expect(picker.getAllByText('Couch Co-op')).toHaveLength(1);
+    expect(picker.queryByText('Old name')).toBeNull();
+    expect(
+      picker.queryByRole('checkbox', {
+        name: 'Arcade Essentials',
+      }),
+    ).toBeNull();
+    expect(picker.getByText(/In this library/)).toBeVisible();
+    await userEvent.click(choice);
+    expect(await first.findByText(/6 of 18 eligible/)).toBeVisible();
+    await userEvent.type(picker.getByRole('searchbox'), 'Arcade');
+    await waitFor(() => expect(picker.queryByText('Recent')).toBeNull());
+    expect(await picker.findByText('Arcade Essentials')).toBeVisible();
+    expect(picker.queryByText('Couch Co-op')).toBeNull();
+    await userEvent.click(
+      picker.getByRole('button', {
+        name: '1 selected',
+      }),
+    );
+    expect(
+      await picker.findByRole('checkbox', {
+        name: 'Couch Co-op',
+      }),
+    ).toBeChecked();
+    expect(updateLibrarySetup).not.toHaveBeenCalled();
+  });
 
   it('opens directly on shelf choices after Use in library, without applying the selection', async () => {
     const router = setup();

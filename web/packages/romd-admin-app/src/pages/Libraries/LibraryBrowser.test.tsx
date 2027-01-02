@@ -1272,7 +1272,7 @@ it('opens the shared Add to flow from Live using the captured rule and basket re
       value: 'Racers',
     },
   });
-  fireEvent.click(dialog.getByText('Dynamic · Update automatically'));
+  fireEvent.click(dialog.getByText('Dynamic'));
   fireEvent.click(dialog.getByText('Review collection'));
   expect(await dialog.findByText('1 game outside Household')).toBeVisible();
   expect(dialog.getByText(/Outside this library/)).toBeVisible();
@@ -1332,7 +1332,7 @@ it('keeps a manual Live basket on cancel and only offers Curated creation', asyn
   const dialog = within(await screen.findByRole('dialog'));
   fireEvent.click(await dialog.findByText('New collection'));
   expect(dialog.getByText('Curated · Add once')).toBeVisible();
-  expect(dialog.queryByText(/Dynamic · Update/)).toBeNull();
+  expect(dialog.queryByText('Dynamic')).toBeNull();
   expect(dialog.getByText(/Select all matches/)).toBeVisible();
   fireEvent.click(dialog.getByText('Change destination'));
   expect(await dialog.findByLabelText('Search collections')).toBeVisible();

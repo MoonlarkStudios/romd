@@ -710,7 +710,12 @@ export function InlineShelves({
             className={classes.hint}
           >
             {shelves.length === maxShelves && 'Shelf limit reached. '}
-            {reorderable && 'Drag to reorder. '}Home shows the first 5 starred shelves with games.
+            {!details.some((row) => row.isFeatured)
+              ? 'Star a shelf to feature it on Home.'
+              : !featured.length
+                ? 'Starred shelves need games this audience can see.'
+                : 'Home shows up to 5 starred shelves with games. The first leads the spotlight.'}
+            {reorderable && ' Drag to reorder.'}
           </Text>
         </>
       )}

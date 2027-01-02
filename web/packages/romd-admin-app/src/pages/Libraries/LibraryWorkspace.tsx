@@ -677,6 +677,7 @@ function LibraryWorkspaceContent({ libraryId }: { libraryId: string }) {
           )}
           <AudiencePreview
             libraryId={libraryId}
+            onEditShelves={() => go('collections')}
             defaultMode={needsLibraryRefresh(library) ? 'Draft' : 'Live'}
             onReview={() => setReviewing(true)}
             onInspect={(title) => {

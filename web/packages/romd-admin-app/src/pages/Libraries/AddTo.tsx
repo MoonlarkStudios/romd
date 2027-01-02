@@ -15,12 +15,17 @@ import { ApiClientError, invalidateLibraries } from '../../hooks/api/useLibraryM
 import { usePermissions } from '../../hooks/usePermissions';
 import classes from './AddTo.module.css';
 import { BulkAddTo } from './BulkAddTo';
-import { DestinationPicker, recentDestinationsKey } from './DestinationPicker';
+import { DestinationPicker } from './DestinationPicker';
 import { ExceptionReview, refusedGames } from './ExceptionReview';
 import { labels } from './selectionLabels';
-import { type Destination, destinationKey, reviewSingleGame } from './singleGameSelection';
+import {
+  type Destination,
+  destinationKey,
+  recentDestinationsKey,
+  reviewSingleGame,
+} from './singleGameSelection';
 import { applySelection } from './useLibraryPicks';
-import { useSelectionSave } from './useSelectionSave';
+import { addToSuccessId, useSelectionSave } from './useSelectionSave';
 
 export type AddToGame = Pick<
   CatalogTitle,
@@ -289,6 +294,7 @@ export function AddTo({ game, onClose, preset, onSaved }: Props) {
         ? `/collections/${targetId}?tab=selection&choiceGame=${game.id}`
         : `/libraries/${targetId}?tab=exceptions&choiceGame=${game.id}`;
       const id = notifications.show({
+        id: addToSuccessId,
         color: 'teal',
         icon: <IconCheck size={17} />,
         title: `${approved.game.name} · ${inCollection ? approved.name : `${approved.name} draft`}`,

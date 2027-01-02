@@ -122,6 +122,21 @@ beforeEach(() => {
   });
 });
 
+it('teaches how to feature the first shelf and then explains the spotlight order', () => {
+  arrange({
+    form: {
+      ...initial,
+      shelves: initial.shelves.map((s) => ({
+        ...s,
+        isFeatured: false,
+      })),
+    },
+  });
+  expect(screen.getByText(/Star a shelf to feature it on Home/)).toBeVisible();
+  fireEvent.click(button('Feature Racing on Home'));
+  expect(screen.getByText(/The first leads the spotlight/)).toBeVisible();
+});
+
 it('saves once per keyboard move and keeps access, flags and focus on the moved shelf', () => {
   const changed = arrange();
   const grip = button('Move Racing to position');

@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox, Group, Select, Stack, Text, Title } from '@mantine/core';
+import { Alert, Button, Checkbox, Group, Select, Stack, Text, Title, Tooltip } from '@mantine/core';
 import { useElementSize, useLocalStorage } from '@mantine/hooks';
 import { IconSparkles } from '@tabler/icons-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -185,13 +185,19 @@ export function TitlesLens({
     (!lockedFilters?.systemKey && !!filters.filters.systemKey) ||
     (!lockedFilters?.tracked && filters.filters.tracked !== 'all');
   const selectAll = (
-    <Checkbox
-      aria-label="Select loaded titles"
-      disabled={selection.disabled || matching || !titles.length}
-      checked={titles.length > 0 && checkedCount === titles.length}
-      indeterminate={checkedCount > 0 && checkedCount < titles.length}
-      onChange={(event) => selection.selectLoaded(event.currentTarget.checked)}
-    />
+    <Tooltip
+      label={`Select the ${titles.length.toLocaleString()} loaded titles`}
+      disabled={matching || !titles.length}
+      openDelay={350}
+    >
+      <Checkbox
+        aria-label="Select loaded titles"
+        disabled={selection.disabled || matching || !titles.length}
+        checked={titles.length > 0 && checkedCount === titles.length}
+        indeterminate={checkedCount > 0 && checkedCount < titles.length}
+        onChange={(event) => selection.selectLoaded(event.currentTarget.checked)}
+      />
+    </Tooltip>
   );
   return (
     <div ref={size.ref}>
@@ -341,7 +347,7 @@ export function TitlesLens({
                       disabled: !filters.filters.query,
                     },
                   ]}
-                  w={150}
+                  className={classes.sortTitles}
                   size="xs"
                 />
                 <GameLayoutControl

@@ -266,6 +266,14 @@ export function AudienceHome({
       device={device}
       tools={
         <>
+          {picks.length === 1 && (
+            <Text
+              c="dimmed"
+              size="sm"
+            >
+              Spotlight · {picks[0].collection.name}
+            </Text>
+          )}
           {picks.length > 1 && (
             <Group
               gap="xs"
@@ -285,7 +293,7 @@ export function AudienceHome({
                 onChange={(event) => setSpotlight(event.currentTarget.value)}
                 data={picks.map((title) => ({
                   value: title.id,
-                  label: title.name,
+                  label: `${title.collection.name} — ${title.name}`,
                 }))}
                 miw={0}
                 maw="100%"

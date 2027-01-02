@@ -48,6 +48,7 @@ function History() {
 function open(stage: EssentialsStage, search = '') {
   const pages: Query[] = [];
   const onInspect = vi.fn();
+  const onEditShelves = vi.fn();
   const onReview = vi.fn();
   server.use(
     http.get(statsUrl, ({ request }) => {
@@ -76,6 +77,7 @@ function open(stage: EssentialsStage, search = '') {
         libraryId="essentials"
         defaultMode={stage === 'published' ? 'Live' : 'Draft'}
         onInspect={onInspect}
+        onEditShelves={onEditShelves}
         onReview={onReview}
       />
     </>,
@@ -89,6 +91,7 @@ function open(stage: EssentialsStage, search = '') {
   );
   return {
     pages,
+    onEditShelves,
     onInspect,
     onReview,
   };
@@ -127,6 +130,8 @@ it('previews the saved Essentials Home before publication with the same spotligh
     'First Picks',
   ]);
   const spotlight = screen.getByLabelText<HTMLSelectElement>('Spotlight');
+  expect(spotlight.options[0].textContent).toMatch(/^First Picks — /);
+  expect(screen.queryByText('Edit shelves')).toBeNull();
   expect(Array.from(spotlight.options, (option) => option.value)).toEqual([
     'T01',
     'T17',
@@ -147,7 +152,7 @@ it('previews the saved Essentials Home before publication with the same spotligh
 });
 
 it('offers real destinations when no shelf qualifies for Home without fetching or inventing games', async () => {
-  const { pages } = open('draft');
+  const { pages, onEditShelves } = open('draft');
   server.use(
     http.get(statsUrl, () => {
       const stats = essentialsStats('draft');
@@ -161,6 +166,17 @@ it('offers real destinations when no shelf qualifies for Home without fetching o
     }),
   ).toBeVisible();
   expect(screen.queryByRole('figure')).toBeNull();
+  const edit = screen.getByRole('button', {
+    name: 'Edit shelves',
+  });
+  expect(screen.getByText('Star a shelf to feature it on Home.')).toBeVisible();
+  expect(
+    screen.getByRole('region', {
+      name: 'Library preview',
+    }),
+  ).not.toContainElement(edit);
+  fireEvent.click(edit);
+  expect(onEditShelves).toHaveBeenCalledOnce();
   fireEvent.click(
     screen.getByRole('link', {
       name: 'View collections',
@@ -168,6 +184,27 @@ it('offers real destinations when no shelf qualifies for Home without fetching o
   );
   expect(names('.romd-collection-name')).toContain('Family Night');
   expect(pages).toHaveLength(0);
+});
+
+it('distinguishes empty starred shelves from a missing star and only offers edits in Draft', async () => {
+  open('swap');
+  server.use(
+    http.get(statsUrl, () => {
+      const stats = essentialsStats('swap');
+      for (const shelf of stats.collections) {
+        shelf.draftCount = 0;
+        shelf.liveCount = 0;
+      }
+      return HttpResponse.json(stats);
+    }),
+  );
+  expect(
+    await screen.findByText('Starred shelves have no games this audience can see.'),
+  ).toBeVisible();
+  expect(screen.getByText('Edit shelves')).toBeVisible();
+  await userEvent.click(screen.getByLabelText('Live'));
+  await waitFor(() => expect(screen.queryByText('Edit shelves')).toBeNull());
+  expect(await screen.findByText('No featured shelves yet')).toBeVisible();
 });
 
 it('keeps audience navigation in one scrollable preview and compares changes outside it', async () => {

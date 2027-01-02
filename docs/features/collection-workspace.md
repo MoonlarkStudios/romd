@@ -138,10 +138,10 @@ publication. This can replace an existing exclusion. See
 
 ## Select all matches in Catalog
 
-As an Admin, open **Catalog → All titles** and filter by system, for
-example SNES. Check a game to show the selection bar. **Select loaded
-titles** checks the games already loaded. Choose **Select all … matches**
-to include every result across pages.
+As an Admin, open **Catalog** and filter by system, for example SNES.
+Choose **Select all … matches** to include the full result across pages.
+For a smaller selection, check individual games or use **Select loaded
+titles** to check only the games already loaded.
 
 Uncheck a game to skip it. Check it again to restore it, or choose
 **Restore skipped** to clear every skip. The bar shows the count you
@@ -154,18 +154,22 @@ Choose **Add to…**. All matches go to a collection.
 - Choose an existing collection to append new games once in title order.
   Existing games, notes, order, rule matches and saved exceptions stay
   in place.
-- **New collection** creates a separate list. **Curated · Add once** saves
-  today's choices. For a supported filter, **Curated · Review suggestions**
-  and **Dynamic · Update automatically** also save the filter and your skips.
+- Choose **New collection → Curated** for a list you edit yourself.
+  With a supported filter in **All titles**, check **Keep this filter for
+  suggestions** to review future matches before adding them.
+- Choose **New collection → Dynamic** to let games join or leave as
+  matches change. From a tracked or untracked selection, choosing Dynamic
+  rechecks the same filters across **All titles**. Check the updated count
+  before saving. Your skips carry forward. Switching back to Curated
+  restores the original selection and its skips.
 
 With individual games checked, **Make a library exception…** is available.
 Review games grouped by the limits they bypass. Existing exclusions stay
 in place for a batch. Use **Edit library → Exceptions** to change one.
 
-To follow future SNES matches, select all matches in **All titles** with
-the system filter. You can also specify a genre. Tracking restrictions,
-title searches, release, enrichment and artwork filters support one-time
-additions. Clear those filters before selecting all matches for a rule.
+To follow future SNES matches, use **Select all … matches** with the system
+filter. You can also specify a genre. Clear title searches, release,
+enrichment and artwork filters before selecting all matches for a rule.
 
 Review the affected audiences, existing picks and blocked games.
 Use **Skip** or **Restore** in review, then choose **Add games** or

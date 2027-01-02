@@ -29,6 +29,14 @@ import { draftDelta, useDraftPreview } from './LibraryGames';
 import { type LibraryFormState, toConfiguration } from './libraryForm';
 import { maxShelves, newShelf, type ShelfPlacement } from './shelfPlacement';
 
+export function collectionGameCount(item: CollectionSummary, eligible?: number, compact = false) {
+  const total = (item.itemCount ?? 0).toLocaleString();
+  if (eligible == null) return `${total} ${item.itemCount === 1 ? 'game' : 'games'}`;
+  return compact
+    ? `${eligible.toLocaleString()} / ${total}`
+    : `${eligible.toLocaleString()} of ${total} eligible`;
+}
+
 export function sourcePaths(form: LibraryFormState, id: string, except?: string) {
   return form.bundles
     .filter(
@@ -201,17 +209,10 @@ export function CollectionRow({
   ];
   const active = !skipped || remaining.length > 0;
   const kind = item?.isSystem ? 'System' : collectionBehaviorLabel(item?.behavior);
-  const total = (item?.itemCount ?? 0).toLocaleString();
   const detail = (compact = false) =>
     [
       skipped ? 'Skipped here' : kind,
-      active &&
-        item &&
-        (eligible?.[id] != null
-          ? compact
-            ? `${eligible[id].toLocaleString()} / ${total}`
-            : `${eligible[id].toLocaleString()} of ${total} eligible`
-          : `${total} ${item.itemCount === 1 ? 'game' : 'games'}`),
+      active && item && collectionGameCount(item, eligible?.[id], compact),
       remaining.length > 0 && (skipped ? 'Still ' : 'Also ') + remaining.join(' · '),
     ]
       .filter(Boolean)
@@ -353,7 +354,6 @@ export function CollectionRow({
             className={classes.also}
             aria-label={`Also add ${name} as a shelf${context}`}
             label="Also add as a shelf"
-            description={item.behavior === 'Smart' ? 'Updates automatically' : undefined}
             checked={!!shelf}
             onChange={() =>
               onChange({

@@ -9,6 +9,7 @@ import { BulkAddTo } from './BulkAddTo';
 import { LibraryPicks } from './LibraryPicks';
 
 const api = vi.hoisted(() => ({
+  captureCatalogGames: vi.fn(),
   listCollections: vi.fn(),
   listLibraries: vi.fn(),
   listCollectionPicks: vi.fn(),
@@ -128,7 +129,7 @@ function preview(key = 'approved') {
     },
   };
 }
-function openBulk(canKeepUpdated = true, count = 223) {
+function openBulk(canKeepUpdated = true, count = 223, query?: string) {
   const onSaved = vi.fn();
   render(
     <MantineProvider env="test">
@@ -138,12 +139,17 @@ function openBulk(canKeepUpdated = true, count = 223) {
           systemKey: 'snes',
           genre: 'Racing',
           tracked: canKeepUpdated ? 'all' : 'tracked',
+          query,
         }}
         capture={{
           matchKey: 'observed',
           count,
           canKeepUpdated,
-          reason: canKeepUpdated ? null : 'Choose All titles to keep this selection updated.',
+          reason: canKeepUpdated
+            ? null
+            : query
+              ? 'Clear the title search to keep this selection updated.'
+              : 'Choose All titles to keep this selection updated.',
         }}
         exceptions={[
           game,
@@ -234,7 +240,7 @@ it('sends a filter and off-page skips, and retries a Dynamic creation with its o
       value: 'SNES Racers',
     },
   });
-  fireEvent.click(screen.getByLabelText('Dynamic · Update automatically'));
+  fireEvent.click(screen.getByLabelText('Dynamic'));
   const base = preview().data;
   api.previewGameSelection.mockResolvedValue({
     data: {
@@ -317,7 +323,7 @@ it.each([
       value: 'Racers',
     },
   });
-  fireEvent.click(screen.getByLabelText('Dynamic · Update automatically'));
+  fireEvent.click(screen.getByLabelText('Dynamic'));
   api.previewGameSelection.mockResolvedValueOnce({
     data: {
       ...preview().data,
@@ -373,14 +379,140 @@ it.each([
   }
 });
 
-it('keeps unsupported captures one-time and lets the curator cancel before writing', () => {
+it('keeps title searches one-time and lets the curator cancel before writing', () => {
+  openBulk(false, 223, 'race');
+  fireEvent.click(button('New collection'));
+  expect(screen.getByText('Curated · Add once')).toBeVisible();
+  expect(screen.getByText('Clear the title search to keep this selection updated.')).toBeVisible();
+  expect(screen.queryByRole('radio')).toBeNull();
+  fireEvent.click(button('Change destination'));
+  expect(api.captureCatalogGames).not.toHaveBeenCalled();
+  expect(api.applyGameSelection).not.toHaveBeenCalled();
+});
+
+it('only expands a tracked selection on explicit Dynamic choice, preserving the exact selection separately', async () => {
+  const fresh = Promise.withResolvers<unknown>();
+  api.captureCatalogGames.mockReturnValueOnce(fresh.promise);
   openBulk(false);
   fireEvent.click(button('New collection'));
-  expect(screen.getByLabelText('Curated · Add once')).toBeChecked();
-  expect(screen.getByText('Choose All titles to keep this selection updated.')).toBeInTheDocument();
-  expect(screen.queryByLabelText(/Dynamic/)).toBeNull();
-  fireEvent.click(button('Change destination'));
+  fireEvent.change(screen.getByLabelText(/Collection name/), {
+    target: {
+      value: 'Racing',
+    },
+  });
+  expect(screen.getByLabelText('Curated')).toBeChecked();
+  expect(api.captureCatalogGames).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('Dynamic'));
+  expect(button('Review collection')).toBeDisabled();
+  expect(api.previewGameSelection).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(api.captureCatalogGames).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: {
+          scope: {
+            tracked: 'all',
+            systemKey: 'snes',
+            genre: 'Racing',
+          },
+        },
+      }),
+    ),
+  );
+  fresh.resolve({
+    data: {
+      matchKey: 'wider',
+      count: 251,
+      canKeepUpdated: true,
+    },
+  });
+  expect(await screen.findByText('250 selected · 1 skipped')).toBeVisible();
+  expect(screen.getByText('All titles · SNES · Racing')).toBeVisible();
+  fireEvent.click(button('Review collection'));
+  await waitFor(() => expect(api.previewGameSelection).toHaveBeenCalled());
+  expect(api.previewGameSelection.mock.calls[0][0].body.catalog).toMatchObject({
+    create: {
+      name: 'Racing',
+      behavior: 'Smart',
+      keepUpdated: true,
+    },
+    matchKey: 'wider',
+    scope: {
+      tracked: 'all',
+      systemKey: 'snes',
+      genre: 'Racing',
+    },
+    except: [
+      'racer',
+    ],
+  });
+  fireEvent.click(button('Edit collection'));
+  fireEvent.click(button('Review skipped'));
+  fireEvent.click(button('Restore skipped Midnight Racer'));
+  expect(screen.getByText('251 selected')).toBeVisible();
+  fireEvent.click(screen.getByLabelText('Curated'));
+  expect(screen.getByText('222 selected · 1 skipped')).toBeVisible();
+  expect(screen.getByLabelText(/Collection name/)).toHaveValue('Racing');
+  fireEvent.click(button('Review collection'));
+  await waitFor(() => expect(api.previewGameSelection).toHaveBeenCalledTimes(2));
+  expect(api.previewGameSelection.mock.calls[1][0].body.catalog).toMatchObject({
+    create: {
+      name: 'Racing',
+      behavior: 'Curated',
+      keepUpdated: false,
+    },
+    matchKey: 'observed',
+    scope: {
+      tracked: 'tracked',
+    },
+    except: [
+      'racer',
+    ],
+  });
   expect(api.applyGameSelection).not.toHaveBeenCalled();
+});
+
+it('does not allow preview or creation after an ineligible All titles recheck', async () => {
+  api.captureCatalogGames.mockResolvedValue({
+    data: {
+      count: 230,
+      matchKey: 'restricted',
+      canKeepUpdated: false,
+      reason: 'This filter is unavailable.',
+    },
+  });
+  openBulk(false);
+  fireEvent.click(button('New collection'));
+  fireEvent.change(screen.getByLabelText(/Collection name/), {
+    target: {
+      value: 'Race',
+    },
+  });
+  fireEvent.click(screen.getByLabelText('Dynamic'));
+  expect(await screen.findByText('This filter is unavailable.')).toBeVisible();
+  expect(button('Review collection')).toBeDisabled();
+  const form = screen.getByLabelText(/Collection name/).closest('form');
+  if (!form) throw new Error('Missing collection form');
+  fireEvent.submit(form);
+  expect(api.previewGameSelection).not.toHaveBeenCalled();
+  expect(api.applyGameSelection).not.toHaveBeenCalled();
+});
+
+it('keeps suggestions an opt-in Curated choice', async () => {
+  openBulk();
+  fireEvent.click(button('New collection'));
+  fireEvent.change(screen.getByLabelText(/Collection name/), {
+    target: {
+      value: 'Review later',
+    },
+  });
+  fireEvent.click(screen.getByLabelText('Keep this filter for suggestions'));
+  expect(screen.getByLabelText('Curated')).toBeChecked();
+  fireEvent.click(button('Review collection'));
+  await waitFor(() => expect(api.previewGameSelection).toHaveBeenCalled());
+  expect(api.previewGameSelection.mock.calls[0][0].body.catalog.create).toMatchObject({
+    keepUpdated: true,
+    behavior: 'Curated',
+  });
 });
 
 it('starts a fixed collection from one game without opening a second picker', async () => {

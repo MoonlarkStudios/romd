@@ -111,9 +111,11 @@ separately.
 ## Manage sources
 
 In **Edit library**, choose **Add collections**, or **Add** on a phone.
-Search collections and bundles together. Open the
-arrow beside a result to inspect it. Check the entries you want, continue
-searching and choose the selected count to see your choices.
+Collections you just used in **Add to…** appear under **Recent** if
+they are available to add. You can also search collections and bundles
+together. Open the arrow beside a result to inspect it. Check a collection
+to see how many of its games qualify for this audience. Keep searching
+or choose the selected count to see your choices together.
 
 Two built-in collections supply games without creating shelves.
 
@@ -295,8 +297,11 @@ the window to browse the audience's shelves without leaving the preview.
   first publication the comparison starts with an empty audience.
 
 **Home** uses the first five nonempty featured collections. The spotlight
-draws up to three different games from the first three collections. The
-lead collection moves to the end of the rails. **Open collection** shows
+draws up to three different games from the first three collections.
+**Spotlight** identifies the collection each game comes from. The lead
+collection moves to the end of the rows below the spotlight. If Draft
+Home is empty, choose **Edit shelves** above the preview to check the
+stars and visible game counts. **Open collection** shows
 a complete shelf in order. Use **Collections** for all visible shelves
 or **Games** to search.
 
