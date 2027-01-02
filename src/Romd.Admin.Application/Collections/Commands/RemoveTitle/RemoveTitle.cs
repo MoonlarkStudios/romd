@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Common.Persistence;
 using Romd.Application.Common.Cqrs;
 using Romd.Contracts.Management.Collections;
+using Romd.Domain.Collections;
 
 namespace Romd.Admin.Application.Collections.Commands.RemoveTitle;
 
@@ -29,12 +30,17 @@ public sealed class RemoveTitleFromCollectionCommandHandler(IReferenceCatalogSer
             if (collection is null)
                 return CollectionErrors.NotFound();
 
-            if (!collection.RemoveItem(command.TitleId))
-                return CollectionErrors.TitleNotInCollection();
+            // Match the reviewed Release action. A matching handpick keeps its position
+            // and note. Removing an automatic game instead records a lasting skip.
+            if (collection.Behavior != CollectionBehavior.Smart ||
+                !await collectionRepository.TryUnpinStagedAsync(command.CollectionId, command.TitleId, token))
+            {
+                if (!collection.RemoveItem(command.TitleId))
+                    return CollectionErrors.TitleNotInCollection();
 
-            await collectionRepository.RemoveItemStagedAsync(command.CollectionId, command.TitleId, token);
-            // RemoveItem compacted the order of the remaining, currently locked membership.
-            await collectionRepository.ApplyItemOrderStagedAsync(command.CollectionId, collection.Items, token);
+                await collectionRepository.RemoveItemStagedAsync(command.CollectionId, command.TitleId, token);
+                await collectionRepository.ApplyItemOrderStagedAsync(command.CollectionId, collection.Items, token);
+            }
             await unitOfWork.FlushAsync(token);
 
             return await collectionRepository.ReadDetailAsync(command.CollectionId, systemKeys, token);

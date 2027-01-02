@@ -249,7 +249,7 @@ public sealed partial class CollectionRepository(
     {
         var row = await context.Collections
             .AsTracking()
-            .Where(c => c.Id == collection.Id)
+            .Where(c => c.Id == collection.Id && !c.IsSystem)
             .Select(c => new { Entity = c, ItemCount = c.Items.Count })
             .SingleOrDefaultAsync(ct);
         if (row is null)
@@ -287,7 +287,7 @@ public sealed partial class CollectionRepository(
             throw new InvalidOperationException("Collection item mutations must lock the collection in the caller's transaction.");
 
         var locked = await context.Database
-            .SqlQuery<int>($"""SELECT "Id" AS "Value" FROM romd."Collections" WHERE "Id" = {collectionId} FOR UPDATE""")
+            .SqlQuery<int>($"""SELECT "Id" AS "Value" FROM romd."Collections" WHERE "Id" = {collectionId} AND NOT "IsSystem" FOR UPDATE""")
             .ToListAsync(ct);
         return locked.Count > 0;
     }
@@ -379,6 +379,26 @@ public sealed partial class CollectionRepository(
         await context.CollectionItems.AddAsync(CollectionItemEntity.FromDomain(item), ct);
     }
 
+    public async Task<bool> TryUnpinStagedAsync(int collectionId, int titleId, CancellationToken ct)
+    {
+        var item = await FindItemForUpdateAsync(collectionId, titleId, ct);
+        if (item is null || item.FollowsRule)
+            return false;
+
+        var rules = CollectionEntity.ReadRules(await context.Collections.Where(c => c.Id == collectionId)
+            .Select(c => c.CatalogRulesJson).SingleAsync(ct));
+        if (rules.Skipped.Contains(titleId) || rules.Filters.Count == 0)
+            return false;
+
+        var matches = rules.Filters.Select(f => context.MatchingTitles(f).Select(t => t.Id))
+            .Aggregate((left, right) => left.Union(right));
+        if (!await matches.AnyAsync(id => id == titleId, ct))
+            return false;
+
+        item.FollowsRule = true;
+        return true;
+    }
+
     public async Task RemoveItemStagedAsync(int collectionId, int titleId, CancellationToken ct = default)
     {
         var entity = await FindItemForUpdateAsync(collectionId, titleId, ct);
@@ -452,7 +472,7 @@ public sealed partial class CollectionRepository(
             // Unlinked bundles still own their references to a member.
             var references = context.LibraryCollectionSources.Select(link => link.CollectionId)
                 .Concat(context.BundleCollections.Select(link => link.CollectionId));
-            int deleted = await context.Collections.Where(c => c.Id == id && !references.Contains(c.Id)).ExecuteDeleteAsync(ct);
+            int deleted = await context.Collections.Where(c => c.Id == id && !c.IsSystem && !references.Contains(c.Id)).ExecuteDeleteAsync(ct);
             if (deleted == 0 && await references.ContainsAsync(id, ct))
                 return CollectionErrors.UsedForSelection();
             return deleted == 0 ? CollectionErrors.NotFound() : Result.Deleted;

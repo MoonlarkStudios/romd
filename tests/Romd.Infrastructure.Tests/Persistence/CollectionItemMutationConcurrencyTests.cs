@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Romd.Admin.Application.Collections;
 using Romd.Admin.Application.Collections.Commands.AddTitle;
+using Romd.Admin.Application.Collections.Commands.DeleteCollection;
 using Romd.Admin.Application.Collections.Commands.MoveItem;
 using Romd.Admin.Application.Collections.Commands.RemoveTitle;
 using Romd.Admin.Application.Collections.Commands.ReorderItems;
@@ -53,8 +54,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         {
             var rules = new CatalogRuleSet([new(10, null, false)], []);
             var json = JsonSerializer.Serialize(rules);
-            await db.Collections.ExecuteUpdateAsync(set => set.SetProperty(c => c.CatalogRulesJson, json)
-                .SetProperty(c => c.IsSystem, false), ct);
+            await db.Collections.ExecuteUpdateAsync(set => set.SetProperty(c => c.CatalogRulesJson, json), ct);
             await db.CollectionItems.ExecuteUpdateAsync(set => set.SetProperty(i => i.FollowsRule, true)
                 .SetProperty(i => i.Note, (string?)null), ct);
         }
@@ -83,6 +83,70 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         restored.Items.Single(i => i.TitleId == 20).FollowsRule.ShouldBeFalse();
         restored.Items.Single(i => i.TitleId == 21).FollowsRule.ShouldBeTrue();
         JsonSerializer.Deserialize<CatalogRuleSet>(restored.CatalogRulesJson!)!.Skipped.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task DynamicHandpick_ReleaseThenSkip_PreservesPositionAndNoteUntilExplicitSkip()
+    {
+        await SeedAsync();
+        await using var db = _database.CreateContext();
+        var rules = new CatalogRuleSet([new(10, null, false)], []);
+        var json = JsonSerializer.Serialize(rules);
+        await db.Collections.ExecuteUpdateAsync(set => set.SetProperty(c => c.CatalogRulesJson, json)
+            .SetProperty(c => c.Behavior, Romd.Domain.Collections.CollectionBehavior.Smart));
+        var store = Repository(db);
+        var removal = RemoveHandler(db, store);
+        (await removal.HandleAsync(new(CollectionId, 21))).IsError.ShouldBeFalse();
+        var released = Ordered(await LoadAsync(default));
+        AssertSeededItemsPreserved(released);
+        released[0].FollowsRule.ShouldBeTrue();
+        released[1].FollowsRule.ShouldBeFalse();
+
+        await RefreshAsync();
+        var automatic = Ordered(await LoadAsync(default))[0];
+        automatic.TitleId.ShouldBe(21);
+        automatic.Note.ShouldBe("Play first");
+        automatic.FollowsRule.ShouldBeTrue();
+
+        (await removal.HandleAsync(new(CollectionId, 21))).IsError.ShouldBeFalse();
+        await db.Titles.Where(t => t.Id == 22).ExecuteUpdateAsync(set => set.SetProperty(t => t.HasLocalPayload, true));
+        await RefreshAsync();
+        var skipped = await LoadAsync(default);
+        skipped.Items.ShouldNotContain(i => i.TitleId == 21);
+        JsonSerializer.Deserialize<CatalogRuleSet>(skipped.CatalogRulesJson!)!.Skipped.ShouldBe([21]);
+
+        async Task RefreshAsync()
+        {
+            var request = (await store.PendingAsync(AddedAt, 0, default)).Single();
+            await using var tx = await db.Database.BeginTransactionAsync();
+            (await store.StageRefreshAsync(request, AddedAt, default)).ShouldBeTrue();
+            await tx.CommitAsync();
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    [Fact]
+    public async Task SystemCollection_AllDirectEditsRejected_LeavesMembershipAndMetadataIntact()
+    {
+        await SeedAsync(system: true);
+        await using var db = _database.CreateContext();
+        var store = Repository(db);
+        var move = new MoveCollectionItemCommandHandler(store, new EfUnitOfWork(db), NullLogger<MoveCollectionItemCommandHandler>.Instance);
+        var missing = CollectionErrors.NotFound();
+        (await move.HandleAsync(new(CollectionId, 21, 2))).FirstError.ShouldBe(missing);
+        (await AddHandler(db, store).HandleAsync(new(CollectionId, 22, null))).FirstError.ShouldBe(missing);
+        (await RemoveHandler(db, store).HandleAsync(new(CollectionId, 21))).FirstError.ShouldBe(missing);
+        (await NoteHandler(db, store).HandleAsync(new(CollectionId, 21, "Changed"))).FirstError.ShouldBe(missing);
+        (await ReorderHandler(db, store).HandleAsync(new(CollectionId, [20, 21]))).FirstError.ShouldBe(missing);
+        (await DetailsHandler(db, store).HandleAsync(new(CollectionId, "Changed", null, null, null))).FirstError.ShouldBe(missing);
+        (await new DeleteCollectionCommandHandler(store).HandleAsync(new(CollectionId))).FirstError.ShouldBe(missing);
+
+        var after = await LoadAsync(default);
+        after.IsSystem.ShouldBeTrue();
+        after.Name.ShouldBe("Original");
+        var items = Ordered(after);
+        items.Select(i => i.TitleId).ShouldBe([21, 20]);
+        AssertSeededItemsPreserved(items);
     }
 
     [Fact]
@@ -137,8 +201,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         {
             var rules = new CatalogRuleSet([new(10, null, false)], [skipped]);
             string json = JsonSerializer.Serialize(rules);
-            await db.Collections.ExecuteUpdateAsync(set => set.SetProperty(c => c.CatalogRulesJson, json)
-                .SetProperty(c => c.IsSystem, false));
+            await db.Collections.ExecuteUpdateAsync(set => set.SetProperty(c => c.CatalogRulesJson, json));
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO romd."Titles" ("Id", "PlatformId", "Name", "NormalizedName", "EnrichmentStatus", "CreatedAt", "CreatedByUserId", "HasLocalPayload", "RetainWithoutCatalog", "FieldProvenanceJson", "Revision")
                 SELECT n, 10, 'Game ' || n, 'game ' || n, 'None', 0, '00000000-0000-0000-0000-000000000000', false, false, json_build_object()::text, gen_random_uuid()
@@ -590,7 +653,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
     private static void AssertCollectionPropertiesPreserved(CollectionEntity collection, string name)
     {
         collection.Name.ShouldBe(name);
-        collection.IsSystem.ShouldBeTrue();
+        collection.IsSystem.ShouldBeFalse();
         collection.SortOrder.ShouldBe(7);
         collection.CreatedAt.ShouldBe(AddedAt);
     }
@@ -607,7 +670,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         second.AddedAt.ShouldBe(AddedAt.AddDays(1));
     }
 
-    private async Task SeedAsync()
+    private async Task SeedAsync(bool system = false)
     {
         await using var context = _database.CreateContext();
         context.Platforms.Add(new PlatformEntity
@@ -636,7 +699,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             Id = CollectionId,
             Name = "Original",
             Description = "Original description",
-            IsSystem = true,
+            IsSystem = system,
             SortOrder = 7,
             CreatedAt = AddedAt,
             Items =
@@ -765,6 +828,9 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             await inner.AddItemStagedAsync(item, ct);
             await gate.PassAsync(GatePoint.AfterAddStaged, ct);
         }
+
+        public Task<bool> TryUnpinStagedAsync(int collectionId, int titleId, CancellationToken ct) =>
+            inner.TryUnpinStagedAsync(collectionId, titleId, ct);
 
         public Task RemoveItemStagedAsync(int collectionId, int titleId, CancellationToken ct = default) =>
             inner.RemoveItemStagedAsync(collectionId, titleId, ct);

@@ -28,8 +28,10 @@ collection's name, description and cover for drafts using it.
 - **Pin** keeps an automatic game when it stops matching. **Skip** keeps
   it out of all current and future rules in this collection. Use **Rules →
   Exceptions → Restore** to let rules include it again.
-- Removing a handpick that still matches a rule can return it to automatic
-  membership. Check the review to see whether it stays or leaves.
+- In a Dynamic collection, releasing a handpick returns it to automatic
+  membership if it still matches a rule. It keeps its position and note.
+  Choose **Skip** on the automatic game to keep it out. A handpick that
+  no longer matches leaves the collection when you release it.
 - A **Note** is private to the admin workspace. Writing a note leaves
   automatic membership unchanged. The note goes away if the game leaves,
   including during a Dynamic refresh. Pin the game explicitly to keep it
@@ -72,7 +74,9 @@ zero matches.
 
 Check the directory or **Rules** for status. **Waiting for refresh**
 keeps the last complete list available. **Refresh failed** keeps it too.
-The worker retries automatically. Choose **Review and retry** to inspect
+The worker retries automatically. While a system rebuild blocks some
+collections, it continues refreshing collections on healthy systems.
+Choose **Review and retry** to inspect
 the changes and retry immediately. Publication waits for a current result
 when game access depends on this collection. The worker never publishes
 access. A shelf alone does not block publication.

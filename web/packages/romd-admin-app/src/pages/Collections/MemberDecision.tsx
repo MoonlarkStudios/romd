@@ -18,11 +18,13 @@ export type Decision = {
 export function MemberDecision({
   collectionId,
   decision,
+  dynamic,
   canReview,
   close,
 }: {
   collectionId: string;
   decision: Decision;
+  dynamic: boolean;
   canReview: boolean;
   close: () => void;
 }) {
@@ -127,32 +129,37 @@ export function MemberDecision({
   const error = review.error ?? submit.error ?? remove.error;
   const result = review.data?.result;
   const unpin = action === 'Remove' && result?.removeCount === 0;
-  const label = unpin ? 'Unpin' : action;
+  const directRelease = dynamic && !canReview && action === 'Remove';
+  const label = directRelease ? 'Release handpick' : unpin ? 'Unpin' : action;
   return (
     <Modal
       opened
       centered
-      title={`${label} ${item.titleName}?`}
+      title={directRelease ? `Release ${item.titleName}?` : `${label} ${item.titleName}?`}
       onClose={() => {
         if (!saving) close();
       }}
     >
       <Stack gap="sm">
         <Text size="sm">
-          {action === 'Pin'
-            ? 'Keep this game in the collection even if it stops matching the rules.'
-            : action === 'Skip'
-              ? 'Keep this game out of all current and future rules. Restore it under Rules.'
-              : unpin
-                ? 'This game still matches a rule and will stay in the collection automatically.'
-                : 'Remove this game from the collection. Its files stay in the catalog.'}
+          {directRelease
+            ? 'This game leaves the collection unless it matches a rule. If it matches, it stays in place as an automatic game. Choose Skip afterward to keep it out.'
+            : action === 'Pin'
+              ? 'Keep this game in the collection even if it stops matching the rules.'
+              : action === 'Skip'
+                ? 'Keep this game out of all current and future rules. Restore it under Rules.'
+                : unpin
+                  ? 'This game still matches a rule and will stay in the collection automatically.'
+                  : 'Remove this game from the collection. Its files stay in the catalog.'}
         </Text>
         {(review.data?.hasNote ?? !!item.note) && action !== 'Pin' && !unpin && (
           <Text
             c="orange"
             size="sm"
           >
-            Removing the game also removes its private note.
+            {directRelease
+              ? 'The note stays only if the game remains in the collection.'
+              : 'Removing the game also removes its private note.'}
           </Text>
         )}
         {canReview && review.isFetching && <Text role="status">Checking library drafts…</Text>}
@@ -224,7 +231,7 @@ export function MemberDecision({
                   )
             }
           >
-            {label} game
+            {directRelease ? label : `${label} game`}
           </Button>
         </Group>
       </Stack>

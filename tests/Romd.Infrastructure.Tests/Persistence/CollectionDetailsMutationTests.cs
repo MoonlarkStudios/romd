@@ -38,7 +38,7 @@ public sealed class CollectionDetailsMutationTests : IDisposable
         collection.Name.ShouldBe("Renamed");
         collection.Description.ShouldBe("New description");
         collection.PlatformId.ShouldBe(10);
-        collection.IsSystem.ShouldBeTrue();
+        collection.IsSystem.ShouldBeFalse();
         collection.SortOrder.ShouldBe(7);
         collection.CreatedAt.ShouldBe(AddedAt);
         AssertItems(collection);
@@ -187,7 +187,7 @@ public sealed class CollectionDetailsMutationTests : IDisposable
             Id = 30,
             Name = "Original",
             Description = "Original description",
-            IsSystem = true,
+            IsSystem = false,
             SortOrder = 7,
             CreatedAt = AddedAt,
             Items =

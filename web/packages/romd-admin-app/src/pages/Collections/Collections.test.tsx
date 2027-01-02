@@ -2002,6 +2002,50 @@ describe('Collections', () => {
     expect(screen.queryByText('Some changes could not be saved')).toBeNull();
   });
 
+  it('explains automatic membership before releasing a Dynamic handpick without audience access', async () => {
+    permissions.canManageUsers = false;
+    mockGetCollectionDetail.mockResolvedValue({
+      data: collectionPage({
+        ...rpgDetail,
+        behavior: 'Smart',
+      }),
+      error: undefined,
+    });
+    render(
+      <Routes>
+        <Route
+          path="/collections/:collectionId"
+          element={<CollectionWorkspace />}
+        />
+      </Routes>,
+      {
+        routerOptions: {
+          initialEntries: [
+            '/collections/rpgs',
+          ],
+        },
+      },
+    );
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Remove Chrono Trigger',
+      }),
+    );
+    const dialog = within(
+      await screen.findByRole('dialog', {
+        name: 'Release Chrono Trigger?',
+      }),
+    );
+    expect(dialog.getByText(/stays in place as an automatic game/)).toBeVisible();
+    expect(dialog.getByText(/note stays only if/)).toBeVisible();
+    expect(
+      dialog.getByRole('button', {
+        name: 'Release handpick',
+      }),
+    ).toBeEnabled();
+    expect(previewGameSelection).not.toHaveBeenCalled();
+  });
+
   it('keeps rejected contributor picks selected without exposing audience data', async () => {
     permissions.canManageUsers = false;
     const acceptedItem = {
