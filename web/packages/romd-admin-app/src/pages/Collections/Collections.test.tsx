@@ -3322,6 +3322,7 @@ describe('Collections', () => {
         name: 'Preview',
       }),
     );
+    expect((await previewOrder()).getByText('Chrono Trigger')).toBeVisible();
     expect(
       screen.getByRole('link', {
         name: 'Back to library',
