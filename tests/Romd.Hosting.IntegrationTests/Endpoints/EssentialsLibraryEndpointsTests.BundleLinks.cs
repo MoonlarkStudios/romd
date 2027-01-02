@@ -219,7 +219,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
         source.Id.ShouldBe(night.PublicId);
         source.Direct.ShouldBeTrue();
         source.BundleNames.ShouldNotBeNull().ShouldBeEmpty();
-        using var remove = await admin.DeleteAsync($"/api/collections/{first.PublicId}/items/{IdCoder.Encode(1)}?expectedAutomatic=false");
+        using var remove = await DeleteMemberAsync(admin, $"/api/collections/{first.PublicId}/items/{IdCoder.Encode(1)}");
         remove.EnsureSuccessStatusCode();
         (await Review(path)).Revision.ShouldBe(unlinked.Revision);
         var familyBefore = await Review(familyPath);

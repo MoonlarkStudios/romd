@@ -123,12 +123,21 @@ public sealed partial class CollectionRepository(
     {
         var rows = query
             .Join(context.Titles, item => item.TitleId, title => title.Id, (item, title) => new { Item = item, Title = title })
+            .Join(context.Collections, row => row.Item.CollectionId, c => c.Id,
+                (row, c) => new { row.Item, row.Title, c.Behavior, RulesRevision = c.CatalogRulesJson == null ? (Guid?)null : c.MembershipRevision })
             .OrderBy(row => row.Item.SortOrder).ThenBy(row => row.Item.TitleId);
         return (take is { } count ? rows.Take(count) : rows)
             .Select(row => new CollectionItemReadModel(row.Item.TitleId, row.Title.Name, row.Title.PlatformId,
                 row.Title.Media.Where(media => media.Type == "Cover" && media.IsPrimary).Select(media => (int?)media.Id).FirstOrDefault(),
                 row.Item.Note, row.Item.SortOrder, row.Item.AddedAt)
-            { IsAutomatic = row.Item.FollowsRule });
+            {
+                IsAutomatic = row.Item.FollowsRule,
+                IsDynamic = row.Behavior == CollectionBehavior.Smart,
+                // A replacement has a new item id. Direct unpins and notes do not rotate
+                // MembershipRevision. Only rule-driven decisions depend on the parent revision.
+                Revision = KeysetCursor.Fingerprint("collection-item", row.Item.CollectionId, row.Item.Id, row.Item.TitleId,
+                    row.Item.FollowsRule, row.Item.Note, row.Item.SortOrder, row.Behavior, row.RulesRevision)
+            });
     }
 
     private async Task<CollectionItemReadModel[]> WithPostersAsync(

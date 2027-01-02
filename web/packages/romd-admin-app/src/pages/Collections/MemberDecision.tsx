@@ -22,13 +22,11 @@ export type Decision = {
 export function MemberDecision({
   collectionId,
   decision,
-  dynamic,
   canReview,
   close,
 }: {
   collectionId: string;
   decision: Decision;
-  dynamic: boolean;
   canReview: boolean;
   close: () => void;
 }) {
@@ -132,11 +130,11 @@ export function MemberDecision({
   const saving = submit.isPending || remove.isPending;
   const stale =
     remove.error instanceof ApiClientError &&
-    (remove.error.status === 409 || remove.error.status === 404);
+    (remove.error.status === 412 || remove.error.status === 404);
   const error = review.error ?? submit.error ?? remove.error;
   const result = review.data?.result;
   const unpin = action === 'Remove' && result?.removeCount === 0;
-  const directRelease = dynamic && !canReview && action === 'Remove';
+  const directRelease = item.isDynamic && !canReview && action === 'Remove';
   const label = directRelease ? 'Release handpick' : unpin ? 'Unpin' : action;
   return (
     <Modal
@@ -244,7 +242,7 @@ export function MemberDecision({
                     {
                       collectionId,
                       titleId,
-                      expectedAutomatic: action === 'Skip',
+                      revision: item.revision ?? '',
                     },
                     {
                       onSuccess: close,

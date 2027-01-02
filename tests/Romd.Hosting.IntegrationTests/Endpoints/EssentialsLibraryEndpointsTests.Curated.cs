@@ -31,6 +31,19 @@ namespace Romd.Hosting.IntegrationTests.Endpoints;
 
 public sealed partial class EssentialsLibraryEndpointsTests
 {
+    private static async Task<HttpResponseMessage> DeleteMemberAsync(HttpClient client, string path, string? tag = null)
+    {
+        if (tag is null)
+        {
+            using var read = await client.GetAsync(path);
+            read.EnsureSuccessStatusCode();
+            tag = read.Headers.ETag.ShouldNotBeNull().Tag;
+        }
+        using var request = new HttpRequestMessage(HttpMethod.Delete, path);
+        request.Headers.TryAddWithoutValidation("If-Match", tag).ShouldBeTrue();
+        return await client.SendAsync(request);
+    }
+
     [Fact]
     public async Task Contributor_ReplayedReleaseCannotSkipAnAutomaticGame()
     {
@@ -46,18 +59,20 @@ public sealed partial class EssentialsLibraryEndpointsTests
             .SetProperty(c => c.CatalogRulesJson, """{"Filters":[{"PlatformId":1,"LocalFilesOnly":false}],"Skipped":[]}"""));
 
         string item = $"/api/collections/{shelf.PublicId}/items/{IdCoder.Encode(8)}";
-        string release = $"{item}?expectedAutomatic=false";
-        string skip = $"{item}?expectedAutomatic=true";
         using var missing = await contributor.DeleteAsync(item);
-        missing.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        using var invalid = await contributor.DeleteAsync($"{item}?expectedAutomatic=unknown");
+        missing.StatusCode.ShouldBe(HttpStatusCode.PreconditionRequired);
+        using var invalid = await DeleteMemberAsync(contributor, item, "invalid");
         invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        using var staleSkip = await contributor.DeleteAsync(skip);
-        staleSkip.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        using var first = await contributor.DeleteAsync(release);
+        using var wildcard = await DeleteMemberAsync(contributor, item, "*");
+        wildcard.StatusCode.ShouldBe(HttpStatusCode.PreconditionRequired);
+        using var initial = await contributor.GetAsync(item);
+        string release = initial.Headers.ETag.ShouldNotBeNull().Tag;
+        using var weak = await DeleteMemberAsync(contributor, item, $"W/{release}");
+        weak.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
+        using var first = await DeleteMemberAsync(contributor, item, release);
         first.StatusCode.ShouldBe(HttpStatusCode.OK);
-        using var replay = await contributor.DeleteAsync(release);
-        replay.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var replay = await DeleteMemberAsync(contributor, item, release);
+        replay.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
 
         var member = await db.CollectionItems.AsNoTracking().SingleAsync(i => i.CollectionId == shelf.Id && i.TitleId == 8);
         member.FollowsRule.ShouldBeTrue();
@@ -65,9 +80,54 @@ public sealed partial class EssentialsLibraryEndpointsTests
         var rules = await db.Collections.Where(c => c.Id == shelf.Id).Select(c => c.CatalogRulesJson).SingleAsync();
         JsonSerializer.Deserialize<Romd.Domain.Libraries.CatalogRuleSet>(rules!)!.Skipped.ShouldBeEmpty();
 
-        using var confirmedSkip = await contributor.DeleteAsync(skip);
+        using var released = JsonDocument.Parse(await first.Content.ReadAsStringAsync());
+        var row = released.RootElement.GetProperty("items").GetProperty("items").EnumerateArray()
+            .Single(i => i.GetProperty("titleId").GetString() == IdCoder.Encode(8));
+        row.GetProperty("isAutomatic").GetBoolean().ShouldBeTrue();
+        string skip = $"\"{row.GetProperty("revision").GetString()}\"";
+        skip.ShouldNotBe(release);
+        using var confirmedSkip = await DeleteMemberAsync(contributor, item, skip);
         confirmedSkip.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await db.CollectionItems.AnyAsync(i => i.CollectionId == shelf.Id && i.TitleId == 8)).ShouldBeFalse();
+
+        // Restore the same title as automatic, so checking just its ownership would accept the replay.
+        await db.Collections.Where(c => c.Id == shelf.Id).ExecuteUpdateAsync(set => set.SetProperty(c => c.CatalogRulesJson, rules));
+        member.Id = 0;
+        member.Note = "Restored";
+        db.CollectionItems.Add(member);
+        await db.SaveChangesAsync();
+        using var staleSkip = await DeleteMemberAsync(contributor, item, skip);
+        staleSkip.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
+        (await db.CollectionItems.AsNoTracking().SingleAsync(i => i.Id == member.Id)).Note.ShouldBe("Restored");
+    }
+
+    [Fact]
+    public async Task Contributor_ReleaseAfterModeSwitchOrNoteEdit_PreservesHandpick()
+    {
+        await using var fixture = await DeliveryFixture.CreateAsync();
+        await using var host = fixture.CreateAdminHost();
+        var actor = Guid.NewGuid();
+        await SeedAsync(fixture, actor);
+        using var contributor = host.CreateClient().WithTestUser(actor, roles: [RomdRoleType.Contributor]);
+        await using var db = fixture.CreateSetupDbContext();
+        var shelf = Shelves[0];
+        var collection = db.Collections.Where(c => c.Id == shelf.Id);
+        await collection.ExecuteUpdateAsync(set => set
+            .SetProperty(c => c.Behavior, Romd.Domain.Collections.CollectionBehavior.Smart)
+            .SetProperty(c => c.CatalogRulesJson, """{"Filters":[{"PlatformId":1,"LocalFilesOnly":false}],"Skipped":[]}"""));
+        string item = $"/api/collections/{shelf.PublicId}/items/{IdCoder.Encode(8)}";
+        using var initial = await contributor.GetAsync(item);
+        await collection.ExecuteUpdateAsync(set => set.SetProperty(c => c.Behavior, Romd.Domain.Collections.CollectionBehavior.Curated));
+        using var staleRelease = await DeleteMemberAsync(contributor, item, initial.Headers.ETag.ShouldNotBeNull().Tag);
+        staleRelease.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
+        var member = db.CollectionItems.Where(i => i.CollectionId == shelf.Id && i.TitleId == 8);
+        (await member.SingleAsync()).Note.ShouldBe(PrivateNote);
+
+        using var curated = await contributor.GetAsync(item);
+        await member.ExecuteUpdateAsync(set => set.SetProperty(i => i.Note, "New note"));
+        using var staleRemove = await DeleteMemberAsync(contributor, item, curated.Headers.ETag.ShouldNotBeNull().Tag);
+        staleRemove.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
+        (await member.AsNoTracking().SingleAsync()).Note.ShouldBe("New note");
     }
 
     [Theory]

@@ -16,7 +16,7 @@ public static class CollectionErrors
         Error.Conflict("Collections.DuplicateTitle", "The title is already in this collection.");
 
     public static Error MembershipChanged() =>
-        Error.Conflict("Collections.MembershipChanged", "This game's membership changed. Refresh the collection before trying again.");
+        Error.Custom(412, "Collections.PreconditionFailed", "This game or its collection changed. Refresh the collection before trying again.");
 
     public static Error TitleNotInCollection() =>
         Error.NotFound("Collections.TitleNotInCollection", "The title is not in this collection.");

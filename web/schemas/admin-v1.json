@@ -11730,6 +11730,12 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "ETag": {
+                "description": "The resource's current validator: its revision in double quotes.",
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "content": {
@@ -11800,6 +11806,14 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "The resource's current validator: its revision in double quotes.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -11853,11 +11867,12 @@
             }
           },
           {
-            "name": "expectedAutomatic",
-            "in": "query",
+            "name": "If-Match",
+            "in": "header",
+            "description": "One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.",
             "required": true,
             "schema": {
-              "type": "boolean"
+              "type": "string"
             }
           }
         ],
@@ -11892,8 +11907,18 @@
               }
             }
           },
-          "409": {
-            "description": "Conflict",
+          "412": {
+            "description": "Precondition Failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Precondition Required",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22944,6 +22969,12 @@
           },
           "isAutomatic": {
             "type": "boolean"
+          },
+          "isDynamic": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
           },
           "note": {
             "type": [

@@ -22,6 +22,7 @@ import {
 } from '@romd/admin-api-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { collectPages } from '../../utils/collectPages';
+import { ifMatch } from './titleConflict';
 import { invalidateLibraries } from './useLibraryManagement';
 
 export type CollectionDetailView = Omit<CollectionDetail, 'items'> & {
@@ -365,20 +366,19 @@ export function useRemoveCollectionItem() {
     async ({
       collectionId,
       titleId,
-      expectedAutomatic,
+      revision,
     }: {
       collectionId: string;
       titleId: string;
-      expectedAutomatic: boolean;
+      revision: string;
     }) => {
+      if (!revision) throw new ApiClientError('Refresh the collection before trying again.', 412);
       const response = await deleteCollectionItem({
         path: {
           collectionId,
           titleId,
         },
-        query: {
-          expectedAutomatic,
-        },
+        headers: ifMatch(revision),
       });
       if (response.error) {
         throw new ApiClientError(

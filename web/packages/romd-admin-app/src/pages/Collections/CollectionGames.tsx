@@ -354,7 +354,6 @@ export function CollectionGames({
       {decision && (
         <MemberDecision
           collectionId={collection.id}
-          dynamic={collection.behavior === 'Smart'}
           decision={decision}
           canReview={canReview}
           close={() => setDecision(undefined)}

@@ -15,6 +15,7 @@ using Romd.Admin.Application.Collections.Commands.UpdateCollection;
 using Romd.Admin.Application.Collections.Commands.UpdateItemNote;
 using Romd.Admin.Application.Collections.Queries.GetCollectionDetail;
 using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
+using Romd.Application.Common.Concurrency;
 using Romd.Application.Common.Ids;
 using Romd.Consumer.Application.Browse;
 using Romd.Contracts.Management.Collections;
@@ -59,11 +60,12 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
                 .SetProperty(i => i.Note, (string?)null), ct);
         }
 
+        var observed = await ObserveRemovalAsync(20);
         var (note, remove) = await InterleaveAsync(
             (context, repository, token) => NoteHandler(context, repository)
                 .HandleAsync(new UpdateCollectionItemNoteCommand(CollectionId, 21, "Keep this one"), token),
             (context, repository, token) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 20, ExpectedAutomatic: true), token),
+                .HandleAsync(observed, token),
             ct);
 
         note.IsError.ShouldBeFalse();
@@ -96,7 +98,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             .SetProperty(c => c.Behavior, Romd.Domain.Collections.CollectionBehavior.Smart));
         var store = Repository(db);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var release = new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false);
+        var release = await ObserveRemovalAsync(21);
         var (first, second) = await InterleaveAsync(
             (context, repository, ct) => RemoveHandler(context, repository).HandleAsync(release, ct),
             (context, repository, ct) => RemoveHandler(context, repository).HandleAsync(release, ct),
@@ -117,7 +119,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         automatic.Note.ShouldBe("Play first");
         automatic.FollowsRule.ShouldBeTrue();
 
-        (await RemoveHandler(db, store).HandleAsync(new(CollectionId, 21, ExpectedAutomatic: true))).IsError.ShouldBeFalse();
+        (await RemoveHandler(db, store).HandleAsync(await ObserveRemovalAsync(21))).IsError.ShouldBeFalse();
         await db.Titles.Where(t => t.Id == 22).ExecuteUpdateAsync(set => set.SetProperty(t => t.HasLocalPayload, true));
         await RefreshAsync();
         var skipped = await LoadAsync(default);
@@ -135,6 +137,27 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
     }
 
     [Fact]
+    public async Task CuratedHandpick_ReplayedRemovalCannotDeleteIdenticalReplacement()
+    {
+        await SeedAsync();
+        var original = await ObserveRemovalAsync(20);
+        await using (var first = _database.CreateContext())
+            (await RemoveHandler(first, Repository(first)).HandleAsync(original)).IsError.ShouldBeFalse();
+        await using (var second = _database.CreateContext())
+            (await AddHandler(second, Repository(second)).HandleAsync(new(CollectionId, 20, "Play next"))).IsError.ShouldBeFalse();
+
+        await using var retry = _database.CreateContext();
+        var replay = await RemoveHandler(retry, Repository(retry)).HandleAsync(original);
+        replay.FirstError.ShouldBe(CollectionErrors.MembershipChanged());
+        var replacement = Ordered(await LoadAsync(default))[1];
+        replacement.Id.ShouldNotBe(41);
+        replacement.TitleId.ShouldBe(20);
+        replacement.SortOrder.ShouldBe(1);
+        replacement.Note.ShouldBe("Play next");
+        replacement.FollowsRule.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task SystemCollection_AllDirectEditsRejected_LeavesMembershipAndMetadataIntact()
     {
         await SeedAsync(system: true);
@@ -144,7 +167,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         var missing = CollectionErrors.NotFound();
         (await move.HandleAsync(new(CollectionId, 21, 2))).FirstError.ShouldBe(missing);
         (await AddHandler(db, store).HandleAsync(new(CollectionId, 22, null))).FirstError.ShouldBe(missing);
-        (await RemoveHandler(db, store).HandleAsync(new(CollectionId, 21, ExpectedAutomatic: false))).FirstError.ShouldBe(missing);
+        (await RemoveHandler(db, store).HandleAsync(new(CollectionId, 21, RevisionPrecondition.For("system")))).FirstError.ShouldBe(missing);
         (await NoteHandler(db, store).HandleAsync(new(CollectionId, 21, "Changed"))).FirstError.ShouldBe(missing);
         (await ReorderHandler(db, store).HandleAsync(new(CollectionId, [20, 21]))).FirstError.ShouldBe(missing);
         (await DetailsHandler(db, store).HandleAsync(new(CollectionId, "Changed", null, null, null))).FirstError.ShouldBe(missing);
@@ -288,9 +311,10 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await SeedAsync();
 
+        var observed = await ObserveRemovalAsync(21);
         var (removal, addition) = await InterleaveAsync(
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false), ct),
+                .HandleAsync(observed, ct),
             (context, repository, ct) => AddHandler(context, repository)
                 .HandleAsync(new AddTitleToCollectionCommand(CollectionId, 22, "added"), ct),
             timeout.Token);
@@ -311,11 +335,12 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await SeedAsync();
 
+        var observed = await ObserveRemovalAsync(21);
         var (addition, removal) = await InterleaveAsync(
             (context, repository, ct) => AddHandler(context, repository)
                 .HandleAsync(new AddTitleToCollectionCommand(CollectionId, 22, null), ct),
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false), ct),
+                .HandleAsync(observed, ct),
             timeout.Token);
 
         addition.IsError.ShouldBeFalse();
@@ -419,11 +444,12 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await SeedAsync();
 
+        var observed = await ObserveRemovalAsync(21);
         var (first, second) = await InterleaveAsync(
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false), ct),
+                .HandleAsync(observed, ct),
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false), ct),
+                .HandleAsync(observed, ct),
             timeout.Token);
 
         first.IsError.ShouldBeFalse();
@@ -439,9 +465,10 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await SeedAsync();
 
+        var observed = await ObserveRemovalAsync(21);
         var (removal, note) = await InterleaveAsync(
             (context, repository, ct) => RemoveHandler(context, repository)
-                .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 21, ExpectedAutomatic: false), ct),
+                .HandleAsync(observed, ct),
             (context, repository, ct) => NoteHandler(context, repository)
                 .HandleAsync(new UpdateCollectionItemNoteCommand(CollectionId, 21, "Too late"), ct),
             timeout.Token);
@@ -520,7 +547,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             if (remove)
             {
                 var removal = await RemoveHandler(competingContext, Repository(competingContext))
-                    .HandleAsync(new RemoveTitleFromCollectionCommand(CollectionId, 22, ExpectedAutomatic: false), timeout.Token);
+                    .HandleAsync(await ObserveRemovalAsync(22), timeout.Token);
                 removal.IsError.ShouldBeFalse();
             }
             else
@@ -581,6 +608,13 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
             Repository(context).LockForItemMutationStagedAsync(CollectionId));
     }
 
+    private async Task<RemoveTitleFromCollectionCommand> ObserveRemovalAsync(int titleId)
+    {
+        await using var db = _database.CreateContext();
+        var item = (await Repository(db).GetItemDetailAsync(CollectionId, titleId, default)).ShouldNotBeNull();
+        return new RemoveTitleFromCollectionCommand(CollectionId, titleId, RevisionPrecondition.For(item.Revision));
+    }
+
     /// <summary>
     ///     Runs <paramref name="holder"/> until it has locked the collection, starts
     ///     <paramref name="contender"/> on an independent context, and releases the holder once
@@ -609,6 +643,7 @@ public sealed class CollectionItemMutationConcurrencyTests : IDisposable
         var holderResult = await holderTask;
         var contenderResult = await contenderTask;
         observed.ShouldBe(lockWait, "The overlapping request must wait for the collection lock.");
+        await lockWait;
         return (holderResult, contenderResult);
     }
 

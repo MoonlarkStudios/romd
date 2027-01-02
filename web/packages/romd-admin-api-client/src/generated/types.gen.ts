@@ -485,6 +485,8 @@ export type CollectionItem = {
     coverUrl?: null | string;
     posterUrl?: null | string;
     isAutomatic?: boolean;
+    isDynamic?: boolean;
+    revision?: string;
     note?: null | string;
     sortOrder?: number;
     addedAt?: string;
@@ -9458,13 +9460,17 @@ export type CreateCollectionItemResponse = CreateCollectionItemResponses[keyof C
 
 export type DeleteCollectionItemData = {
     body?: never;
+    headers: {
+        /**
+         * One or more resource ETags the client last read. Malformed syntax is 400; no strong match is 412; missing, empty or * is 428.
+         */
+        'If-Match': string;
+    };
     path: {
         collectionId: string;
         titleId: string;
     };
-    query: {
-        expectedAutomatic: boolean;
-    };
+    query?: never;
     url: '/api/collections/{collectionId}/items/{titleId}';
 };
 
@@ -9478,9 +9484,13 @@ export type DeleteCollectionItemErrors = {
      */
     404: ProblemDetails;
     /**
-     * Conflict
+     * Precondition Failed
      */
-    409: ProblemDetails;
+    412: ProblemDetails;
+    /**
+     * Precondition Required
+     */
+    428: ProblemDetails;
 };
 
 export type DeleteCollectionItemError = DeleteCollectionItemErrors[keyof DeleteCollectionItemErrors];

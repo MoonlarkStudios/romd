@@ -10,6 +10,8 @@ public sealed record CollectionItem
     /// <summary>The title's resolved poster, including its configured artwork selection.</summary>
     public string? PosterUrl { get; init; }
     public bool IsAutomatic { get; init; }
+    public bool IsDynamic { get; init; }
+    public string Revision { get; init; } = string.Empty;
     public string? Note { get; init; }
     public int SortOrder { get; init; }
     public DateTimeOffset AddedAt { get; init; }

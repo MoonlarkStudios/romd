@@ -32,7 +32,7 @@ collection's name, description and cover for drafts using it.
   membership if it still matches a rule. It keeps its position and note.
   Choose **Skip** on the automatic game to keep it out. A handpick that
   no longer matches leaves the collection when you release it.
-  If another editor changed the membership, choose **Refresh collection**
+  If the game or collection changed, choose **Refresh collection**
   and check the new status before deciding whether to skip the game.
 - A **Note** is private to the admin workspace. Writing a note leaves
   automatic membership unchanged. The note goes away if the game leaves,

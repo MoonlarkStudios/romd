@@ -2010,6 +2010,14 @@ describe('Collections', () => {
       data: collectionPage({
         ...rpgDetail,
         behavior: 'Smart',
+        items: [
+          {
+            ...rpgDetail.items[0],
+            isDynamic: true,
+            revision: 'picked',
+          },
+          rpgDetail.items[1],
+        ],
       }),
     });
     vi.mocked(deleteCollectionItem).mockResolvedValueOnce({
@@ -2017,7 +2025,7 @@ describe('Collections', () => {
         detail: 'Membership changed.',
       },
       response: new Response(null, {
-        status: 409,
+        status: 412,
       }),
     } as never);
     renderCollection('/collections/rpgs');
@@ -2044,8 +2052,8 @@ describe('Collections', () => {
         collectionId: 'rpgs',
         titleId: 't1',
       },
-      query: {
-        expectedAutomatic: false,
+      headers: {
+        'If-Match': '"picked"',
       },
     });
     expect(previewGameSelection).not.toHaveBeenCalled();
@@ -2058,6 +2066,8 @@ describe('Collections', () => {
           {
             ...rpgDetail.items[0],
             isAutomatic: true,
+            isDynamic: true,
+            revision: 'released',
           },
           rpgDetail.items[1],
         ],
@@ -2098,8 +2108,8 @@ describe('Collections', () => {
           collectionId: 'rpgs',
           titleId: 't1',
         },
-        query: {
-          expectedAutomatic: true,
+        headers: {
+          'If-Match': '"released"',
         },
       }),
     );

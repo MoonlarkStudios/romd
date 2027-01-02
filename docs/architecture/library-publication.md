@@ -317,11 +317,13 @@ publishes a library. A retry after a committed write encounters the changed
 revision. Reload and check the saved membership if the response was lost.
 
 Contributor `DELETE /api/collections/{collectionId}/items/{titleId}` requires
-the observed membership in the `expectedAutomatic` query parameter. Use
-`false` to release a handpick and `true` to skip an automatic game. Under
-the collection lock the handler returns 404 for an absent item or 409 for
-a changed membership type before writing. Replaying a release after a
-matching handpick became automatic preserves the game, order and note.
+the observed item's quoted `revision` in `If-Match`. It covers the membership
+row, ownership, note, order, collection mode and, for rule-driven choices,
+the collection's membership revision. The validator excludes title artwork
+and other catalog metadata. Under the collection lock the handler returns
+404 for an absent item or 412 for a stale validator before writing. A
+replayed release cannot skip a matching handpick that became automatic.
+Reload and review the current item before choosing another action.
 
 ## Saved audience previews
 

@@ -2,6 +2,7 @@ using Romd.Application.Common.ReferenceCatalog;
 using ErrorOr;
 using Microsoft.Extensions.Logging;
 using Romd.Admin.Application.Common.Persistence;
+using Romd.Application.Common.Concurrency;
 using Romd.Application.Common.Cqrs;
 using Romd.Contracts.Management.Collections;
 using Romd.Domain.Collections;
@@ -11,7 +12,7 @@ namespace Romd.Admin.Application.Collections.Commands.RemoveTitle;
 public sealed record RemoveTitleFromCollectionCommand(
     int CollectionId,
     int TitleId,
-    bool ExpectedAutomatic
+    RevisionPrecondition IfMatch
 ) : ICommand<CollectionDetail>;
 
 public sealed class RemoveTitleFromCollectionCommandHandler(IReferenceCatalogService referenceCatalog,
@@ -31,14 +32,15 @@ public sealed class RemoveTitleFromCollectionCommandHandler(IReferenceCatalogSer
             if (collection is null)
                 return CollectionErrors.NotFound();
 
-            // Check ownership under the lock so a retried release can never become a skip.
-            var item = collection.Items.SingleOrDefault(i => i.TitleId == command.TitleId);
+            // Re-read the observed membership under the lock. A replay must never act
+            // on a different handpick, a changed note or a different collection mode.
+            var item = await collectionRepository.GetItemDetailAsync(command.CollectionId, command.TitleId, token);
             if (item is null)
                 return CollectionErrors.TitleNotInCollection();
-            if (item.FollowsRule != command.ExpectedAutomatic)
+            if (!command.IfMatch.IsSatisfiedBy(item.Revision))
                 return CollectionErrors.MembershipChanged();
 
-            if (item.FollowsRule || collection.Behavior != CollectionBehavior.Smart ||
+            if (item.IsAutomatic || collection.Behavior != CollectionBehavior.Smart ||
                 !await collectionRepository.TryUnpinStagedAsync(command.CollectionId, command.TitleId, token))
             {
                 if (!collection.RemoveItem(command.TitleId))

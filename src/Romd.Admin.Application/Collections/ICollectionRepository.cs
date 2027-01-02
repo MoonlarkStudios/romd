@@ -103,6 +103,8 @@ public sealed record CollectionItemReadModel(
     DateTimeOffset AddedAt)
 {
     public bool IsAutomatic { get; init; }
+    public bool IsDynamic { get; init; }
+    public string Revision { get; init; } = string.Empty;
     public string? PosterUrl { get; init; }
 }
 

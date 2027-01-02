@@ -82,6 +82,8 @@ public static class CollectionMapping
         CoverUrl = model.CoverMediaId.HasValue ? $"/media/{IdCoder.Encode(model.CoverMediaId.Value)}" : null,
         PosterUrl = model.PosterUrl,
         IsAutomatic = model.IsAutomatic,
+        IsDynamic = model.IsDynamic,
+        Revision = model.Revision,
         Note = model.Note,
         SortOrder = model.SortOrder,
         AddedAt = model.AddedAt
