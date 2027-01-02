@@ -24,7 +24,10 @@ Even if only one choice remains, its games stay hidden until you open it.
 If an administrator changes your memberships while you’re playing, use
 **Save & quit** to leave the game. Sign in again to see your current
 libraries. An account with no remaining memberships shows **No library
-access**.
+access**. From there, choose **Password & sessions** to change your
+password or revoke a session. Choose **Connections** to manage WebDAV
+credentials. These controls are also available while you wait for a
+library to be published.
 
 Browse, search, shelves, Play Later and play history show games available
 in the selected library. Switching back restores visibility of previously

@@ -6,6 +6,7 @@ import { TitlePreviewScope } from './components/navigation/TitleCardContext';
 import { StatusState } from './components/status/StatusState';
 import { LibraryRoute } from './contexts/LibrarySession';
 import { RouteError } from './pages/RouteError';
+import { QueryProvider } from './providers/QueryProvider';
 
 const Account = lazy(() =>
   import('./pages/Account').then((module) => ({
@@ -112,6 +113,38 @@ export const routes: RouteObject[] = [
     ),
   },
   {
+    // Credentials and sign-in sessions remain manageable without a published library.
+    element: (
+      <ProtectedRoute>
+        <QueryProvider>
+          <TitlePreviewScope>
+            <AppLayout accountOnly />
+          </TitlePreviewScope>
+        </QueryProvider>
+      </ProtectedRoute>
+    ),
+    errorElement: <RouteError />,
+    children: [
+      {
+        errorElement: <RouteError />,
+        children: [
+          {
+            path: 'connections',
+            element: <Connections />,
+          },
+          {
+            path: 'account',
+            element: <Account />,
+          },
+          {
+            path: 'sessions',
+            element: <SignInSessions />,
+          },
+        ],
+      },
+    ],
+  },
+  {
     path: '/',
     errorElement: <RouteError />,
     element: (
@@ -178,18 +211,6 @@ export const routes: RouteObject[] = [
           {
             path: 'player-controls',
             element: <PlayerControlSettings />,
-          },
-          {
-            path: 'connections',
-            element: <Connections />,
-          },
-          {
-            path: 'account',
-            element: <Account />,
-          },
-          {
-            path: 'sessions',
-            element: <SignInSessions />,
           },
           {
             path: 'activity',

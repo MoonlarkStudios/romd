@@ -62,7 +62,7 @@ function isNavActive(path: string, pathname: string, state: unknown): boolean {
   return pathname === path || pathname.startsWith(`${path}/`);
 }
 
-export function AppLayout() {
+export function AppLayout({ accountOnly = false }: { accountOnly?: boolean }) {
   const libraries = useLibrarySelection();
   const searchLibrary =
     libraries && libraries.choices.length > 1 ? libraries.current.name : undefined;
@@ -391,7 +391,7 @@ export function AppLayout() {
             </Group>
           </Box>
         </search>
-        {searchOpened && (
+        {searchOpened && !accountOnly && (
           <Stack mt="md">
             <InstantSearch
               query={search}

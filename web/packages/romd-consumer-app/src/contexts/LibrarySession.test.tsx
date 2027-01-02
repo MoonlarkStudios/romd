@@ -296,6 +296,16 @@ it.each([
   ).toBeInTheDocument();
   expect(screen.queryByText('Remember')).toBeNull();
   expect(
+    screen.getByRole('link', {
+      name: 'Password & sessions',
+    }),
+  ).toHaveAttribute('href', '/account');
+  expect(
+    screen.getByRole('link', {
+      name: 'Connections',
+    }),
+  ).toHaveAttribute('href', '/connections');
+  expect(
     screen.getByRole('button', {
       name: 'Sign out',
     }),

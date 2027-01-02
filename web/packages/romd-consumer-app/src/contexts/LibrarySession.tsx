@@ -9,7 +9,7 @@ import {
   useLayoutEffect,
   useState,
 } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { enterLibrary, rememberChoice, savedChoice } from '../api/librarySelection';
 import { StatusState } from '../components/status/StatusState';
 import { LibraryPublicationObserver } from '../hooks/useLibraryRefresh';
@@ -245,6 +245,20 @@ export function LibrarySession({
             onClick={refresh}
           >
             Refresh
+          </Button>
+          <Button
+            component={Link}
+            to="/account"
+            variant="subtle"
+          >
+            Password &amp; sessions
+          </Button>
+          <Button
+            component={Link}
+            to="/connections"
+            variant="subtle"
+          >
+            Connections
           </Button>
           {signOut}
         </Stack>

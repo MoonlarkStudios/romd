@@ -67,7 +67,7 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
           </Button>
         </Alert>
       )}
-      <Fragment key="protected-content">{children}</Fragment>
+      <Fragment key={user?.id}>{children}</Fragment>
     </>
   );
 }
