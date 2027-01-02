@@ -9,10 +9,10 @@ ignoredBuiltDependencies:
 onlyBuiltDependencies:
   - esbuild
 
-# The generator's parser pins js-yaml 4.1.1. Use its compatible security patch
-# until upstream updates that pin (GHSA-2883-xcg3-v3hh).
+# The generator's parser pins js-yaml 4.1.1. Keep the security fixes for
+# GHSA-2883-xcg3-v3hh and GHSA-2xrw-5p2q-h55j until upstream updates its pin.
 overrides:
-  '@hey-api/json-schema-ref-parser@1.4.2>js-yaml': 4.3.2
+  '@hey-api/json-schema-ref-parser@1.4.2>js-yaml': 4.3.3
   # Every @hey-api/shared release pins cross-spawn 7.0.6. Use its compatible
   # security patch until upstream updates that pin (GHSA-ghv9-86vm-4v8m).
   '@hey-api/shared@0.4.5>cross-spawn': 7.1.2
