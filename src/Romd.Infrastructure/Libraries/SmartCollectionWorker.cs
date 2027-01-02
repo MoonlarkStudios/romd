@@ -9,6 +9,10 @@ namespace Romd.Infrastructure.Libraries;
 public sealed class SmartCollectionWorker(IServiceScopeFactory scopes, TimeProvider clock,
     ILogger<SmartCollectionWorker> logger) : BackgroundService
 {
+    // Continue past deferred and locked collections too. PendingAsync wraps at the end
+    // so even a full batch waiting on a failed platform cannot monopolize every poll.
+    private int _afterId;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5), clock);
@@ -24,10 +28,11 @@ public sealed class SmartCollectionWorker(IServiceScopeFactory scopes, TimeProvi
     public async Task ProcessPendingAsync(CancellationToken ct)
     {
         await using var reads = scopes.CreateAsyncScope();
-        var pending = await reads.ServiceProvider.GetRequiredService<ISmartCollectionRefreshStore>().PendingAsync(clock.GetUtcNow(), ct);
+        var pending = await reads.ServiceProvider.GetRequiredService<ISmartCollectionRefreshStore>().PendingAsync(clock.GetUtcNow(), _afterId, ct);
         foreach (var request in pending)
         {
             ct.ThrowIfCancellationRequested();
+            _afterId = request.Id;
             try
             {
                 await using var work = scopes.CreateAsyncScope();

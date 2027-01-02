@@ -12,13 +12,13 @@ namespace Romd.Persistence.Repositories;
 
 public sealed partial class CollectionRepository : ISmartCollectionRefreshStore
 {
-    public async Task<IReadOnlyList<SmartRefreshRequest>> PendingAsync(DateTimeOffset now, CancellationToken ct)
+    public async Task<IReadOnlyList<SmartRefreshRequest>> PendingAsync(DateTimeOffset now, int afterId, CancellationToken ct)
     {
         long retry = now.AddSeconds(-30).ToUnixTimeMilliseconds();
         var pending = SmartCollectionState.Read(context).Where(r => r.Pending && (r.FailedAt == null || r.FailedAt <= retry));
         return await (from state in pending
                       join collection in context.Collections on state.Id equals collection.Id
-                      orderby state.CheckedAt ?? 0, state.Id
+                      orderby state.Id <= afterId, state.Id
                       select new SmartRefreshRequest(state.Id, collection.MembershipRevision)).Take(16).ToListAsync(ct);
     }
 

@@ -291,7 +291,7 @@ public sealed partial class EssentialsLibraryEndpointsTests
             stillLive.EnsureSuccessStatusCode();
             await using var scope = host.Services.CreateAsyncScope();
             var store = scope.ServiceProvider.GetRequiredService<ISmartCollectionRefreshStore>();
-            var request = (await store.PendingAsync(DateTimeOffset.UtcNow, default)).Single(r => r.Id == shelf.Id);
+            var request = (await store.PendingAsync(DateTimeOffset.UtcNow, 0, default)).Single(r => r.Id == shelf.Id);
             if (keepBothChoices)
             {
                 // A worker holding a queued revision loses to an editor using another connection.

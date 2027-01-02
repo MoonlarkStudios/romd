@@ -1,10 +1,16 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using Romd.Admin.Application.Collections;
+using Romd.Admin.Application.Common.Persistence;
 using Romd.Admin.Application.Curation.Queries.PreviewGameSelection;
 using Romd.Consumer.Application.Browse;
+using Romd.Domain.Catalog;
 using Romd.Domain.Libraries;
+using Romd.Infrastructure.Libraries;
 using Romd.Persistence;
 using Romd.Persistence.Entities;
 using Romd.Persistence.Repositories;
@@ -55,6 +61,49 @@ public sealed class CollectionMembershipBatchTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task DynamicRefresh_FullBatchBlockedByRebuild_StillRefreshesHealthyCollectionAndRetriesBlockedOnes()
+    {
+        await using var database = PostgreSqlTestDatabase.Create();
+        await using var db = database.CreateContext();
+        await SeedAsync(db, 1);
+        db.Platforms.Add(new() { Id = 11, Name = "SNES", ShortName = "snes", CreatedAt = Now, CatalogRebuildState = CatalogRebuildState.Failed });
+        const int healthy = 117;
+        for (int id = 101; id <= healthy; id++)
+        {
+            var rules = new CatalogRuleSet([new(id == healthy ? 10 : 11, null, false)], []);
+            db.Collections.Add(new()
+            {
+                Id = id,
+                Name = $"Dynamic {id}",
+                CreatedAt = Now,
+                Behavior = Romd.Domain.Collections.CollectionBehavior.Smart,
+                CatalogRulesJson = JsonSerializer.Serialize(rules)
+            });
+        }
+        await db.SaveChangesAsync();
+
+        await using var services = new ServiceCollection()
+            .AddScoped(_ => database.CreateContext())
+            .AddScoped<IUnitOfWork, EfUnitOfWork>()
+            .AddSingleton(Substitute.For<IConsumerReleaseSelector>())
+            .AddScoped<ISmartCollectionRefreshStore, CollectionRepository>()
+            .BuildServiceProvider();
+        using var worker = new SmartCollectionWorker(services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System,
+            NullLogger<SmartCollectionWorker>.Instance);
+        await worker.ProcessPendingAsync(default);
+        (await db.CollectionItems.AnyAsync()).ShouldBeFalse();
+        await worker.ProcessPendingAsync(default);
+        (await db.CollectionItems.SingleAsync()).CollectionId.ShouldBe(healthy);
+
+        var store = new CollectionRepository(db, Substitute.For<IConsumerReleaseSelector>());
+        (await store.PendingAsync(Now, 0, default)).Select(r => r.Id).ShouldBe(Enumerable.Range(101, 16));
+        await db.Platforms.Where(p => p.Id == 11).ExecuteUpdateAsync(set => set.SetProperty(p => p.CatalogRebuildState, CatalogRebuildState.Clean));
+        await worker.ProcessPendingAsync(default);
+        await worker.ProcessPendingAsync(default);
+        (await store.PendingAsync(Now, 0, default)).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task DynamicRefresh_ThirtyThousandOutAndIn_UsesTwoStatementsAndPreservesPinSkipAndOrder()
     {
         await using var database = PostgreSqlTestDatabase.Create();
@@ -90,7 +139,7 @@ public sealed class CollectionMembershipBatchTests(ITestOutputHelper output)
 
         async Task RefreshAsync(int expected)
         {
-            var request = (await store.PendingAsync(Now, default)).Single();
+            var request = (await store.PendingAsync(Now, 0, default)).Single();
             await using var tx = await db.Database.BeginTransactionAsync();
             var baseline = await WritesAsync(db);
             var watch = Stopwatch.StartNew();
@@ -99,7 +148,7 @@ public sealed class CollectionMembershipBatchTests(ITestOutputHelper output)
             await AssertWritesAsync(db, baseline, expected, expected);
             await tx.CommitAsync();
             output.WriteLine($"Refresh with {expected} membership changesets took {watch.ElapsedMilliseconds} ms before commit");
-            (await store.PendingAsync(Now, default)).ShouldBeEmpty();
+            (await store.PendingAsync(Now, 0, default)).ShouldBeEmpty();
         }
     }
 
