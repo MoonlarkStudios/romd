@@ -16,13 +16,16 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
     private static readonly string ValidConfigurationState = LibraryConfigurationState.Valid.ToString();
     private readonly LiveConsumerLibraryQuery _liveConsumerLibrary = new(context);
 
+    private IQueryable<LibraryEntity> ConfiguredLibraries() =>
+        context.Libraries.AsNoTracking().AsSplitQuery()
+            .Include(l => l.SelectionSources)
+            // Match BundleRepository.ReadMembersAsync, including the tie-break for duplicate names.
+            .Include(l => l.Bundles).ThenInclude(link => link.Bundle)
+            .ThenInclude(b => b.Members.OrderBy(m => m.Collection.Name).ThenBy(m => m.CollectionId));
+
     public async Task<Library?> GetByIdAsync(int id, CancellationToken ct = default)
     {
-        var entity = await context.Libraries
-            .Include(l => l.SelectionSources)
-            .Include(l => l.Bundles).ThenInclude(link => link.Bundle).ThenInclude(b => b.Members)
-            .AsSplitQuery()
-            .AsNoTracking()
+        var entity = await ConfiguredLibraries()
             .FirstOrDefaultAsync(l => l.Id == id, ct);
 
         return entity?.ToDomain();
@@ -30,11 +33,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     public async Task<Library?> GetByNameAsync(string name, CancellationToken ct = default)
     {
-        var entity = await context.Libraries
-            .Include(l => l.SelectionSources)
-            .Include(l => l.Bundles).ThenInclude(link => link.Bundle).ThenInclude(b => b.Members)
-            .AsSplitQuery()
-            .AsNoTracking()
+        var entity = await ConfiguredLibraries()
             .FirstOrDefaultAsync(l => l.Name == name, ct);
 
         return entity?.ToDomain();
@@ -42,11 +41,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     public async Task<Library?> GetDefaultAsync(CancellationToken ct = default)
     {
-        var entity = await context.Libraries
-            .Include(l => l.SelectionSources)
-            .Include(l => l.Bundles).ThenInclude(link => link.Bundle).ThenInclude(b => b.Members)
-            .AsSplitQuery()
-            .AsNoTracking()
+        var entity = await ConfiguredLibraries()
             .FirstOrDefaultAsync(l => l.IsDefault, ct);
 
         return entity?.ToDomain();
@@ -54,11 +49,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     public async Task<IReadOnlyList<Library>> GetAllAsync(CancellationToken ct = default)
     {
-        var entities = await context.Libraries
-            .Include(l => l.SelectionSources)
-            .Include(l => l.Bundles).ThenInclude(link => link.Bundle).ThenInclude(b => b.Members)
-            .AsSplitQuery()
-            .AsNoTracking()
+        var entities = await ConfiguredLibraries()
             .OrderBy(l => l.Name)
             .ToListAsync(ct);
 
@@ -191,11 +182,7 @@ public sealed partial class LibraryRepository(RomdDbContext context) : ILibraryR
 
     public async Task<IReadOnlyList<Library>> GetNeedingMaterializationAsync(CancellationToken ct = default)
     {
-        var entities = await context.Libraries
-            .Include(l => l.SelectionSources)
-            .Include(l => l.Bundles).ThenInclude(link => link.Bundle).ThenInclude(b => b.Members)
-            .AsSplitQuery()
-            .AsNoTracking()
+        var entities = await ConfiguredLibraries()
             .Where(l => l.NeedsMaterialization && l.ConfigurationState == ValidConfigurationState)
             .ToListAsync(ct);
 

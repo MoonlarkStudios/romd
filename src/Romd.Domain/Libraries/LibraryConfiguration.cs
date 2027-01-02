@@ -134,7 +134,8 @@ public sealed record LibraryConfiguration
         init => _bundles = Array.AsReadOnly(value.OrderBy(b => b.BundleId)
             .Select(b => b with
             {
-                CollectionIds = Array.AsReadOnly(b.CollectionIds.Order().ToArray()),
+                // Bundle members follow the picker order for shelf insertion.
+                CollectionIds = Array.AsReadOnly(b.CollectionIds.ToArray()),
                 SkippedCollectionIds = Array.AsReadOnly(b.SkippedCollectionIds.Order().ToArray())
             }).ToArray());
     }

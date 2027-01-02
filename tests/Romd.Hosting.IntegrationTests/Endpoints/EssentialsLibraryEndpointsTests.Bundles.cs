@@ -163,6 +163,11 @@ public sealed partial class EssentialsLibraryEndpointsTests
             (await admin.GetFromJsonAsync<LibraryPublicationReview>($"{path}/publication/review", json)).ShouldNotBeNull();
 
         var main = await Link(false);
+        var reloaded = (await admin.GetFromJsonAsync<Library>(main, json)).ShouldNotBeNull();
+        var pickerOrder = essentials.Collections.Select(c => c.Id).ToArray();
+        // Shelf C has a higher ID than H, so numeric order would invert them.
+        Array.IndexOf(pickerOrder, ids[2]).ShouldBeLessThan(Array.IndexOf(pickerOrder, ids[7]));
+        reloaded.Configuration.ShouldNotBeNull().Bundles.Single().CollectionIds.ShouldBe(pickerOrder);
         using var placement = await ReplaceAttachmentsAsync(admin, main,
             new SetLibraryAttachmentsRequest([new(ids[1], true)]), json);
         placement.StatusCode.ShouldBe(HttpStatusCode.NoContent);

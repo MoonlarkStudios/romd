@@ -151,9 +151,10 @@ star. Use **Edit shared bundle** to change the lineup for everyone who
 follows it.
 
 Drag the bundle name or cover to a position in **Shelves**. ROMD inserts
-the missing shelves together in bundle order, skipping collections already
-on Shelves and members skipped in this library. Existing shelves keep
-their relative order and stars. New shelves start unstarred. **Undo**
+the missing shelves in the same order shown in the bundle picker, by
+collection name. It skips collections already on Shelves and members
+skipped in this library. Existing shelves keep their relative order and
+stars. New shelves start unstarred. **Undo**
 reverses the whole drop.
 
 To change only this library, use the bundle menu or expand the bundle.

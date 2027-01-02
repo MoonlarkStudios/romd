@@ -19,14 +19,12 @@ public sealed partial class LibraryRepository
         var decoded = KeysetCursor.Decode<LibraryPosition>(cursor, fingerprint, p => p.Id > 0 && p.Name is not null);
         if (decoded.IsError)
             return InvalidPageCursor();
-        var libraries = context.Libraries.AsNoTracking();
+        var libraries = ConfiguredLibraries();
         if (!string.IsNullOrEmpty(term))
             libraries = libraries.Where(l => l.Name.ToLower().Contains(term));
         if (decoded.Value is { } position)
             libraries = libraries.Where(l => string.Compare(l.Name, position.Name) > 0 || l.Name == position.Name && l.Id > position.Id);
-        var rows = await libraries.Include(l => l.SelectionSources)
-            .Include(l => l.Bundles).ThenInclude(link => link.Bundle).ThenInclude(b => b.Members)
-            .AsSplitQuery().OrderBy(l => l.Name).ThenBy(l => l.Id).Take(limit + 1).ToListAsync(ct);
+        var rows = await libraries.OrderBy(l => l.Name).ThenBy(l => l.Id).Take(limit + 1).ToListAsync(ct);
         return new PagedList<Library>(rows.Take(limit).Select(l => l.ToDomain()).ToArray(), rows.Count > limit ? KeysetCursor.Encode(new LibraryPosition(rows[limit - 1].Name, rows[limit - 1].Id), fingerprint) : null, rows.Count > limit);
     }
 

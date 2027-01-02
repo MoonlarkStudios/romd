@@ -80,7 +80,7 @@ public sealed partial class LibraryRepository
             .Select(b => new { b.Id, b.Name, b.Revision, Members = b.Members.Select(m => m.CollectionId).Order().ToArray() })
             .ToDictionaryAsync(b => b.Id, ct);
         return config.Bundles.All(b => rows.TryGetValue(b.BundleId, out var row) &&
-            row.Name == b.Name && row.Revision == b.Revision && row.Members.SequenceEqual(b.CollectionIds));
+            row.Name == b.Name && row.Revision == b.Revision && row.Members.SequenceEqual(b.CollectionIds.Order()));
     }
 
     public Task<bool> HasDerivedLibrariesAsync(int libraryId, CancellationToken ct) =>
